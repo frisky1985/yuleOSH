@@ -22,14 +22,21 @@ class TestPromptVersions:
     def test_get_prompt_versions(self):
         versions = get_prompt_versions()
         assert "super-analysis" in versions
-        # super-analysis / prd bumped to 1.1.0 (2026-08-16, SPEC_INJECT_LIMIT)
+        # super-analysis 1.1.0 (2026-08-16, SPEC_INJECT_LIMIT);
+        # prd 1.2.0 / architecture 1.1.0 (2026-11-29, 输出契约).
         assert versions["super-analysis"] == "1.1.0"
-        assert versions["prd"] == "1.1.0"
-        assert all(versions[k] == "1.0.0" for k in versions if k not in ("super-analysis", "prd"))
+        assert versions["prd"] == "1.2.0"
+        assert versions["architecture"] == "1.1.0"
+        assert all(
+            versions[k] == "1.0.0"
+            for k in versions
+            if k not in ("super-analysis", "prd", "architecture")
+        )
 
     def test_get_prompt_version(self):
         assert get_prompt_version("super-analysis") == "1.1.0"
-        assert get_prompt_version("prd") == "1.1.0"
+        assert get_prompt_version("prd") == "1.2.0"
+        assert get_prompt_version("architecture") == "1.1.0"
         assert get_prompt_version("unknown") == "0.0.0"
 
 

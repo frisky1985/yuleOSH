@@ -27,7 +27,7 @@ from yuleosh.pipeline.prompts import (
     SPEC_INJECT_LIMIT,
     _trunc_ref,
 )
-from yuleosh.pipeline.review_guard import numbered_source, validate_review_findings
+from yuleosh.pipeline.review_guard import numbered_source, sanitize_review
 from yuleosh.pipeline.step_handlers.audit_utils import record_step_verdict
 
 log = logging.getLogger("pipeline.step_handlers.review_code")
@@ -140,7 +140,14 @@ def step_review_code(session: PipelineSession) -> str:
 
         # 2026-08-20 r22 real-4 复盘: 幻觉自动验证 — file:line 存在性检查,
         # 幻觉 finding 降级 info + hallucinated 标记, 不阻塞 pipeline。
-        validate_review_findings(review, source_files_summary)
+        # 2026-11-29 P1: schema 契约 + 需求引用校验（无证据 blocker / 编造
+        # FR/SR 编号 → 降级，不再阻塞）。
+        upstream_text = ""
+        try:
+            upstream_text = Path(session.spec_path).read_text(encoding="utf-8")
+        except OSError:
+            pass
+        sanitize_review(review, source_files_summary, upstream_text=upstream_text)
 
         # Ensure required fields
         review.setdefault("session", session.name)

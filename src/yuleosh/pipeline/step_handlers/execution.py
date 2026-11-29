@@ -36,6 +36,16 @@ from yuleosh.pipeline.prompts import (
     build_test_planning_prompt,
 )
 from yuleosh.codegen.prompts import collect_existing_headers, collect_seed_sources
+from yuleosh.pipeline.architecture_contract import (
+    CONTRACT_VERSION as ARCH_CONTRACT_VERSION,
+    build_patch_prompt as build_arch_patch_prompt,
+    is_contract_document as is_arch_contract_document,
+    load_contract_text as load_arch_contract_text,
+    merge_patch as merge_arch_patch,
+    missing_section_keys as arch_missing_section_keys,
+    validate_contract as validate_arch_contract,
+)
+from yuleosh.pipeline.artifact_contract import blocking_issues as contract_blocking_issues
 
 log = logging.getLogger("pipeline.step_handlers.execution")
 
@@ -118,6 +128,9 @@ def step_claude_arch(session: PipelineSession) -> str:
         except Exception as e:  # pragma: no cover - defensive
             log.warning("repo_facts collect failed (non-fatal): %s", e)
 
+        # 输出契约 (arch-v1)：章节骨架 + 结束哨兵；结构完整性由
+        # architecture_contract.validate_contract() 机检，缺章走定向补全。
+        contract_text = load_arch_contract_text(session.project_dir)
         system_prompt, user_prompt = build_architecture_prompt(
             spec_content=spec_content,
             spec_name=spec_path.name,
@@ -128,12 +141,48 @@ def step_claude_arch(session: PipelineSession) -> str:
             source_tree_str=tree_str,
             key_file_snippets=key_file_snippets,
             repo_facts=repo_facts_str,
+            contract_text=contract_text,
         )
+
+        usage_total = {"total_tokens": 0, "prompt_tokens": 0, "completion_tokens": 0}
+        contract_issues: list[dict] = []
+        patched_sections: list[str] = []
+
+        def _add_usage(res: dict) -> None:
+            u = res.get("usage") or {}
+            for k in usage_total:
+                try:
+                    usage_total[k] += int(u.get(k, 0) or 0)
+                except (TypeError, ValueError):
+                    pass
 
         try:
             # max_tokens=8192 (2026-09-14): 6144 仍会在 §5.x 处截断 architecture.md
             # （claude-review 实测指出表格未闭合），8192 为 DeepSeek 安全输出上限。
             result = _call_llm(session, system_prompt, user_prompt, max_tokens=8192)
+            analysis = result["content"]
+            _add_usage(result)
+
+            contract_issues = validate_arch_contract(analysis)
+            blocking = contract_blocking_issues(contract_issues)
+            patch_keys = arch_missing_section_keys(contract_issues)
+            # 只对契约格式文档做定向补全；legacy 输出保持旧行为（不额外调用）。
+            if blocking and patch_keys and is_arch_contract_document(analysis):
+                log.warning(
+                    "Architecture missing %d contract section(s): %s — targeted patch",
+                    len(patch_keys), ", ".join(patch_keys),
+                )
+                p_sys, p_user = build_arch_patch_prompt(
+                    patch_keys,
+                    spec_content=spec_content,
+                    doc=analysis,
+                    contract_text=contract_text,
+                )
+                patch_result = _call_llm(session, p_sys, p_user, max_tokens=6000)
+                analysis = merge_arch_patch(analysis, patch_result["content"])
+                _add_usage(patch_result)
+                patched_sections = patch_keys
+                contract_issues = validate_arch_contract(analysis)
         except Exception as e:  # noqa: BLE001
             log.error(f"LLM call failed during architecture analysis: {e}")
             raise PipelineStepError(
@@ -141,16 +190,32 @@ def step_claude_arch(session: PipelineSession) -> str:
                 f"Spec: {session.spec_path}"
             )
 
-        analysis = result["content"]
-        usage = result.get("usage", {})
         log.info(
             "LLM returned %d tokens (prompt=%s, completion=%s)",
-            usage.get("total_tokens", "?"),
-            usage.get("prompt_tokens", "?"),
-            usage.get("completion_tokens", "?"),
+            usage_total["total_tokens"],
+            usage_total["prompt_tokens"],
+            usage_total["completion_tokens"],
         )
-        session.token_usage_total += usage.get("total_tokens", 0)
-        session.token_usage_steps.append({"step": "architecture", "usage": usage})
+        session.token_usage_total += usage_total["total_tokens"]
+        session.token_usage_steps.append({"step": "architecture", "usage": usage_total})
+
+        # ── 契约报告（可见、可审计）────────────────────────────────
+        has_blocking = bool(contract_blocking_issues(contract_issues))
+        contract_report = {
+            "contract_version": ARCH_CONTRACT_VERSION,
+            "compliance": (
+                "legacy" if not is_arch_contract_document(analysis)
+                else ("partial" if has_blocking else "ok")
+            ),
+            "issues": contract_issues,
+            "patched_sections": patched_sections,
+        }
+        try:
+            (session.session_dir / "architecture-contract-report.json").write_text(
+                json.dumps(contract_report, indent=2, ensure_ascii=False)
+            )
+        except OSError as e:
+            log.warning("Cannot write architecture contract report: %s", e)
 
         out_path = session.session_dir / "architecture.md"
         try:

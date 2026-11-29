@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Optional
 
 from yuleosh.pipeline.review_guard import numbered_source
-from yuleosh.pipeline.prd_contract import SENTINEL as _PRD_SENTINEL, render_contract
+from yuleosh.pipeline.prd_contract import SENTINEL as _CONTRACT_SENTINEL, render_contract
 
 # ---------------------------------------------------------------------------
 # Prompt version management (T1.5: spec-delta 联动)
@@ -37,7 +37,7 @@ PROMPT_VERSIONS: dict[str, str] = {
     "super-analysis":     "1.1.0",
     "prd":                "1.2.0",  # prd-v1 输出契约 + 结束哨兵 (2026-11-29)
     "internal-review":    "1.0.0",
-    "architecture":       "1.0.0",
+    "architecture":       "1.1.0",  # arch-v1 输出契约 + 结束哨兵 (2026-11-29)
     "development":        "1.0.0",
     "test-planning":      "1.0.0",
     "code-review":        "1.0.0",
@@ -335,7 +335,7 @@ def build_prd_prompt(
     user_prompt += (
         "\n\n## 输出格式（强制）\n"
         "按上方 OUTPUT CONTRACT 逐章输出，每章第一行是 SECTION 标记，"
-        f"文档最后一行必须是 `{_PRD_SENTINEL}`。"
+        f"文档最后一行必须是 `{_CONTRACT_SENTINEL}`。"
     )
     return system_prompt, user_prompt
 
@@ -354,6 +354,7 @@ def build_architecture_prompt(
     source_tree_str: str,
     key_file_snippets: list[str],
     repo_facts: str = "",
+    contract_text: str = "",
 ) -> tuple[str, str]:
     """Build an architecture design prompt.
 
@@ -361,6 +362,8 @@ def build_architecture_prompt(
     (test framework etc.) so the architecture doc doesn't hallucinate
     the test infrastructure (r21f: arch doc said Unity, repo uses custom
     CHECK harness).
+
+    contract_text (arch-v1): 输出契约，默认由 architecture_contract 渲染。
     """
     tech_stack_str = ", ".join(sorted(tech_stack)) if tech_stack else "Python"
 
@@ -425,7 +428,18 @@ def build_architecture_prompt(
         + "\n".join(key_file_snippets[:10])
         + "\n\nWrite a comprehensive architecture document."
     )
-    return system_prompt + _rework_suffix() + _recall_suffix(), user_prompt
+    from yuleosh.pipeline.architecture_contract import (
+        render_contract as _render_arch_contract,
+    )
+    from yuleosh.pipeline.artifact_contract import SENTINEL as _ARCH_SENTINEL
+    system_prompt = system_prompt + _rework_suffix() + _recall_suffix()
+    system_prompt += "\n\n" + (contract_text.strip() or _render_arch_contract())
+    user_prompt += (
+        "\n\n## 输出格式（强制）\n"
+        "按上方 OUTPUT CONTRACT 逐章输出，每章第一行是 SECTION 标记，"
+        f"文档最后一行必须是 `{_ARCH_SENTINEL}`。"
+    )
+    return system_prompt, user_prompt
 
 
 # ---------------------------------------------------------------------------

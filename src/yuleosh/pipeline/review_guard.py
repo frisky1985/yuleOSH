@@ -26,6 +26,7 @@ Review hallucination guards (2026-08-20 r22 real-4 复盘).
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 log = logging.getLogger("pipeline.review_guard")
@@ -239,4 +240,202 @@ def validate_review_findings(
             "validated": True,
         }
 
+    return review
+
+
+# ---------------------------------------------------------------------------
+# P1 (2026-11-29): findings schema 契约 + 需求引用校验
+# ---------------------------------------------------------------------------
+
+_SEVERITY_MAP = {
+    "blocker": "critical",
+    "critical": "critical",
+    "error": "critical",
+    "high": "critical",
+    "major": "major",
+    "warning": "major",
+    "medium": "major",
+    "minor": "minor",
+    "low": "minor",
+    "suggestion": "info",
+    "info": "info",
+    "note": "info",
+}
+
+_CLAIM_ID_RE = re.compile(r"\b([A-Z]{2,3}-\d+(?:\.\d+)?)\b")
+
+
+def _normalize_severity(value: Any) -> str:
+    return _SEVERITY_MAP.get(str(value or "info").strip().lower(), "info")
+
+
+def _finding_message(f: dict) -> str:
+    for key in ("message", "description", "detail", "claim", "title"):
+        text = f.get(key)
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+    return ""
+
+
+def _finding_evidence(f: dict) -> str:
+    for key in ("evidence", "snippet", "code", "excerpt"):
+        text = f.get(key)
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+    return ""
+
+
+def _recalc_breakdown(review: dict[str, Any]) -> dict[str, int]:
+    breakdown = {"critical": 0, "major": 0, "minor": 0, "info": 0}
+    for f in review.get("findings") or []:
+        if not isinstance(f, dict):
+            continue
+        sev = _normalize_severity(f.get("severity"))
+        breakdown[sev] += 1
+    review["finding_breakdown"] = breakdown
+    if (
+        review.get("status") == "failed"
+        and breakdown["critical"] == 0
+        and breakdown["major"] == 0
+    ):
+        review["status"] = "passed"
+        review.setdefault(
+            "status_recalculated",
+            "failed→passed: 契约校验后无 critical/major finding",
+        )
+    return breakdown
+
+
+def validate_findings_schema(
+    review: dict[str, Any],
+    *,
+    require_evidence_for_blocker: bool = True,
+) -> dict[str, Any]:
+    """P1: findings 结构契约。
+
+    规则（纯代码，零 LLM 成本）：
+      - severity 归一化到 critical/major/minor/info（blocker→critical 等）
+      - critical/major 必须有非空 message 与 file；否则降级 minor
+      - critical 必须有 evidence/snippet；否则降级 minor（无证据的 blocker
+        不得阻塞 pipeline）
+      - 非 dict finding 直接丢弃
+    """
+    findings = review.get("findings")
+    if not isinstance(findings, list) or not findings:
+        return review
+
+    kept: list[dict] = []
+    dropped = normalized = downgraded = 0
+    for f in findings:
+        if not isinstance(f, dict):
+            dropped += 1
+            continue
+        orig = f.get("severity")
+        sev = _normalize_severity(orig)
+        if str(orig or "").strip().lower() != sev:
+            f["severity_original"] = orig
+            normalized += 1
+
+        if sev in ("critical", "major") and not _finding_message(f):
+            f["schema_invalid"] = "missing_message"
+            sev = "info"
+            downgraded += 1
+        elif (
+            sev in ("critical", "major")
+            and f.get("line") is not None
+            and not f.get("file")
+        ):
+            # 有行号无文件 → 位置不可验证；无行号无文件的全局性问题保留原级
+            f["schema_invalid"] = "missing_file"
+            sev = "minor"
+            downgraded += 1
+        elif (
+            sev == "critical"
+            and require_evidence_for_blocker
+            and not _finding_evidence(f)
+        ):
+            f["schema_invalid"] = "blocker_without_evidence"
+            sev = "minor"
+            downgraded += 1
+
+        f["severity"] = sev
+        kept.append(f)
+
+    review["findings"] = kept
+    if dropped or normalized or downgraded:
+        review["schema_stats"] = {
+            "dropped": dropped,
+            "normalized": normalized,
+            "downgraded": downgraded,
+            "kept": len(kept),
+            "validated": True,
+        }
+    _recalc_breakdown(review)
+    return review
+
+
+def validate_claim_references(
+    review: dict[str, Any],
+    upstream_text: str,
+) -> dict[str, Any]:
+    """P1: 需求引用校验 — finding 不得凭空引用上游不存在的需求编号。
+
+    从 finding 文本提取 ``FR-xxx / SR-xxx / SW-xxx / NFR-xxx / G-xx`` 等
+    编号；若编号不在上游（spec/PRD）中 → 标记 ``unsupported_claim_ids``
+    并降级为 minor（保留可见性，但不阻塞）。
+    """
+    findings = review.get("findings") or []
+    if not findings or not upstream_text.strip():
+        return review
+
+    allowed = {m.upper() for m in _CLAIM_ID_RE.findall(upstream_text)}
+    checked = unsupported = 0
+    unknown_ids: set[str] = set()
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        text = " ".join(
+            str(f.get(k) or "")
+            for k in ("message", "description", "detail", "claim", "rule")
+        )
+        cited = {m.upper() for m in _CLAIM_ID_RE.findall(text)}
+        if not cited:
+            continue
+        checked += 1
+        missing = sorted(cited - allowed)
+        if not missing:
+            continue
+        unsupported += 1
+        unknown_ids.update(missing)
+        f["unsupported_claim_ids"] = missing
+        if f.get("severity") in ("critical", "major"):
+            f["severity_original"] = f.get("severity")
+            f["severity"] = "minor"
+            f["downgraded_reason"] = "unsupported_claim_reference"
+
+    if checked:
+        review["claim_check"] = {
+            "checked_findings": checked,
+            "unsupported_findings": unsupported,
+            "unknown_ids": sorted(unknown_ids),
+            "validated": True,
+        }
+        if unsupported:
+            _recalc_breakdown(review)
+    return review
+
+
+def sanitize_review(
+    review: dict[str, Any],
+    source_files: list[dict[str, Any]] | None = None,
+    upstream_text: str = "",
+) -> dict[str, Any]:
+    """统一入口：去重 → schema → file:line → 需求引用 → 重算结论。"""
+    dedupe_review_findings(review)
+    validate_findings_schema(review)
+    if source_files:
+        validate_review_findings(review, source_files)
+    if upstream_text:
+        validate_claim_references(review, upstream_text)
+    _recalc_breakdown(review)
     return review

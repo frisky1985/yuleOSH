@@ -229,6 +229,57 @@ class TestStepClaudeArch:
         usage = [s for s in mock_session.token_usage_steps if s["step"] == "architecture"][0]
         assert usage["usage"]["total_tokens"] == 750
 
+    # ── arch-v1 契约：缺章定向补全 ──────────────────────────────────────────
+
+    @patch("yuleosh.pipeline.step_handlers.execution._call_llm")
+    @patch("yuleosh.pipeline.step_handlers.execution.os.environ")
+    def test_contract_missing_chapter_targeted_patch(self, mock_environ,
+                                                     mock_call_llm,
+                                                     mock_session, tmp_path):
+        """GIVEN 架构输出带契约标记但缺一章
+           WHEN step_claude_arch runs
+           THEN 第二次调用是定向补全，合并后章节齐全。"""
+        from yuleosh.pipeline.architecture_contract import DEFAULT_SECTIONS
+        from yuleosh.pipeline.artifact_contract import SENTINEL
+
+        mock_environ.get.return_value = str(tmp_path)
+        _setup_project_structure(tmp_path)
+
+        def _doc(omit: str | None = None) -> str:
+            parts = []
+            for s in DEFAULT_SECTIONS:
+                if s.key == omit:
+                    continue
+                parts.append(
+                    f"<!-- SECTION:{s.number} id={s.key} -->\n"
+                    f"## {s.title}\n本节说明 {s.key} 的设计内容。\n"
+                )
+            parts.append(SENTINEL)
+            return "\n".join(parts)
+
+        patch = (
+            "<!-- SECTION:03 id=contexts -->\n"
+            "## 3. 限界上下文与领域边界 (Bounded Contexts)\n"
+            "补充的限界上下文内容。\n"
+        )
+        mock_call_llm.side_effect = [
+            _fake_llm_result(_doc(omit="contexts")),
+            _fake_llm_result(patch),
+        ]
+
+        result = step_claude_arch(mock_session)
+
+        assert mock_call_llm.call_count == 2
+        content = Path(result).read_text()
+        assert "补充的限界上下文内容" in content
+        assert content.count("<!-- SECTION:03") == 1
+        report = json.loads(
+            (mock_session.session_dir / "architecture-contract-report.json")
+            .read_text()
+        )
+        assert report["compliance"] == "ok"
+        assert report["patched_sections"] == ["contexts"]
+
     # ── Write error ─────────────────────────────────────────────────────────
 
     @patch("yuleosh.pipeline.step_handlers.execution._call_llm")
