@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Optional
 
 from yuleosh.pipeline.review_guard import numbered_source
+from yuleosh.pipeline.prd_contract import SENTINEL as _PRD_SENTINEL, render_contract
 
 # ---------------------------------------------------------------------------
 # Prompt version management (T1.5: spec-delta 联动)
@@ -34,7 +35,7 @@ from yuleosh.pipeline.review_guard import numbered_source
 
 PROMPT_VERSIONS: dict[str, str] = {
     "super-analysis":     "1.1.0",
-    "prd":                "1.1.0",
+    "prd":                "1.2.0",  # prd-v1 输出契约 + 结束哨兵 (2026-11-29)
     "internal-review":    "1.0.0",
     "architecture":       "1.0.0",
     "development":        "1.0.0",
@@ -188,8 +189,14 @@ def build_prd_prompt(
     super_analysis_content: str = "",
     existing_headers: str = "",
     project_asil: str = "",
+    contract_text: str = "",
 ) -> tuple[str, str]:
-    """Build a Product Requirements Document (PRD) generation prompt."""
+    """Build a Product Requirements Document (PRD) generation prompt.
+
+    ``contract_text`` 是输出契约（默认 ``prd_contract.render_contract()``）。
+    契约放在 system prompt 末尾（近位效应），把「章节齐全 + 结束哨兵」变成
+    可机检的输出格式，而不是又一条容易被忽略的散文要求。
+    """
     system_prompt = (
         "You are a senior product manager (Hermes). Given an OpenSpec specification "
         "document and optionally a S.U.P.E.R analysis, generate a comprehensive "
@@ -320,7 +327,17 @@ def build_prd_prompt(
         f"Map each requirement to concrete user stories and acceptance criteria. "
         f"Assign priority (P0/P1/P2) to each requirement group."
     )
-    return system_prompt + _rework_suffix() + _recall_suffix(), user_prompt
+    # 输出契约（prd-v1）放在最后：章节骨架、逐字标题、结束哨兵、失败语义。
+    # 结构不完整由 prd_contract.validate_contract() 机检，不依赖模型自评。
+    contract_block = (contract_text or render_contract()).strip()
+    system_prompt = system_prompt + _rework_suffix() + _recall_suffix()
+    system_prompt += "\n\n" + contract_block
+    user_prompt += (
+        "\n\n## 输出格式（强制）\n"
+        "按上方 OUTPUT CONTRACT 逐章输出，每章第一行是 SECTION 标记，"
+        f"文档最后一行必须是 `{_PRD_SENTINEL}`。"
+    )
+    return system_prompt, user_prompt
 
 
 # ---------------------------------------------------------------------------

@@ -26,6 +26,16 @@ from yuleosh.pipeline.prompts import (
     build_prd_prompt,
     build_internal_review_prompt,
 )
+from yuleosh.pipeline.prd_contract import (
+    CONTRACT_VERSION,
+    blocking_issues,
+    build_patch_prompt,
+    is_contract_document,
+    load_contract_text,
+    merge_patch,
+    missing_section_keys,
+    validate_contract,
+)
 
 log = logging.getLogger("pipeline.step_handlers.analysis")
 
@@ -283,6 +293,11 @@ def step_hermes_prd(session: PipelineSession) -> str:
         except Exception as e:  # pragma: no cover - defensive
             log.warning("project asil load failed (non-fatal): %s", e)
 
+        # ── 输出契约 (prd-v1, 2026-11-29) ──────────────────────────────
+        # 章节骨架 + 结束哨兵 + 失败语义注入 system prompt；结构完整性由
+        # prd_contract.validate_contract() 机检，不依赖模型自评。
+        contract_text = load_contract_text(session.project_dir)
+
         system_prompt, user_prompt = build_prd_prompt(
             spec_content=spec_content,
             spec_name=Path(session.spec_path).name,
@@ -291,22 +306,68 @@ def step_hermes_prd(session: PipelineSession) -> str:
             super_analysis_content=super_content,
             existing_headers=existing_headers,
             project_asil=project_asil,
+            contract_text=contract_text,
         )
 
         max_retries = 2
         result: dict | None = None
+        analysis = ""
         missing_sections: list[str] = []
         truncations: list[str] = []
+        contract_issues: list[dict] = []
+        patch_rounds: list[dict] = []
+        pending_patch: dict | None = None
+        last_patch_improved: bool | None = None
+        usage_total = {"total_tokens": 0, "prompt_tokens": 0, "completion_tokens": 0}
         # PRD prompt 含 spec + 既有头文件 + S.U.P.E.R — DeepSeek 长输出
         # 经常超过 chat_completion 60s 默认 (2026-08-16 实证: r14 PRD
         # LLM call timed out)。与 codegen 共用 YULEOSH_CODEGEN_LLM_TIMEOUT。
         timeout_s = int(os.environ.get("YULEOSH_CODEGEN_LLM_TIMEOUT", "120"))
+
+        def _accumulate(res: dict) -> None:
+            usage = res.get("usage") or {}
+            for key in usage_total:
+                try:
+                    usage_total[key] += int(usage.get(key, 0) or 0)
+                except (TypeError, ValueError):
+                    pass
+
         for attempt in range(max_retries + 1):
             try:
-                # max_tokens=16000: PRD 是长文档 (51 SHALL + FR 表 + AC 表),
-                # 4096 默认会截断 (2026-08-16 实证: 尾部断在 NFR-002)。
-                result = _call_llm(session, system_prompt, user_prompt,
-                                   max_tokens=16000, timeout=timeout_s)
+                if attempt == 0:
+                    # max_tokens=16000: PRD 是长文档 (51 SHALL + FR 表 + AC 表),
+                    # 4096 默认会截断 (2026-08-16 实证: 尾部断在 NFR-002)。
+                    result = _call_llm(session, system_prompt, user_prompt,
+                                       max_tokens=16000, timeout=timeout_s)
+                    analysis = result["content"]
+                else:
+                    patch_keys = missing_section_keys(contract_issues)
+                    # 定向补全：只补缺失章节 / 缺失 spec 编号；有截断信号时
+                    # 说明正文被切断，退回整篇重写（补章节救不了被截断的正文）。
+                    can_patch = bool(missing_sections or patch_keys) and not truncations
+                    if last_patch_improved is False:
+                        can_patch = False  # 上轮补全无效 → 不空转
+                    if can_patch:
+                        pending_patch = {
+                            "attempt": attempt,
+                            "keys": patch_keys or ["fr"],
+                            "missing_before": sorted(missing_sections),
+                            "blocking_before": len(blocking_issues(contract_issues)),
+                        }
+                        p_sys, p_user = build_patch_prompt(
+                            patch_keys or ["fr"],
+                            spec_content=spec_content,
+                            doc=analysis,
+                            missing_spec_ids=missing_sections,
+                            contract_text=contract_text,
+                        )
+                        result = _call_llm(session, p_sys, p_user,
+                                           max_tokens=6000, timeout=timeout_s)
+                        analysis = merge_patch(analysis, result["content"])
+                    else:
+                        result = _call_llm(session, system_prompt, user_prompt,
+                                           max_tokens=16000, timeout=timeout_s)
+                        analysis = result["content"]
             except Exception as e:
                 log.error(f"LLM call failed during PRD generation: {e}")
                 # Graceful degradation (2026-09-16): when the LLM provider is
@@ -326,43 +387,85 @@ def step_hermes_prd(session: PipelineSession) -> str:
                     f"Spec: {session.spec_path}"
                 )
 
-            analysis = result["content"]
-            # ── Section coverage check (best effort, only after first pass) ──
+            _accumulate(result)
+            # ── Section coverage check ──────────────────────────────────
             missing_sections = _check_prd_section_coverage(spec_content, analysis)
             # ── Truncation check (2026-08-16): AC 截断/尾部未闭合 → 重试 ──
             truncations = _detect_prd_truncation(analysis, len(scenarios))
-            if not missing_sections and not truncations:
+            # ── 契约校验 (prd-v1): 章节齐全 / 哨兵 / 占位符 ─────────────
+            contract_issues = validate_contract(analysis)
+            blocking = blocking_issues(contract_issues)
+
+            if pending_patch is not None:
+                score_before = (len(pending_patch["missing_before"])
+                                + pending_patch["blocking_before"])
+                score_after = len(missing_sections) + len(blocking)
+                last_patch_improved = score_after < score_before
+                pending_patch.update({
+                    "missing_after": sorted(missing_sections),
+                    "improved": last_patch_improved,
+                })
+                patch_rounds.append(pending_patch)
+                pending_patch = None
+
+            if not missing_sections and not truncations and not blocking:
                 break
             if attempt < max_retries:
                 log.warning(
                     "PRD incomplete: %d missing section(s) + %d truncation "
-                    "signal(s) — retry %d/%d",
-                    len(missing_sections), len(truncations),
+                    "signal(s) + %d contract issue(s) — retry %d/%d",
+                    len(missing_sections), len(truncations), len(blocking),
                     attempt + 1, max_retries,
                 )
-                user_prompt = _prd_retry_prompt(user_prompt, missing_sections)
+                if missing_sections:
+                    user_prompt = _prd_retry_prompt(user_prompt, missing_sections)
                 if truncations:
                     user_prompt = _prd_truncation_retry_prompt(
                         user_prompt, truncations,
                     )
+                if blocking:
+                    user_prompt += (
+                        "\n\n## ⚠️ 契约缺口（自动校验）\n"
+                        + "\n".join(f"- {i['message']}" for i in blocking)
+                        + "\n请补齐上述章节并保留全部 SECTION 标记与结束哨兵。\n"
+                    )
 
         assert result is not None, "PRD LLM call did not return a result"
-        usage = result.get("usage", {})
         log.info(
             "LLM returned %d tokens (prompt=%s, completion=%s)",
-            usage.get("total_tokens", "?"),
-            usage.get("prompt_tokens", "?"),
-            usage.get("completion_tokens", "?"),
+            usage_total["total_tokens"],
+            usage_total["prompt_tokens"],
+            usage_total["completion_tokens"],
         )
-        session.token_usage_total += usage.get("total_tokens", 0)
-        session.token_usage_steps.append({"step": "prd", "usage": usage})
+        session.token_usage_total += usage_total["total_tokens"]
+        session.token_usage_steps.append({"step": "prd", "usage": usage_total})
+
+        # ── 契约报告（可见、可审计；不静默降质）───────────────────────
+        has_blocking = bool(blocking_issues(contract_issues))
+        contract_report = {
+            "contract_version": CONTRACT_VERSION,
+            "compliance": (
+                "legacy" if not is_contract_document(analysis)
+                else ("partial" if has_blocking else "ok")
+            ),
+            "issues": contract_issues,
+            "patch_rounds": patch_rounds,
+        }
+        try:
+            (session.session_dir / "prd-contract-report.json").write_text(
+                json.dumps(contract_report, indent=2, ensure_ascii=False)
+            )
+        except OSError as e:
+            log.warning("Cannot write PRD contract report: %s", e)
+        contract_blockers = [i["message"] for i in blocking_issues(contract_issues)]
 
         full_output = (
             f"# PRD: {session.name}\n\n"
             f"> Generated from spec: {session.spec_path}\n"
             f"> Generated by: LLM ({result.get('model', 'unknown')})\n"
             f"> Requirements: {len(requirements)}  |  Scenarios: {len(scenarios)}\n"
-            f"> Tokens: {usage.get('total_tokens', '?')} (prompt {usage.get('prompt_tokens', '?')} + completion {usage.get('completion_tokens', '?')})\n\n"
+            f"> Tokens: {usage_total['total_tokens']} (prompt {usage_total['prompt_tokens']} + completion {usage_total['completion_tokens']})\n"
+            f"> Contract: {CONTRACT_VERSION} / {contract_report['compliance']}\n\n"
             f"{analysis}"
         )
 
@@ -374,17 +477,22 @@ def step_hermes_prd(session: PipelineSession) -> str:
             raise PipelineStepError(f"Cannot write PRD: {e}")
 
         # ── Sidecar coverage report (never silently pass) ──
-        if missing_sections or truncations:
+        if missing_sections or truncations or has_blocking:
             cov_report = {
                 "session": session.name,
                 "timestamp": datetime.now(UTC).isoformat(),
                 "status": "partial",
                 "missing_spec_sections": missing_sections,
                 "truncation_signals": truncations,
+                "contract_version": CONTRACT_VERSION,
+                "contract_compliance": contract_report["compliance"],
+                "contract_blockers": contract_blockers,
+                "patch_rounds": patch_rounds,
                 "message": (
                     f"PRD written but incomplete: {len(missing_sections)} "
                     f"missing section(s) + {len(truncations)} truncation "
-                    "signal(s). Review and extend the PRD before release."
+                    f"signal(s) + {len(contract_blockers)} contract blocker(s). "
+                    "Review and extend the PRD before release."
                 ),
             }
             try:
@@ -396,7 +504,8 @@ def step_hermes_prd(session: PipelineSession) -> str:
 
         print(f"  ✅ [Hermes] AI-powered PRD generated at {out_path}"
               + (f" (⚠️ missing {len(missing_sections)} section(s): {', '.join(missing_sections)})" if missing_sections else "")
-              + (f" (⚠️ {len(truncations)} truncation signal(s))" if truncations else ""))
+              + (f" (⚠️ {len(truncations)} truncation signal(s))" if truncations else "")
+              + (f" (⚠️ contract: {len(contract_blockers)} blocker(s))" if has_blocking else ""))
         log.info(f"AI-powered PRD saved to {out_path}")
         return str(out_path)
     except PipelineStepError:
