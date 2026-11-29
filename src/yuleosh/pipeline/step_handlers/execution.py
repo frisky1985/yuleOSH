@@ -45,7 +45,19 @@ from yuleosh.pipeline.architecture_contract import (
     missing_section_keys as arch_missing_section_keys,
     validate_contract as validate_arch_contract,
 )
-from yuleosh.pipeline.artifact_contract import blocking_issues as contract_blocking_issues
+from yuleosh.pipeline.artifact_contract import (
+    blocking_issues as contract_blocking_issues,
+    build_patch_prompt as build_artifact_patch_prompt,
+    is_contract_document as is_artifact_contract_document,
+    load_contract_text as load_artifact_contract_text,
+    merge_patch as merge_artifact_patch,
+    missing_section_keys as artifact_missing_section_keys,
+    validate_contract as validate_artifact_contract,
+)
+from yuleosh.pipeline.reporting_contracts import (
+    TEST_PLANNING_CONTRACT,
+    TEST_PLANNING_CONTRACT_VERSION,
+)
 
 log = logging.getLogger("pipeline.step_handlers.execution")
 
@@ -1051,7 +1063,10 @@ def step_test_planning(session: PipelineSession) -> str:
             except Exception as e:  # pragma: no cover - defensive  # noqa: BLE001
                 log.warning("claude-review read failed (non-fatal): %s", e)
 
-        # --- Build prompt ---
+        # --- Build prompt（test-plan-v1 输出契约）---
+        contract_text = load_artifact_contract_text(
+            session.project_dir, TEST_PLANNING_CONTRACT
+        )
         system_prompt, user_prompt = build_test_planning_prompt(
             spec_content=spec_content,
             requirements=requirements,
@@ -1059,15 +1074,60 @@ def step_test_planning(session: PipelineSession) -> str:
             development_plan_content=dev_plan_content,
             repo_facts=repo_facts_str,
             claude_review_feedback=claude_review_feedback,
+            contract_text=contract_text,
         )
 
         # --- Call LLM ---
+        usage_total = {"total_tokens": 0, "prompt_tokens": 0, "completion_tokens": 0}
+        contract_issues: list[dict] = []
+        patched_sections: list[str] = []
+
+        def _add_usage(res: dict) -> None:
+            u = res.get("usage") or {}
+            for k in usage_total:
+                try:
+                    usage_total[k] += int(u.get(k, 0) or 0)
+                except (TypeError, ValueError):
+                    pass
+
         try:
             # max_tokens=8192 (2026-08-17 r21b): 6144 仍截断 — r21b test-plan
             # completion 恰好 6144 (上限), SW-006 位置坐标系条目被切断,
             # claude-review 报"测试计划中途截断"。spec 增长 (16 guardrails +
             # 多 SW 追溯矩阵) 需要更大输出预算。对齐 TASK_BUDGETS.
             result = _call_llm(session, system_prompt, user_prompt, max_tokens=8192)
+            plan = result["content"]
+            _add_usage(result)
+
+            contract_issues = validate_artifact_contract(
+                plan, TEST_PLANNING_CONTRACT
+            )
+            blocking = contract_blocking_issues(contract_issues)
+            patch_keys = artifact_missing_section_keys(
+                contract_issues, TEST_PLANNING_CONTRACT
+            )
+            # 只对契约格式文档做定向补全；legacy 输出保持旧行为。
+            if blocking and patch_keys and is_artifact_contract_document(plan):
+                log.warning(
+                    "Test plan missing %d contract section(s): %s — targeted patch",
+                    len(patch_keys), ", ".join(patch_keys),
+                )
+                p_sys, p_user = build_artifact_patch_prompt(
+                    patch_keys,
+                    contract=TEST_PLANNING_CONTRACT,
+                    spec_content=spec_content,
+                    doc=plan,
+                    contract_text=contract_text,
+                )
+                patch_result = _call_llm(session, p_sys, p_user, max_tokens=6000)
+                plan = merge_artifact_patch(
+                    plan, patch_result["content"], TEST_PLANNING_CONTRACT
+                )
+                _add_usage(patch_result)
+                patched_sections = patch_keys
+                contract_issues = validate_artifact_contract(
+                    plan, TEST_PLANNING_CONTRACT
+                )
         except Exception as e:  # noqa: BLE001
             log.error(f"LLM call failed during test planning: {e}")
             raise PipelineStepError(
@@ -1075,25 +1135,43 @@ def step_test_planning(session: PipelineSession) -> str:
                 f"Spec: {session.spec_path}"
             )
 
-        plan = result["content"]
-        usage = result.get("usage", {})
         log.info(
             "LLM returned %d tokens (prompt=%s, completion=%s)",
-            usage.get("total_tokens", "?"),
-            usage.get("prompt_tokens", "?"),
-            usage.get("completion_tokens", "?"),
+            usage_total["total_tokens"],
+            usage_total["prompt_tokens"],
+            usage_total["completion_tokens"],
         )
-        session.token_usage_total += usage.get("total_tokens", 0)
-        session.token_usage_steps.append({"step": "test-planning", "usage": usage})
+        session.token_usage_total += usage_total["total_tokens"]
+        session.token_usage_steps.append(
+            {"step": "test-planning", "usage": usage_total}
+        )
+
+        # ── 契约报告（可见、可审计）────────────────────────────────
+        has_blocking = bool(contract_blocking_issues(contract_issues))
+        contract_report = {
+            "contract_version": TEST_PLANNING_CONTRACT_VERSION,
+            "compliance": (
+                "legacy" if not is_artifact_contract_document(plan)
+                else ("partial" if has_blocking else "ok")
+            ),
+            "issues": contract_issues,
+            "patched_sections": patched_sections,
+        }
+        try:
+            (session.session_dir / "test-plan-contract-report.json").write_text(
+                json.dumps(contract_report, indent=2, ensure_ascii=False)
+            )
+        except OSError as e:
+            log.warning("Cannot write test-plan contract report: %s", e)
 
         full_output = (
             f"# Test Plan: {session.name}\n\n"
             f"> Generated by: LLM ({result.get('model', 'unknown')})\n"
             f"> Source spec: {session.spec_path}\n"
             f"> Requirements: {len(requirements)}\n"
-            f"> Tokens: {usage.get('total_tokens', '?')} "
-            f"(prompt {usage.get('prompt_tokens', '?')} + "
-            f"completion {usage.get('completion_tokens', '?')})\n\n"
+            f"> Tokens: {usage_total['total_tokens']} "
+            f"(prompt {usage_total['prompt_tokens']} + "
+            f"completion {usage_total['completion_tokens']})\n\n"
             f"{plan}"
         )
 

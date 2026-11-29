@@ -27,16 +27,26 @@ class TestPromptVersions:
         assert versions["super-analysis"] == "1.1.0"
         assert versions["prd"] == "1.2.0"
         assert versions["architecture"] == "1.1.0"
+        assert versions["test-planning"] == "1.1.0"
+        assert versions["final-report"] == "1.1.0"
         assert all(
             versions[k] == "1.0.0"
             for k in versions
-            if k not in ("super-analysis", "prd", "architecture")
+            if k not in (
+                "super-analysis",
+                "prd",
+                "architecture",
+                "test-planning",
+                "final-report",
+            )
         )
 
     def test_get_prompt_version(self):
         assert get_prompt_version("super-analysis") == "1.1.0"
         assert get_prompt_version("prd") == "1.2.0"
         assert get_prompt_version("architecture") == "1.1.0"
+        assert get_prompt_version("test-planning") == "1.1.0"
+        assert get_prompt_version("final-report") == "1.1.0"
         assert get_prompt_version("unknown") == "0.0.0"
 
 

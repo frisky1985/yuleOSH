@@ -39,9 +39,9 @@ PROMPT_VERSIONS: dict[str, str] = {
     "internal-review":    "1.0.0",
     "architecture":       "1.1.0",  # arch-v1 输出契约 + 结束哨兵 (2026-11-29)
     "development":        "1.0.0",
-    "test-planning":      "1.0.0",
+    "test-planning":      "1.1.0",  # test-plan-v1 输出契约 (2026-11-29)
     "code-review":        "1.0.0",
-    "final-report":       "1.0.0",
+    "final-report":       "1.1.0",  # report-v1 输出契约 (2026-11-29)
 }
 
 # Spec injection limit (chars). 2026-08-16: raised from hard-coded 12000/8000/
@@ -578,6 +578,7 @@ def build_test_planning_prompt(
     development_plan_content: Optional[str] = None,
     repo_facts: str = "",
     claude_review_feedback: str = "",
+    contract_text: str = "",
 ) -> tuple[str, str]:
     """Build a test-planning prompt that generates a comprehensive test plan.
 
@@ -679,6 +680,23 @@ def build_test_planning_prompt(
     )
 
     user_prompt = "".join(user_prompt_parts)
+
+    # test-plan-v1 输出契约：章节骨架 + 结束哨兵（结构完整性可机检）
+    from yuleosh.pipeline.artifact_contract import (
+        SENTINEL as _ARTIFACT_SENTINEL,
+        render_contract as _render_artifact_contract,
+    )
+    from yuleosh.pipeline.reporting_contracts import TEST_PLANNING_CONTRACT
+
+    system_prompt += "\n\n" + (
+        contract_text.strip()
+        or _render_artifact_contract(TEST_PLANNING_CONTRACT)
+    )
+    user_prompt += (
+        "\n\n## 输出格式（强制）\n"
+        f"按 {TEST_PLANNING_CONTRACT.version} 契约逐章输出，每章第一行是 "
+        f"SECTION 标记，文档最后一行必须是 `{_ARTIFACT_SENTINEL}`。"
+    )
     return system_prompt, user_prompt
 
 
@@ -809,6 +827,7 @@ def build_final_report_prompt(
     errors: list[str],
     artifact_paths: dict[str, str],
     artifact_summaries: dict[str, str],
+    contract_text: str = "",
 ) -> tuple[str, str]:
     """Build a final report prompt that asks the LLM to summarize the pipeline run.
 
@@ -870,6 +889,23 @@ def build_final_report_prompt(
     user_prompt += (
         "\n\nGenerate the final pipeline report in Markdown. "
         "Include an executive summary, key findings, artifact inventory, and next steps."
+    )
+
+    # report-v1 输出契约：章节骨架 + 结束哨兵（结构完整性可机检）
+    from yuleosh.pipeline.artifact_contract import (
+        SENTINEL as _ARTIFACT_SENTINEL,
+        render_contract as _render_artifact_contract,
+    )
+    from yuleosh.pipeline.reporting_contracts import FINAL_REPORT_CONTRACT
+
+    system_prompt += "\n\n" + (
+        contract_text.strip()
+        or _render_artifact_contract(FINAL_REPORT_CONTRACT)
+    )
+    user_prompt += (
+        "\n\n## 输出格式（强制）\n"
+        f"按 {FINAL_REPORT_CONTRACT.version} 契约逐章输出，每章第一行是 "
+        f"SECTION 标记，文档最后一行必须是 `{_ARTIFACT_SENTINEL}`。"
     )
     return system_prompt, user_prompt
 

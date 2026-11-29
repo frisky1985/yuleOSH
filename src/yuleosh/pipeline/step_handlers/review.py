@@ -217,6 +217,24 @@ def step_final_report(session: PipelineSession) -> str:
             except Exception:
                 artifact_summaries[key] = "(cannot read)"
 
+        # report-v1 输出契约（P2）：章节骨架 + 结束哨兵 + 缺章定向补全。
+        from yuleosh.pipeline.artifact_contract import (
+            blocking_issues as _contract_blocking,
+            build_patch_prompt as _build_patch,
+            is_contract_document as _is_contract_doc,
+            load_contract_text as _load_contract_text,
+            merge_patch as _merge_patch,
+            missing_section_keys as _missing_keys,
+            validate_contract as _validate_contract,
+        )
+        from yuleosh.pipeline.reporting_contracts import (
+            FINAL_REPORT_CONTRACT,
+            FINAL_REPORT_CONTRACT_VERSION,
+        )
+
+        contract_text = _load_contract_text(
+            session.project_dir, FINAL_REPORT_CONTRACT
+        )
         system_prompt, user_prompt = build_final_report_prompt(
             session_name=session.name,
             session_status=session.status,
@@ -225,27 +243,105 @@ def step_final_report(session: PipelineSession) -> str:
             errors=session.errors,
             artifact_paths=session.artifacts,
             artifact_summaries=artifact_summaries,
+            contract_text=contract_text,
         )
 
         try:
+            usage_total = {
+                "total_tokens": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+            }
+            contract_issues: list[dict] = []
+            patched_sections: list[str] = []
+
+            def _add_usage(res: dict) -> None:
+                u = res.get("usage") or {}
+                for k in usage_total:
+                    try:
+                        usage_total[k] += int(u.get(k, 0) or 0)
+                    except (TypeError, ValueError):
+                        pass
+
             result = _call_llm(session, system_prompt, user_prompt, max_tokens=6144)
             llm_report = result["content"]
-            usage = result.get("usage", {})
+            _add_usage(result)
+
+            contract_issues = _validate_contract(llm_report, FINAL_REPORT_CONTRACT)
+            patch_keys = _missing_keys(contract_issues, FINAL_REPORT_CONTRACT)
+            if (
+                _contract_blocking(contract_issues)
+                and patch_keys
+                and _is_contract_doc(llm_report)
+            ):
+                try:
+                    try:
+                        upstream_text = Path(session.spec_path).read_text(
+                            encoding="utf-8"
+                        )
+                    except OSError:
+                        upstream_text = ""
+                    p_sys, p_user = _build_patch(
+                        patch_keys,
+                        contract=FINAL_REPORT_CONTRACT,
+                        spec_content=upstream_text,
+                        doc=llm_report,
+                        contract_text=contract_text,
+                    )
+                    patch_result = _call_llm(
+                        session, p_sys, p_user, max_tokens=4000
+                    )
+                    llm_report = _merge_patch(
+                        llm_report, patch_result["content"], FINAL_REPORT_CONTRACT
+                    )
+                    _add_usage(patch_result)
+                    patched_sections = patch_keys
+                    contract_issues = _validate_contract(
+                        llm_report, FINAL_REPORT_CONTRACT
+                    )
+                except Exception as pe:  # noqa: BLE001 - 补全失败不丢主报告
+                    log.warning(
+                        "Final report targeted patch failed (non-fatal): %s", pe
+                    )
+
+            has_blocking = bool(_contract_blocking(contract_issues))
+            try:
+                (session.session_dir / "final-report-contract-report.json").write_text(
+                    json.dumps(
+                        {
+                            "contract_version": FINAL_REPORT_CONTRACT_VERSION,
+                            "compliance": (
+                                "legacy"
+                                if not _is_contract_doc(llm_report)
+                                else ("partial" if has_blocking else "ok")
+                            ),
+                            "issues": contract_issues,
+                            "patched_sections": patched_sections,
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+            except OSError as e:
+                log.warning("Cannot write final-report contract report: %s", e)
+
             log.info(
                 "LLM returned %d tokens for final report (prompt=%s, completion=%s)",
-                usage.get("total_tokens", "?"),
-                usage.get("prompt_tokens", "?"),
-                usage.get("completion_tokens", "?"),
+                usage_total["total_tokens"],
+                usage_total["prompt_tokens"],
+                usage_total["completion_tokens"],
             )
-            session.token_usage_total += usage.get("total_tokens", 0)
-            session.token_usage_steps.append({"step": "final-report", "usage": usage})
+            session.token_usage_total += usage_total["total_tokens"]
+            session.token_usage_steps.append(
+                {"step": "final-report", "usage": usage_total}
+            )
 
             full_output = (
                 f"# Final Report: {session.name}\n\n"
                 f"> Generated by: LLM ({result.get('model', 'unknown')})\n"
-                f"> Tokens: {usage.get('total_tokens', '?')} "
-                f"(prompt {usage.get('prompt_tokens', '?')} + "
-                f"completion {usage.get('completion_tokens', '?')})\n\n"
+                f"> Tokens: {usage_total['total_tokens']} "
+                f"(prompt {usage_total['prompt_tokens']} + "
+                f"completion {usage_total['completion_tokens']})\n\n"
                 f"{llm_report}"
             )
             try:
