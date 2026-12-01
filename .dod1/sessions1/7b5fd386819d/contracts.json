@@ -1,0 +1,45 @@
+{
+  "contracts": {
+    "spec_size": 14685,
+    "interfaces": [],
+    "guardrails": [],
+    "params": [],
+    "nvm_layout": {},
+    "requirements": [
+      "Req-001",
+      "Req-002",
+      "Req-003",
+      "Req-004",
+      "Req-005",
+      "Req-006",
+      "Req-007"
+    ],
+    "declares_interfaces": false
+  },
+  "validation": {
+    "passed": true,
+    "missing": [],
+    "details": {
+      "interfaces": {
+        "found": 0,
+        "headers": []
+      },
+      "requirements": {
+        "found": 7,
+        "unique": 7,
+        "duplicates": []
+      },
+      "guardrails": {
+        "found": 0,
+        "want": 0,
+        "ids": []
+      },
+      "params": {
+        "found": 0,
+        "want": 0,
+        "names": []
+      },
+      "nvm_layout": {}
+    }
+  }
+}
