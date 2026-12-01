@@ -4,9 +4,9 @@
   "project_dir": "/workspace",
   "spec_path": "/workspace/.dod1/run1/docs/spec.md",
   "status": "created",
-  "current_step": 7,
+  "current_step": 10,
   "created_at": "2026-12-01T20:35:28.356610",
-  "updated_at": "2026-12-01T20:35:28.488539",
+  "updated_at": "2026-12-01T20:54:40.540189",
   "steps": [
     {
       "step": 1,
@@ -90,10 +90,10 @@
       "name": "super-analysis",
       "agent": "小明",
       "action": "S.U.P.E.R 启动分析",
-      "status": "running",
+      "status": "completed",
       "started_at": "2026-12-01T20:35:28.492935",
-      "completed_at": null,
-      "output_path": null,
+      "completed_at": "2026-12-01T20:54:40.540160",
+      "output_path": "/workspace/.dod1/sessions1/c7464de53569/startup-analysis.md",
       "errors": []
     },
     {
@@ -101,8 +101,8 @@
       "name": "prd",
       "agent": "Hermes",
       "action": "产品需求分析",
-      "status": "pending",
-      "started_at": null,
+      "status": "running",
+      "started_at": "2026-12-01T20:54:40.544296",
       "completed_at": null,
       "output_path": null,
       "errors": []
@@ -123,8 +123,8 @@
       "name": "architecture",
       "agent": "Claude",
       "action": "架构设计",
-      "status": "pending",
-      "started_at": null,
+      "status": "running",
+      "started_at": "2026-12-01T20:54:40.546364",
       "completed_at": null,
       "output_path": null,
       "errors": []
@@ -1161,14 +1161,24 @@
     "sys-validation": "/workspace/.dod1/run1/docs/system-validation.md",
     "sys-req-review": "/workspace/.dod1/run1/.osh/evidence/sys-review.json",
     "sys_spec_alignment": "/workspace/.dod1/sessions1/c7464de53569/sys-spec-alignment.json",
-    "spec-check": "/workspace/.dod1/sessions1/c7464de53569/spec-check.json"
+    "spec-check": "/workspace/.dod1/sessions1/c7464de53569/spec-check.json",
+    "super-analysis": "/workspace/.dod1/sessions1/c7464de53569/startup-analysis.md"
   },
   "errors": [],
   "org_id": 0,
   "user_id": null,
   "user_email": null,
-  "token_usage_total": 0,
-  "token_usage_steps": [],
+  "token_usage_total": 9688,
+  "token_usage_steps": [
+    {
+      "step": "super-analysis",
+      "usage": {
+        "prompt_tokens": 8609,
+        "completion_tokens": 1079,
+        "total_tokens": 9688
+      }
+    }
+  ],
   "mock_mode": false,
   "gate_verdict": null,
   "verification_independence": {}
