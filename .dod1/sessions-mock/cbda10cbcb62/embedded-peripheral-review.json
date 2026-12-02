@@ -1,0 +1,25 @@
+{
+  "step": "embedded-peripheral-review",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T07:57:42.212155+00:00",
+  "status": "skipped",
+  "merged": true,
+  "sections": [
+    {
+      "name": "bsp",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-bsp.json",
+      "status": "skipped"
+    },
+    {
+      "name": "power",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-power.json",
+      "status": "skipped"
+    },
+    {
+      "name": "mmio",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-mmio.json",
+      "status": "skipped"
+    }
+  ],
+  "summary": "embedded-peripheral合并审查完成 — status=skipped (bsp=skipped, power=skipped, mmio=skipped)"
+}

@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "val-validation",
+  "status": "completed",
+  "plan": "docs/validation-plan.md",
+  "report": "docs/validation-report.md",
+  "scenarios": 20,
+  "source": "spec-derived"
+}

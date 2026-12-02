@@ -1,0 +1,600 @@
+{
+  "schema": "gate-summary-v1",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T07:57:43.162684+00:00",
+  "orchestration": "10-stage gate orchestration over execution units",
+  "gates": [
+    {
+      "gate": "G0",
+      "name": "SYS 系统层 Gate",
+      "status": "passed",
+      "step_keys": [
+        "sys-requirements",
+        "sys-architecture",
+        "sys-verification",
+        "sys-integration",
+        "sys-validation",
+        "sys-req-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "sys-requirements": "46d99779a15e1705e09f836b5eaa1150e39e2bfdfc295d53ba0def204796dae1",
+        "sys-architecture": "2eb0303dfc2804423b51d4faa840b521b46e7e03f52032b87d19f4748957f6b1",
+        "sys-verification": "9a31b0cd2c08ce97c29972f897485cf2e4f077667a9659ffb8788a2ae936d9e5",
+        "sys-integration": "57424da28827a1845ce0ddd712d05afead62370bbb1b929acdd69c1581b7f85e",
+        "sys-validation": "d95331e243e32419644ce2a0ffe23742e1a85930aff6d3233504b77e7cd69e5d",
+        "sys-req-review": "aa9420377a78dba77a054c7b88d96112d6d3020fa63fdccd494107e0035e27a0"
+      }
+    },
+    {
+      "gate": "G1",
+      "name": "SWE.1 需求 Gate",
+      "status": "skipped",
+      "step_keys": [
+        "spec-check",
+        "super-analysis",
+        "prd",
+        "prd-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "spec-check": "edfe4eda86a5605ea7ad79193b36d0614171bcda38eb3e631fe141ef9f28a6b7",
+        "super-analysis": "17bb3355601ef7bd230169d754f1a0a868b04d09a67eccf5062bfa2d58146059",
+        "prd": "669b4d886397868673b4745389e85550e37f3c7c680b1158a11ab3067e7b8e7e",
+        "prd-review": "60633e314a8556cba23f2ce1d8708d85bb0be8d38f0f1691f402f41eeefb4398"
+      }
+    },
+    {
+      "gate": "G2",
+      "name": "SWE.2 架构 Gate",
+      "status": "failed",
+      "step_keys": [
+        "architecture",
+        "arch-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "architecture": "526e2ec62076d248706e17173491a1f3b17632e084b5059d42aa5ce34dbdadc0",
+        "arch-review": "83d1ecc1284c8168d9f1dca2794452e6997e6c19359c8723f5f1908fdad59599"
+      }
+    },
+    {
+      "gate": "G3",
+      "name": "SWE.3 实现 Gate",
+      "status": "skipped",
+      "step_keys": [
+        "development",
+        "development-review",
+        "codegen-deploy",
+        "internal-code-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "development": "d71b1ccbad2a0748bf95d8d850e4466c973f6d6fb3e0faf0111cf83202262d30",
+        "development-review": "97004c2c6fd8aee3ea6c3497887992e2c05e72fcfd4c6b73dd0c64b81fcef7bb",
+        "internal-code-review": "7d4ad7f165be61e73c8ec2bf9216be110d30e8e010fef74719770f9002068344"
+      }
+    },
+    {
+      "gate": "G4",
+      "name": "方案评审 Gate",
+      "status": "skipped",
+      "step_keys": [
+        "claude-review"
+      ],
+      "advisory": true,
+      "artifact_hashes": {
+        "claude-review": "b2177d0142f9469a67ce32ea53b38505e4d66e8c399016a7084cc113599d0bda"
+      }
+    },
+    {
+      "gate": "G5",
+      "name": "测试规划 Gate",
+      "status": "passed",
+      "step_keys": [
+        "test-planning"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "test-planning": "f904f2c2c9aab2a1323b343fc01c5bc2d6eec1725adf96bf75c0489bf3e5a106"
+      }
+    },
+    {
+      "gate": "G6",
+      "name": "SWE.4 单元验证 Gate",
+      "status": "not-run",
+      "step_keys": [
+        "test-case-gen",
+        "test-codegen",
+        "verify-loop",
+        "c-unit-test"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "test-codegen": "ce400c27eefb70a026c0f4ce55732469c14ee21e730f7dcb04a3132330e7f1e7",
+        "verify-loop": "9e0d8702f8c10605aef8c0165f83abb2925f67ea046f39749d8d47502b409f14",
+        "c-unit-test": "2558b442e922ef1294fcd9aafc72d61beaf054211ff9374f3defbb4124fbff78"
+      }
+    },
+    {
+      "gate": "G7",
+      "name": "SWE.5 集成 Gate",
+      "status": "skipped",
+      "step_keys": [
+        "code-review",
+        "misra-review",
+        "integration-test",
+        "qemu-verify",
+        "coverage-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "code-review": "e2f61dd59eef0cf890aa910c347479ad0b00b2a4eec562f90b51b51401b75b1c",
+        "misra-review": "47910d58308d590246c4ee831d5dba85ea470ed359d6aac569486ef21aedb8f1",
+        "integration-test": "61ae4b6f1b57e3084c91c3c6f7b8b00b68dbe249d407ed959f1d75223d63226a",
+        "qemu-verify": "d62af53755e79598465b4cec09008959c4c564c4363554833bd9b49f648db0f3",
+        "coverage-review": "03e6d1e651b9636a66effed3dfa9598e07c784ccf2c7a1ad805343c507c0faf5"
+      }
+    },
+    {
+      "gate": "G8",
+      "name": "安全门禁 Gate",
+      "status": "skipped",
+      "step_keys": [
+        "review-critical-safety",
+        "fault-injection"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "review-critical-safety": "1d13de11f6083ca9540495f5ed1402b5c2b794d877af246631c44b266433b2ce",
+        "fault-injection": "a72eaa33ec5e9414e4665aeac1607895ae8821739e6af5e43bd5e2903050b971"
+      }
+    },
+    {
+      "gate": "G9",
+      "name": "合并门禁 Gate",
+      "status": "skipped",
+      "step_keys": [
+        "merge-gate"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "merge-gate": "7d293c969f6f97c00aec93f5546da946dbd63cdc1071fb952cc6cf51c3d3ee0d"
+      }
+    },
+    {
+      "gate": "G10",
+      "name": "SWE.6 合格性 Gate",
+      "status": "skipped",
+      "step_keys": [
+        "test-qualification"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "test-qualification": "69ed3924c8bb0672333d79511175f82ff3bbbba909234af125a18ec8a2626391"
+      }
+    },
+    {
+      "gate": "G11",
+      "name": "VAL.1 确认 Gate",
+      "status": "passed",
+      "step_keys": [
+        "val-validation",
+        "val-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "val-validation": "3c8aade7065ea1ada8babba90ff12ae0c3d1125193516d6374203ece9a9c4ebb",
+        "val-review": "ff037d9906edf83a7b86c5a414c889fc6cc642dd449ebbf77746e19c81cc5f37"
+      }
+    },
+    {
+      "gate": "G12",
+      "name": "MAN.6 测量 Gate",
+      "status": "passed",
+      "step_keys": [
+        "measurement",
+        "measurement-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "measurement": "f572adec916f2c12e557607baa8c1965c77ed893dee50c15c9001c181ccc0e85",
+        "measurement-review": "756bbc0d2192f9759f5cc90a717b55eda060faedacdccf1b822983aaac785704"
+      }
+    },
+    {
+      "gate": "G13",
+      "name": "MAN.5 风险管理 Gate",
+      "status": "passed",
+      "step_keys": [
+        "risk-assessment",
+        "risk-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "risk-assessment": "d85200a71f038b56231baea55c45e487cc68ab422bb9caf0bfe2c86d9b4ed5ac",
+        "risk-review": "85151e385686bbfb3c8fe6292e8380eb390eef2ab7299d47ad94acdf5af42be1"
+      }
+    },
+    {
+      "gate": "G14",
+      "name": "ACQ.4 供应商监控 Gate",
+      "status": "passed",
+      "step_keys": [
+        "acq4-monitoring",
+        "acq4-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "acq4-monitoring": "2aa0f833efc75ffbc707cbc5adc06309d6c719173b8183efabf40a0f92fcc8db",
+        "acq4-review": "bf4bd44c881cf407fc5a1695b500cc250154e0d3accd7445511dc2f6ae44cb3f"
+      }
+    },
+    {
+      "gate": "G15",
+      "name": "REU.2 复用管理 Gate",
+      "status": "passed",
+      "step_keys": [
+        "reu2-reuse",
+        "reu2-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "reu2-reuse": "e9ab248e40a117f74dfd00260bc78b8c4ef4afe7d1d27a4bab37823be68c6ff9",
+        "reu2-review": "e316a97fa85d3eac3f559a327d8ee599ff15f9a890f8970bef2f92c445e0198c"
+      }
+    },
+    {
+      "gate": "G16",
+      "name": "PIM.3 过程改进 Gate",
+      "status": "passed",
+      "step_keys": [
+        "pim3-improvement",
+        "pim3-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "pim3-improvement": "c88e424a5bb0af91e1ea89d9abc20a899e0e252e2f2715d2f22464bd62a0c6b8",
+        "pim3-review": "a4638364e2a3bf740cf80a1db65f2a5bd327c9aa2a6eb3b41c4400d3959b0be3"
+      }
+    },
+    {
+      "gate": "G17",
+      "name": "HWE 硬件工程 Gate",
+      "status": "passed",
+      "step_keys": [
+        "hwe1-requirements",
+        "hwe1-review",
+        "hwe2-design",
+        "hwe2-review",
+        "hwe3-implementation",
+        "hwe3-review",
+        "hwe4-verification",
+        "hwe4-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "hwe1-requirements": "1c926a23e81b98a56dee182b1fc26ce44861bc20467a0c9b831fe5b5babad010",
+        "hwe1-review": "355bb92472da7f825964f2d18dfb1e009fd65acc7e77d40719c02300a601b9d0",
+        "hwe2-design": "1f8c1046cc25f500e7e5289978d68cc4d579af3b10faa342f006c39c97ee50bb",
+        "hwe2-review": "01d8efb6d220226a51d56c504b6d25f891c97bcf8fbccb6025f5c6940e334ff2",
+        "hwe3-implementation": "a5806a287dc8d32cd4662af25cb26537b70ce36ed05dce288877beab0ab1f696",
+        "hwe3-review": "5c82214e300a261f53ddba1c390c5d930095611d90dfa026514f47fe97ce8b83",
+        "hwe4-verification": "5678f744eb724a98777a309ecea8c59a00db1bcc25e5702aae4646b34dd2a53d",
+        "hwe4-review": "9a61bbf56a94929b650446bd8cb94c2e69dd13a42d517d534bbb98540285c2ba"
+      }
+    },
+    {
+      "gate": "G18",
+      "name": "MLE 机器学习工程 Gate",
+      "status": "passed",
+      "step_keys": [
+        "mle1-requirements",
+        "mle1-review",
+        "mle2-approach",
+        "mle2-review",
+        "mle3-training",
+        "mle3-review",
+        "mle4-evaluation",
+        "mle4-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "mle1-requirements": "45aec335f43cbf5951d2e040a281c9ad3adbd27c8ef98134721cf7b50eabd5d9",
+        "mle1-review": "66d73b91e0c1c84a75fdc097acb8ed529991f91f60a03eeb70eb3ff69671cf8f",
+        "mle2-approach": "5cd4147c4acd9ce388e817d0f18c92d5e8e141fff4c51f5d7628440e58b81e8b",
+        "mle2-review": "04c4806f067b474139ff5a7a8a64c5fb16bd3aa771b02cbd800381eaf464e2e8",
+        "mle3-training": "fa1d4d23a4095073febdc3dc0290e542cfba022768835dc90ae17906be97b66b",
+        "mle3-review": "c2959a59297c91779cb59f4ff682fc2e51186835b65feccd04b09ac99713a31b",
+        "mle4-evaluation": "09f84233675ee8eaec0ade288e00f1e8f19847ba74ab9c4dad0d73450001954f",
+        "mle4-review": "e7aad09d925da5f5d346cf139574d2e4a06d6cf94eb876489c27333e5a1af7b7"
+      }
+    },
+    {
+      "gate": "G19",
+      "name": "SUP 支持过程 Gate",
+      "status": "passed",
+      "step_keys": [
+        "sup1-quality",
+        "sup1-review",
+        "sup8-config",
+        "sup8-review",
+        "sup9-problem",
+        "sup9-review",
+        "sup10-change",
+        "sup10-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "sup1-quality": "ab06d532a4fb0c74e38319e6bb130ba65eb8ee22ee86e3a077cd4a48cb412bbb",
+        "sup1-review": "ac6515bdf2aea886b4b71eb030cfa6dd665ebfcb321fd9698aa630d122f558b8",
+        "sup8-config": "1af452502bfc1a6295f42fed85ff5be8a816114163ac45ccc137afb390919c4f",
+        "sup8-review": "c25c87dfe2df51f0581b29ee84260195b5bd7b5465fd04aa7d87b2e56e693c6c",
+        "sup9-problem": "0aab5f6f7cffd0781599fd4a0b2c8ad644fb8fac978ab3664d2a8ab3e36df840",
+        "sup9-review": "8857804777c35bf5c3cf1f35285805d752ff615abc5e493f0fac680a28745a1f",
+        "sup10-change": "5ab992c317e1204f2ec21665830e4f814252a007dd4f96429ff73d01f9cbd670",
+        "sup10-review": "8522bf06bc1f2e8053dafb34ceae04255776c36df59d946d945039a4e724a53e"
+      }
+    },
+    {
+      "gate": "G20",
+      "name": "MAN 管理过程 Gate",
+      "status": "passed",
+      "step_keys": [
+        "man1-charter",
+        "man1-review",
+        "man2-requirements",
+        "man2-review",
+        "man3-project",
+        "man3-review",
+        "man4-quality",
+        "man4-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "man1-charter": "f78ffa91586998d0241474b7abcb24ed9336f3938f546c1234ab1c01c54eea69",
+        "man1-review": "6a0133e18c19dc230fcc80ae559645bd2186bd543a41e1b2209f4c38473c76e5",
+        "man2-requirements": "db944fb42e698d6f4b2eb14b52d612f9d675eb89546185d2461ff9860ea643c5",
+        "man2-review": "be8b560f329bc6bd9b5a0356ee7e0b5d2a5d6dee76b522f77642e0b065db9c96",
+        "man3-project": "d5955d79bd9bbe106199002776dea849cf5dadb491a19c97234b9b08b5d171fa",
+        "man3-review": "b7dc3c530659d518d42b818a0ad897179e793a4d5517104eb87a217042dedba0",
+        "man4-quality": "c0286ea02f0af7efc129f3a4729174fa7050113484b1c7cdbe7e9d755ef08240",
+        "man4-review": "09cc1bd9e0c8f1850eea3ea12f7a9c6e9db8b1d34424277b7319f71c0aa4c455"
+      }
+    },
+    {
+      "gate": "G21",
+      "name": "ACQ/SPL 采购与供应 Gate",
+      "status": "passed",
+      "step_keys": [
+        "acq1-preparation",
+        "acq1-review",
+        "acq2-selection",
+        "acq2-review",
+        "acq3-contract",
+        "acq3-review",
+        "spl1-tendering",
+        "spl1-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "acq1-preparation": "385d045c61154f7a59c9575c79e05f518e37a3bdeaea85f9ced3dd1f485a1949",
+        "acq1-review": "9e5ee11a8a5f34a09dd241f674cc833f07b108864f337e8b1c1d7abaf5ef86b1",
+        "acq2-selection": "c25229d0319e66464845b6c61a49e001ce6933abbe81bb522038bda16bfa33b6",
+        "acq2-review": "59ff2139ee5cf0075db70ce744e763ed81f7080e47c36c581cf183ddf670a14a",
+        "acq3-contract": "2993f365378add452a62f9435298a0b25dd433c76239e1981c8ad8750097aaa7",
+        "acq3-review": "71feaca4b3d6bd9da8fc4d104bdba7852379f4fcda6491a3d72e3d39a9fdc77e",
+        "spl1-tendering": "b0cad7c581c739bce6d81ab84fc263c6f39ba08cf3dbd350c8522ae73d897061",
+        "spl1-review": "547e69ce8b1584e054085f8622c5457e64451797a854ee728dd7b816c65f2b77"
+      }
+    },
+    {
+      "gate": "G22",
+      "name": "SUP 扩展支持过程 Gate",
+      "status": "passed",
+      "step_keys": [
+        "sup2-verification",
+        "sup2-review",
+        "sup3-validation",
+        "sup3-review",
+        "sup4-joint-review",
+        "sup4-review",
+        "sup5-audit",
+        "sup5-review",
+        "sup6-evaluation",
+        "sup6-review",
+        "sup7-documentation",
+        "sup7-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "sup2-verification": "b7cc3d4243a0b9019bcb4143b166f8faae2e5f1d3f12016defe892324e0096cd",
+        "sup2-review": "24c073176053fc638f4457e070500926010c71db8d5b9d9dc71eab3a3a9bb63f",
+        "sup3-validation": "7447690e9c36ce5eba94eb76612e3149c608ba1a02837ce8706a9e2042dd71d1",
+        "sup3-review": "48fffcc758518a5d969fdb21bf6ffaea441ac612ee8b19b133cfb76e667cbfed",
+        "sup4-joint-review": "dd0ed67943cccbc066ead1f21065e43fd057b97f45265211288d2ac7f6316dbd",
+        "sup4-review": "a3909e7ca2c920d62d66dcd32eb298a587bf601c44542fb58955ad780a09cccb",
+        "sup5-audit": "8fa8186d5e14aa88796fdc6a9555aaf88fb864d8ec6267df7453fa562afe2221",
+        "sup5-review": "52a2d865ae5a1bccb44c5e654c36076a5a4116835d764dbcea54bb1760757d3b",
+        "sup6-evaluation": "8873e6aad4ad2b8ccab1ab531e3de873cffeea183cfa899d300d0d969f4d45e1",
+        "sup6-review": "f4f0d835c3f2e955c8d32084c3e0471257cda0cc7aa8540524473ecd70781104",
+        "sup7-documentation": "4a9859b3b872f22c253d113870a6fdb14f4e779203fb65019267c3c5a1146e7a",
+        "sup7-review": "de00228349876862557c23309c5a7322bad047681fb30c94bfff19e8f6b0f42b"
+      }
+    },
+    {
+      "gate": "G23",
+      "name": "PIM/REU 组织过程 Gate",
+      "status": "passed",
+      "step_keys": [
+        "pim1-establishment",
+        "pim1-review",
+        "pim2-assessment",
+        "pim2-review",
+        "reu1-assets",
+        "reu1-review"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "pim1-establishment": "8168003e6169daa65ece3b0f94c612c7e46c1cbb755afd7dd2570f03ddce30ad",
+        "pim1-review": "c64126dba703ae2f2dafc91ae5237a7c1e26b8b952f1615b355e625736c65a4b",
+        "pim2-assessment": "7670f39970ba9a41c5b181655f6c5e599a9c0b6053fd92d4c8e67d11c14c9189",
+        "pim2-review": "1a1fedd23651fb92a7f1f9b6905e7a702b2baad8af864a2404c963738e08372a",
+        "reu1-assets": "e924b2af4db3a86045424168a779855bd36cee87506efb5b990d431423e7dac5",
+        "reu1-review": "f994a9b39dfe8602f1fe270e0ef458b7db1874f517a1f46c33ceeffa4627149f"
+      }
+    },
+    {
+      "gate": "G24",
+      "name": "SPL.2 产品发布 Gate",
+      "status": "passed",
+      "step_keys": [
+        "spl2-release",
+        "spl2-review",
+        "final-report"
+      ],
+      "advisory": false,
+      "artifact_hashes": {
+        "spl2-release": "9f45a6bc0e082e6df9350047eac8da85c94dcf7f1ad706c9199fe3efd176127d",
+        "spl2-review": "9deb1e500c77dfda0f68c816abc41a204a680d894741a4208f1b6b7195930956",
+        "final-report": "7ca3884f044b4d57e30fc3d2a172633c8b55fba769b673cfeb501bc4f186c6df"
+      }
+    }
+  ],
+  "worst_gate_status": "failed",
+  "artifact_index": {
+    "acq1-preparation.json": "385d045c61154f7a59c9575c79e05f518e37a3bdeaea85f9ced3dd1f485a1949",
+    "acq1-review.json": "9e5ee11a8a5f34a09dd241f674cc833f07b108864f337e8b1c1d7abaf5ef86b1",
+    "acq2-review.json": "59ff2139ee5cf0075db70ce744e763ed81f7080e47c36c581cf183ddf670a14a",
+    "acq2-selection.json": "c25229d0319e66464845b6c61a49e001ce6933abbe81bb522038bda16bfa33b6",
+    "acq3-contract.json": "2993f365378add452a62f9435298a0b25dd433c76239e1981c8ad8750097aaa7",
+    "acq3-review.json": "71feaca4b3d6bd9da8fc4d104bdba7852379f4fcda6491a3d72e3d39a9fdc77e",
+    "acq4-monitoring.json": "2aa0f833efc75ffbc707cbc5adc06309d6c719173b8183efabf40a0f92fcc8db",
+    "acq4-review.json": "bf4bd44c881cf407fc5a1695b500cc250154e0d3accd7445511dc2f6ae44cb3f",
+    "arch-review.json": "83d1ecc1284c8168d9f1dca2794452e6997e6c19359c8723f5f1908fdad59599",
+    "architecture-contract-report.json": "2edc5c42118859bba7231787fafbc3b231fa497344605f6d7eaf14689a77f254",
+    "architecture.md": "526e2ec62076d248706e17173491a1f3b17632e084b5059d42aa5ce34dbdadc0",
+    "c-coverage-gate.json": "f5f40801a0a88ffd53ea0d6dbf13354ce052d4668880483b3ac68a45932ee4b0",
+    "c-unit-test.json": "2558b442e922ef1294fcd9aafc72d61beaf054211ff9374f3defbb4124fbff78",
+    "claude-review.json": "b2177d0142f9469a67ce32ea53b38505e4d66e8c399016a7084cc113599d0bda",
+    "code-review-unified.json": "fce7623326786f8d916c776ee27751f4f2cf5cabbb510722674243dbc1985727",
+    "code-review.json": "e2f61dd59eef0cf890aa910c347479ad0b00b2a4eec562f90b51b51401b75b1c",
+    "codex-verify.json": "7c228455485d159f4e0d84ce94b9f47889c11a489813b0d3ba795e9e49e0207e",
+    "contracts.json": "49e7576f213b67c36db7fe0259ba9dba395a087d7395aef87bf78b3599042a19",
+    "coverage-review.json": "03e6d1e651b9636a66effed3dfa9598e07c784ccf2c7a1ad805343c507c0faf5",
+    "critical-safety-report.json": "1d13de11f6083ca9540495f5ed1402b5c2b794d877af246631c44b266433b2ce",
+    "ctest-junit.xml": "e5934fb95cd0a958f377a769d2373c4b2616316030754e89591c29005f345273",
+    "development-plan.md": "d71b1ccbad2a0748bf95d8d850e4466c973f6d6fb3e0faf0111cf83202262d30",
+    "development-review.json": "97004c2c6fd8aee3ea6c3497887992e2c05e72fcfd4c6b73dd0c64b81fcef7bb",
+    "embedded-build-review.json": "896f5418369bfd6a3088972a6343ad9cda6c3ecaf09b12b3f89dbf919258e5c2",
+    "embedded-peripheral-review.json": "3bd4e35eed50462e7218509b205b2c0824572dc01052a9e34b03af7b6f88b446",
+    "embedded-realtime-review.json": "1b82a9ddfc4c2060d10fcec6e2a22f9ef0681a1400014afc54b9c1e37c95d645",
+    "embedded-runtime-review.json": "2d62ebcbf7620afafeb85400cc5f7827592eef59cd81313a81bfe112f420d7f6",
+    "fault-injection-report.md": "a72eaa33ec5e9414e4665aeac1607895ae8821739e6af5e43bd5e2903050b971",
+    "final-report-contract-report.json": "356bef889f70318da18d90fbda244265571c88b67d0c749cbbe54ab65868ea38",
+    "final-report.md": "7ca3884f044b4d57e30fc3d2a172633c8b55fba769b673cfeb501bc4f186c6df",
+    "hwe1-requirements.json": "1c926a23e81b98a56dee182b1fc26ce44861bc20467a0c9b831fe5b5babad010",
+    "hwe1-review.json": "355bb92472da7f825964f2d18dfb1e009fd65acc7e77d40719c02300a601b9d0",
+    "hwe2-design.json": "1f8c1046cc25f500e7e5289978d68cc4d579af3b10faa342f006c39c97ee50bb",
+    "hwe2-review.json": "01d8efb6d220226a51d56c504b6d25f891c97bcf8fbccb6025f5c6940e334ff2",
+    "hwe3-implementation.json": "a5806a287dc8d32cd4662af25cb26537b70ce36ed05dce288877beab0ab1f696",
+    "hwe3-review.json": "5c82214e300a261f53ddba1c390c5d930095611d90dfa026514f47fe97ce8b83",
+    "hwe4-review.json": "9a61bbf56a94929b650446bd8cb94c2e69dd13a42d517d534bbb98540285c2ba",
+    "hwe4-verification.json": "5678f744eb724a98777a309ecea8c59a00db1bcc25e5702aae4646b34dd2a53d",
+    "integration-test.json": "61ae4b6f1b57e3084c91c3c6f7b8b00b68dbe249d407ed959f1d75223d63226a",
+    "internal-code-review.json": "7d4ad7f165be61e73c8ec2bf9216be110d30e8e010fef74719770f9002068344",
+    "man1-charter.json": "f78ffa91586998d0241474b7abcb24ed9336f3938f546c1234ab1c01c54eea69",
+    "man1-review.json": "6a0133e18c19dc230fcc80ae559645bd2186bd543a41e1b2209f4c38473c76e5",
+    "man2-requirements.json": "db944fb42e698d6f4b2eb14b52d612f9d675eb89546185d2461ff9860ea643c5",
+    "man2-review.json": "be8b560f329bc6bd9b5a0356ee7e0b5d2a5d6dee76b522f77642e0b065db9c96",
+    "man3-project.json": "d5955d79bd9bbe106199002776dea849cf5dadb491a19c97234b9b08b5d171fa",
+    "man3-review.json": "b7dc3c530659d518d42b818a0ad897179e793a4d5517104eb87a217042dedba0",
+    "man4-quality.json": "c0286ea02f0af7efc129f3a4729174fa7050113484b1c7cdbe7e9d755ef08240",
+    "man4-review.json": "09cc1bd9e0c8f1850eea3ea12f7a9c6e9db8b1d34424277b7319f71c0aa4c455",
+    "measurement-review.json": "756bbc0d2192f9759f5cc90a717b55eda060faedacdccf1b822983aaac785704",
+    "measurement.json": "f572adec916f2c12e557607baa8c1965c77ed893dee50c15c9001c181ccc0e85",
+    "merge-gate-report.json": "7d293c969f6f97c00aec93f5546da946dbd63cdc1071fb952cc6cf51c3d3ee0d",
+    "misra-review.json": "47910d58308d590246c4ee831d5dba85ea470ed359d6aac569486ef21aedb8f1",
+    "mle1-requirements.json": "45aec335f43cbf5951d2e040a281c9ad3adbd27c8ef98134721cf7b50eabd5d9",
+    "mle1-review.json": "66d73b91e0c1c84a75fdc097acb8ed529991f91f60a03eeb70eb3ff69671cf8f",
+    "mle2-approach.json": "5cd4147c4acd9ce388e817d0f18c92d5e8e141fff4c51f5d7628440e58b81e8b",
+    "mle2-review.json": "04c4806f067b474139ff5a7a8a64c5fb16bd3aa771b02cbd800381eaf464e2e8",
+    "mle3-review.json": "c2959a59297c91779cb59f4ff682fc2e51186835b65feccd04b09ac99713a31b",
+    "mle3-training.json": "fa1d4d23a4095073febdc3dc0290e542cfba022768835dc90ae17906be97b66b",
+    "mle4-evaluation.json": "09f84233675ee8eaec0ade288e00f1e8f19847ba74ab9c4dad0d73450001954f",
+    "mle4-review.json": "e7aad09d925da5f5d346cf139574d2e4a06d6cf94eb876489c27333e5a1af7b7",
+    "pim1-establishment.json": "8168003e6169daa65ece3b0f94c612c7e46c1cbb755afd7dd2570f03ddce30ad",
+    "pim1-review.json": "c64126dba703ae2f2dafc91ae5237a7c1e26b8b952f1615b355e625736c65a4b",
+    "pim2-assessment.json": "7670f39970ba9a41c5b181655f6c5e599a9c0b6053fd92d4c8e67d11c14c9189",
+    "pim2-review.json": "1a1fedd23651fb92a7f1f9b6905e7a702b2baad8af864a2404c963738e08372a",
+    "pim3-improvement.json": "c88e424a5bb0af91e1ea89d9abc20a899e0e252e2f2715d2f22464bd62a0c6b8",
+    "pim3-review.json": "a4638364e2a3bf740cf80a1db65f2a5bd327c9aa2a6eb3b41c4400d3959b0be3",
+    "prd-contract-report.json": "216fed10362371fd04a2c3fe152f5e0bec9e9a09ddd8be1b87ab48b27725b3ee",
+    "prd-coverage-gap.json": "39cc238e28bfdab500f3cc4e134f2e8838ee1f73aad47b32a6e1e20e3244475b",
+    "prd-review.json": "60633e314a8556cba23f2ce1d8708d85bb0be8d38f0f1691f402f41eeefb4398",
+    "prd.md": "669b4d886397868673b4745389e85550e37f3c7c680b1158a11ab3067e7b8e7e",
+    "qemu-run.json": "8140564d59b6b2d50a356278dcd3190cb62b652dfa16da17ec50ebf7312b95bc",
+    "qemu-verify.json": "d62af53755e79598465b4cec09008959c4c564c4363554833bd9b49f648db0f3",
+    "reu1-assets.json": "e924b2af4db3a86045424168a779855bd36cee87506efb5b990d431423e7dac5",
+    "reu1-review.json": "f994a9b39dfe8602f1fe270e0ef458b7db1874f517a1f46c33ceeffa4627149f",
+    "reu2-reuse.json": "e9ab248e40a117f74dfd00260bc78b8c4ef4afe7d1d27a4bab37823be68c6ff9",
+    "reu2-review.json": "e316a97fa85d3eac3f559a327d8ee599ff15f9a890f8970bef2f92c445e0198c",
+    "review-bsp.json": "7ddf294cf7404c97af224c7a0d6a8a440b9842b6b59239c2e7459e0747293784",
+    "review-build.json": "f13d4a3314683bbf4c4c3fb3070b1b141ea7f7f9a5b88b4f6ee6ddb3c48fb3e3",
+    "review-interrupt.json": "a4a0f455a5439aca090c712ba155e6c6e70f2ad2b547cf54d56dbb486fa4e08f",
+    "review-linker.json": "b1121d4db0e9cac55f82b5e148c252091ac54a57965ff09382370906d934e238",
+    "review-memory.json": "6450c850dbf8db57ffd5e61ac41b7ceede6a7e9c4c408903450b7c1259c6230c",
+    "review-mmio.json": "b6ec01fe056545d6a0c09246143a20c626b7832d89d443f78b5606bfcbdc0dbf",
+    "review-nvm.json": "f6eceaa167cb03f3c414c052ddfb192af92e6746239767b5762380e05bf8309a",
+    "review-power.json": "ad982ef1172fd3a07537fd259b3df963f4513e42e311ca7f9cb04ed5f0a04fe5",
+    "review-rtos.json": "fb97a56df2dcd1fead9b2adf3c05364b07292f7b2b86f51401ff97d242d15000",
+    "review-stack.json": "bfc6e4d5d23b2349c0831e8ef4dccf5cc6e61ef69eaf9bb48f9daeb26fca52ab",
+    "review-startup.json": "0e7465c4f7f73378d269eed423d2207fdcfcb7823d7e0a8093ec3d3377449ef0",
+    "review-timing.json": "98b566f2b73c3c9b8345fbcb3190b55d6f6316f6b2449bc2fa4f6669c8836b8c",
+    "review-watchdog.json": "225e4d2653f2947be1fcf33e0b4f1857974c2a3274b71ff6bf17c5c6197a5878",
+    "risk-assessment.json": "d85200a71f038b56231baea55c45e487cc68ab422bb9caf0bfe2c86d9b4ed5ac",
+    "risk-review.json": "85151e385686bbfb3c8fe6292e8380eb390eef2ab7299d47ad94acdf5af42be1",
+    "self-test-report.md": "854b4ab172614263ba83d488847bac07e813e1c7f5fc4b6f5ba18c7527c0cdc5",
+    "self-test-review.json": "0cb12665dcf5ed877f0b4a425a395509e5787431af2a8e32cfa42c1e66744256",
+    "spec-check.json": "edfe4eda86a5605ea7ad79193b36d0614171bcda38eb3e631fe141ef9f28a6b7",
+    "spl1-review.json": "547e69ce8b1584e054085f8622c5457e64451797a854ee728dd7b816c65f2b77",
+    "spl1-tendering.json": "b0cad7c581c739bce6d81ab84fc263c6f39ba08cf3dbd350c8522ae73d897061",
+    "spl2-release.json": "9f45a6bc0e082e6df9350047eac8da85c94dcf7f1ad706c9199fe3efd176127d",
+    "spl2-review.json": "9deb1e500c77dfda0f68c816abc41a204a680d894741a4208f1b6b7195930956",
+    "startup-analysis.md": "17bb3355601ef7bd230169d754f1a0a868b04d09a67eccf5062bfa2d58146059",
+    "sup1-quality.json": "ab06d532a4fb0c74e38319e6bb130ba65eb8ee22ee86e3a077cd4a48cb412bbb",
+    "sup1-review.json": "ac6515bdf2aea886b4b71eb030cfa6dd665ebfcb321fd9698aa630d122f558b8",
+    "sup10-change.json": "5ab992c317e1204f2ec21665830e4f814252a007dd4f96429ff73d01f9cbd670",
+    "sup10-review.json": "8522bf06bc1f2e8053dafb34ceae04255776c36df59d946d945039a4e724a53e",
+    "sup2-review.json": "24c073176053fc638f4457e070500926010c71db8d5b9d9dc71eab3a3a9bb63f",
+    "sup2-verification.json": "b7cc3d4243a0b9019bcb4143b166f8faae2e5f1d3f12016defe892324e0096cd",
+    "sup3-review.json": "48fffcc758518a5d969fdb21bf6ffaea441ac612ee8b19b133cfb76e667cbfed",
+    "sup3-validation.json": "7447690e9c36ce5eba94eb76612e3149c608ba1a02837ce8706a9e2042dd71d1",
+    "sup4-joint-review.json": "dd0ed67943cccbc066ead1f21065e43fd057b97f45265211288d2ac7f6316dbd",
+    "sup4-review.json": "a3909e7ca2c920d62d66dcd32eb298a587bf601c44542fb58955ad780a09cccb",
+    "sup5-audit.json": "8fa8186d5e14aa88796fdc6a9555aaf88fb864d8ec6267df7453fa562afe2221",
+    "sup5-review.json": "52a2d865ae5a1bccb44c5e654c36076a5a4116835d764dbcea54bb1760757d3b",
+    "sup6-evaluation.json": "8873e6aad4ad2b8ccab1ab531e3de873cffeea183cfa899d300d0d969f4d45e1",
+    "sup6-review.json": "f4f0d835c3f2e955c8d32084c3e0471257cda0cc7aa8540524473ecd70781104",
+    "sup7-documentation.json": "4a9859b3b872f22c253d113870a6fdb14f4e779203fb65019267c3c5a1146e7a",
+    "sup7-review.json": "de00228349876862557c23309c5a7322bad047681fb30c94bfff19e8f6b0f42b",
+    "sup8-config.json": "1af452502bfc1a6295f42fed85ff5be8a816114163ac45ccc137afb390919c4f",
+    "sup8-review.json": "c25c87dfe2df51f0581b29ee84260195b5bd7b5465fd04aa7d87b2e56e693c6c",
+    "sup9-problem.json": "0aab5f6f7cffd0781599fd4a0b2c8ad644fb8fac978ab3664d2a8ab3e36df840",
+    "sup9-review.json": "8857804777c35bf5c3cf1f35285805d752ff615abc5e493f0fac680a28745a1f",
+    "sys-spec-alignment.json": "ec6cb0fe718f1d9353ade601d3bc5d1704cf396f7fcd5930013139a4b2c53a81",
+    "test-cases.json": "246e9905e38dd36453f3160bacedf833a26c4d657b0f480399b1af8ba118e2fd",
+    "test-codegen.json": "ce400c27eefb70a026c0f4ce55732469c14ee21e730f7dcb04a3132330e7f1e7",
+    "test-plan-contract-report.json": "14c23a8f2dd7fc549561c349f7ed1e87863cf871a3aa1e5e5472f8f8b0762cbb",
+    "test-plan.md": "f904f2c2c9aab2a1323b343fc01c5bc2d6eec1725adf96bf75c0489bf3e5a106",
+    "test-qualification.json": "69ed3924c8bb0672333d79511175f82ff3bbbba909234af125a18ec8a2626391",
+    "val-review.json": "ff037d9906edf83a7b86c5a414c889fc6cc642dd449ebbf77746e19c81cc5f37",
+    "val-validation.json": "3c8aade7065ea1ada8babba90ff12ae0c3d1125193516d6374203ece9a9c4ebb",
+    "verify-loop.json": "9e0d8702f8c10605aef8c0165f83abb2925f67ea046f39749d8d47502b409f14"
+  },
+  "artifact_index_count": 128,
+  "not_run_gates": [
+    "G6"
+  ],
+  "stale_gates": []
+}

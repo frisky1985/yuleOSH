@@ -1,0 +1,7 @@
+{
+  "step": "claude-review",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T15:57:41.457018",
+  "status": "skipped",
+  "reason": "mock mode — no real proposal to review"
+}

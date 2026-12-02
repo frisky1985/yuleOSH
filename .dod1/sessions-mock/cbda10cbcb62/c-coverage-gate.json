@@ -1,0 +1,17 @@
+{
+  "session": "run-20261202-155741",
+  "step": "c-coverage-gate",
+  "timestamp": "2026-12-02T15:57:42.249103",
+  "project_dir": "/workspace/.dod1/run-mock",
+  "phases": {},
+  "gate_passed": false,
+  "skipped": true,
+  "reason": "mock mode \u2014 LLM outputs are placeholders, no real code to measure",
+  "c_fail_under": 70,
+  "line_rate": 0.0,
+  "branch_rate": 0.0,
+  "errors": [],
+  "warnings": [
+    "Mock mode \u2014 coverage gate skipped (no real build artifacts)"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "reu2-review",
+  "status": "completed",
+  "verified": [
+    "docs/reuse-register.yaml",
+    "docs/reuse-report.md"
+  ]
+}

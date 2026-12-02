@@ -1,0 +1,7 @@
+{
+  "step": "prd-review",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T15:57:41.334609",
+  "status": "skipped",
+  "reason": "mock mode — no real code to review"
+}

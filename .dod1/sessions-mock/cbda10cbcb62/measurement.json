@@ -1,0 +1,10 @@
+{
+  "session": "run-20261202-155741",
+  "step": "measurement",
+  "status": "completed",
+  "plan": "docs/measurement-plan.md",
+  "report": "docs/measurement-report.md",
+  "pass_count": 0,
+  "fail_count": 1,
+  "no_data_count": 7
+}

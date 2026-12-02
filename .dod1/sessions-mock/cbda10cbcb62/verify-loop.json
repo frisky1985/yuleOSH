@@ -1,0 +1,25 @@
+{
+  "step": "verify-loop",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T07:57:42.191458+00:00",
+  "status": "passed",
+  "merged": true,
+  "sections": [
+    {
+      "name": "self-test",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/self-test-report.md",
+      "status": "passed"
+    },
+    {
+      "name": "codex-verify",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/codex-verify.json",
+      "status": "skipped"
+    },
+    {
+      "name": "self-test-review",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/self-test-review.json",
+      "status": "skipped"
+    }
+  ],
+  "summary": "verify-loop合并审查完成 — status=passed (self-test=passed, codex-verify=skipped, self-test-review=skipped)"
+}

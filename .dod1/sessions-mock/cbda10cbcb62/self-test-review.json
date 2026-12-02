@@ -1,0 +1,7 @@
+{
+  "step": "self-test-review",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T15:57:42.191287",
+  "status": "skipped",
+  "reason": "mock mode — no real code to review"
+}

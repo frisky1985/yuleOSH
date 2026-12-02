@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "man1-review",
+  "status": "completed",
+  "verified": [
+    "docs/project-charter.md",
+    ".osh/project/charter.json"
+  ]
+}

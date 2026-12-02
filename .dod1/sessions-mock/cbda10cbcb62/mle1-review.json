@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "mle1-review",
+  "status": "completed",
+  "verified": [
+    "docs/ml-item-register.yaml",
+    "docs/ml-requirements.md"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "acq3-contract",
+  "status": "completed",
+  "doc": "docs/contract-agreement.md",
+  "register": "docs/contract-register.yaml",
+  "record_count": 0,
+  "pending_count": 0
+}

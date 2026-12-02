@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "sup9-review",
+  "status": "completed",
+  "verified": [
+    "docs/known-issues.md",
+    "docs/issue-register.yaml"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "session": "run-20261202-155741",
+  "step": "acq1-review",
+  "status": "completed",
+  "verified": [
+    "docs/acquisition-plan.md",
+    "docs/acquisition-requirements.yaml"
+  ],
+  "record_count": 0
+}

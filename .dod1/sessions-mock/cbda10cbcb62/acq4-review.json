@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "acq4-review",
+  "status": "completed",
+  "verified": [
+    "docs/supplier-register.yaml",
+    "docs/supplier-monitoring-report.md"
+  ]
+}

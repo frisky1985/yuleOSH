@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "hwe1-review",
+  "status": "completed",
+  "verified": [
+    "docs/hw-item-register.yaml",
+    "docs/hw-requirements.md"
+  ]
+}

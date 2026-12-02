@@ -1,0 +1,10 @@
+{
+  "session": "run-20261202-155741",
+  "spec_path": "/workspace/.dod1/run-mock/docs/spec.md",
+  "generated_at": "2026-12-02T15:57:41.494134",
+  "test_count": 0,
+  "status": "empty",
+  "test_cases": [],
+  "context_isolation": "spec-only",
+  "source_body_leak": []
+}

@@ -1,0 +1,13 @@
+{
+  "session": "run-20261202-155741",
+  "step": "risk-review",
+  "status": "completed",
+  "verified": [
+    "docs/risk-management-plan.md",
+    "docs/risk-register.yaml",
+    "docs/risk-report.md"
+  ],
+  "pending_triage": [
+    "RISK-KPI-KG-COVERAGE-PCT"
+  ]
+}

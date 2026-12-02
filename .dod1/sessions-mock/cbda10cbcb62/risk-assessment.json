@@ -1,0 +1,10 @@
+{
+  "session": "run-20261202-155741",
+  "step": "risk-assessment",
+  "status": "completed",
+  "plan": "docs/risk-management-plan.md",
+  "register": "docs/risk-register.yaml",
+  "report": "docs/risk-report.md",
+  "risk_count": 1,
+  "open_high": 1
+}

@@ -1,0 +1,20 @@
+{
+  "step": "qemu-verify",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T07:57:42.249274+00:00",
+  "status": "skipped",
+  "merged": true,
+  "sections": [
+    {
+      "name": "qemu-run",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/qemu-run.json",
+      "status": "skipped"
+    },
+    {
+      "name": "c-coverage-gate",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/c-coverage-gate.json",
+      "status": "skipped"
+    }
+  ],
+  "summary": "qemu-verify合并审查完成 — status=skipped (qemu-run=skipped, c-coverage-gate=skipped)"
+}

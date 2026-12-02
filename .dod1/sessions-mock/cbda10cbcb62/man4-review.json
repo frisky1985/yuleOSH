@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "man4-review",
+  "status": "completed",
+  "verified": [
+    "docs/quality-management.md",
+    "docs/quality-register.yaml"
+  ]
+}

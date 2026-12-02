@@ -1,0 +1,9 @@
+{
+  "step": "review-mmio",
+  "session": "run-20261202-155741",
+  "reviewer": "小克",
+  "timestamp": "2026-12-02T15:57:42.212047",
+  "status": "skipped",
+  "reason": "本次 run 无代码部署 (codegen-deploy status=skipped) — 代码审查无审查对象; 基线代码质量由项目 CI 把关",
+  "deploy_status": "skipped"
+}

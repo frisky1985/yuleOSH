@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "measurement-review",
+  "status": "completed",
+  "verified": [
+    "docs/measurement-plan.md",
+    "docs/measurement-report.md"
+  ]
+}

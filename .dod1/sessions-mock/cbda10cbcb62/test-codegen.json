@@ -1,0 +1,10 @@
+{
+  "status": "skipped",
+  "reason": "mock mode — no real code to test",
+  "requirements": 0,
+  "sources": 0,
+  "step": "test-codegen",
+  "agent": "小克",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T15:57:41.511542"
+}

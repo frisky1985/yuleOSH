@@ -1,0 +1,12 @@
+{
+  "gate": "merge_gate",
+  "skipped": true,
+  "reason": "mock mode \u2014 knowledge graph empty, no real code to validate",
+  "passed": false,
+  "verdict": "skipped",
+  "summary": {
+    "total_errors": 0,
+    "total_warnings": 0,
+    "error_details": []
+  }
+}

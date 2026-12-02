@@ -1,0 +1,10 @@
+{
+  "step": "test-qualification",
+  "agent": "小明",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T15:57:42.286299",
+  "status": "skipped",
+  "reason": "mock mode — no real code/tests to qualify",
+  "scenario_count": 0,
+  "verdict": "skipped"
+}

@@ -1,0 +1,10 @@
+{
+  "session": "run-20261202-155741",
+  "step": "sup4-review",
+  "status": "completed",
+  "verified": [
+    "docs/joint-review-report.md",
+    "docs/joint-review-register.yaml"
+  ],
+  "record_count": 0
+}

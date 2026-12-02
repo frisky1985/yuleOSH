@@ -1,0 +1,13 @@
+{
+  "contract_version": "report-v1",
+  "compliance": "legacy",
+  "issues": [
+    {
+      "code": "legacy_format",
+      "severity": "advisory",
+      "section": null,
+      "message": "输出未使用契约标记，按 legacy 文档处理（不触发结构重试）"
+    }
+  ],
+  "patched_sections": []
+}

@@ -1,0 +1,14 @@
+{
+  "session": "run-20261202-155741",
+  "reviewer": "小马",
+  "timestamp": "2026-12-02T15:57:42.220676",
+  "status": "skipped",
+  "summary": {
+    "message": "MISRA report not found — CI MISRA check may not have been executed.",
+    "total_violations": 0,
+    "trend_available": false
+  },
+  "recommendations": [
+    "Run CI Layer 1 MISRA check first to generate report data."
+  ]
+}

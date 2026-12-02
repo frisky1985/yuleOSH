@@ -1,0 +1,7 @@
+{
+  "step": "qemu-run",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T15:57:42.248906",
+  "status": "skipped",
+  "reason": "pre-check: False"
+}

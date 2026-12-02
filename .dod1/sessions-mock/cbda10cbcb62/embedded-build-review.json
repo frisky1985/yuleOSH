@@ -1,0 +1,25 @@
+{
+  "step": "embedded-build-review",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T07:57:42.208393+00:00",
+  "status": "skipped",
+  "merged": true,
+  "sections": [
+    {
+      "name": "linker",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-linker.json",
+      "status": "skipped"
+    },
+    {
+      "name": "startup",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-startup.json",
+      "status": "skipped"
+    },
+    {
+      "name": "build",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-build.json",
+      "status": "skipped"
+    }
+  ],
+  "summary": "embedded-build合并审查完成 — status=skipped (linker=skipped, startup=skipped, build=skipped)"
+}

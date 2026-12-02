@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "sup10-review",
+  "status": "completed",
+  "verified": [
+    "docs/change-requests.md",
+    "docs/change-request-register.yaml"
+  ]
+}

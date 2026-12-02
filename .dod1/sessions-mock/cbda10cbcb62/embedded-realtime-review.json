@@ -1,0 +1,25 @@
+{
+  "step": "embedded-realtime-review",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T07:57:42.212796+00:00",
+  "status": "skipped",
+  "merged": true,
+  "sections": [
+    {
+      "name": "interrupt",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-interrupt.json",
+      "status": "skipped"
+    },
+    {
+      "name": "timing",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-timing.json",
+      "status": "skipped"
+    },
+    {
+      "name": "watchdog",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-watchdog.json",
+      "status": "skipped"
+    }
+  ],
+  "summary": "embedded-realtime合并审查完成 — status=skipped (interrupt=skipped, timing=skipped, watchdog=skipped)"
+}

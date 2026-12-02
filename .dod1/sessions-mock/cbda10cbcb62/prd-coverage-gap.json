@@ -1,0 +1,15 @@
+{
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T07:57:41.322170+00:00",
+  "status": "partial",
+  "missing_spec_sections": [],
+  "truncation_signals": [
+    "Acceptance Criteria 数量 (0) 少于 spec 验收场景数 (5) — AC 章节可能被截断/缺失",
+    "缺少 'Out of Scope' 章节（prompt 要求第 7 节）— 文档可能未完成"
+  ],
+  "contract_version": "prd-v1",
+  "contract_compliance": "legacy",
+  "contract_blockers": [],
+  "patch_rounds": [],
+  "message": "PRD written but incomplete: 0 missing section(s) + 2 truncation signal(s) + 0 contract blocker(s). Review and extend the PRD before release."
+}

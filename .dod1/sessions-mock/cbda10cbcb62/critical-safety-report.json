@@ -1,0 +1,24 @@
+{
+  "gate": "critical_safety",
+  "timestamp": "2026-12-02T07:57:42.264201",
+  "project": "/workspace/.dod1/run-mock",
+  "skipped": true,
+  "reason": "mock mode \u2014 LLM outputs are placeholders, no real code to scan",
+  "rules": {
+    "DIVISION_BY_ZERO": "CRIT-DIV-001",
+    "BUFFER_OVERFLOW": "CRIT-BUF-001",
+    "NULL_DEREF": "CRIT-NULL-001",
+    "UNBOUNDED_RECURSION": "CRIT-REC-001",
+    "INFINITE_LOOP": "CRIT-LOOP-001",
+    "INTEGER_OVERFLOW": "CRIT-INT-001",
+    "STACK_OVERFLOW": "CRIT-STK-001",
+    "MEMORY_LEAK": "CRIT-MEM-001"
+  },
+  "violations": [],
+  "summary": {
+    "total": 0,
+    "by_rule": {},
+    "by_file": {}
+  },
+  "compiler_flags": {}
+}

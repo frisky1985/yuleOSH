@@ -1,0 +1,10 @@
+{
+  "session": "run-20261202-155741",
+  "step": "spl2-review",
+  "status": "completed",
+  "verified": [
+    "docs/release-plan.md",
+    "docs/release-manifest.yaml"
+  ],
+  "approval_status": "待批准"
+}

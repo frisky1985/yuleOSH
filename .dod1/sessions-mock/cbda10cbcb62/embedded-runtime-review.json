@@ -1,0 +1,30 @@
+{
+  "step": "embedded-runtime-review",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T07:57:42.211438+00:00",
+  "status": "skipped",
+  "merged": true,
+  "sections": [
+    {
+      "name": "rtos",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-rtos.json",
+      "status": "skipped"
+    },
+    {
+      "name": "memory",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-memory.json",
+      "status": "skipped"
+    },
+    {
+      "name": "stack",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-stack.json",
+      "status": "skipped"
+    },
+    {
+      "name": "nvm",
+      "report": "/workspace/.dod1/sessions-mock/cbda10cbcb62/review-nvm.json",
+      "status": "skipped"
+    }
+  ],
+  "summary": "embedded-runtime合并审查完成 — status=skipped (rtos=skipped, memory=skipped, stack=skipped, nvm=skipped)"
+}

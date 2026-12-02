@@ -1,0 +1,8 @@
+{
+  "session": "run-20261202-155741",
+  "step": "mle1-requirements",
+  "status": "completed",
+  "register": "docs/ml-item-register.yaml",
+  "requirements": "docs/ml-requirements.md",
+  "item_count": 0
+}

@@ -1,0 +1,7 @@
+{
+  "step": "review-power",
+  "session": "run-20261202-155741",
+  "timestamp": "2026-12-02T15:57:42.211849",
+  "status": "skipped",
+  "reason": "mock mode — no real code to review"
+}

@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "man2-review",
+  "status": "completed",
+  "verified": [
+    "docs/requirements-baseline.md",
+    "docs/requirements-change-log.yaml"
+  ]
+}

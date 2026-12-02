@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="(empty)"
+	tests="3"
+	failures="0"
+	disabled="0"
+	skipped="0"
+	hostname=""
+	time="0"
+	timestamp="2026-12-02T15:57:42"
+	>
+	<testcase name="led_chaser_tests" classname="led_chaser_tests" time="0.00255463" status="run">
+		<properties/>
+		<system-out>[led_chaser] unit tests
+  ok: led_chaser_chase_mask(0) == 0x01U
+  ok: led_chaser_chase_mask(7) == 0x80U
+  ok: led_chaser_chase_mask(8) == 0x01U
+  ok: led_chaser_chase_mask(255) == 0x80U
+  ok: led_chaser_current_mask() == 0x01U
+  ok: led_chaser_current_mask() == 0x02U
+  ok: led_chaser_current_mask() == 0x01U
+  ok: first != 0U
+  ok: monotonic_ok == 1
+  ok: b0 != b1
+  ok: (b0 == 0xFFU &amp;&amp; b1 == 0x00U) || (b0 == 0x00U &amp;&amp; b1 == 0xFFU)
+  ok: led_chaser_breathe_duty(0) == 0U
+  ok: led_chaser_breathe_duty(LED_COUNT / 2U) == LED_PWM_STEPS
+  ok: led_chaser_breathe_duty(LED_COUNT - 1U) == 2U
+  ok: saw_on == 1
+  ok: saw_off == 1
+  ok: g_gpio_out[0] == 0x08U
+  ok: g_gpio_out[0] == 0x00U
+  ok: g_gpio_out[0] == 0x81U
+  ok: g_gpio_out[0] == 0x81U
+  ok: led_chaser_get_mode() == LED_MODE_CHASE
+  ok: led_chaser_get_mode() == LED_MODE_CHASE
+  ok: led_chaser_get_mode() == LED_MODE_BOUNCE
+  ok: led_chaser_get_mode() == LED_MODE_BOUNCE
+  ok: led_chaser_get_mode() == LED_MODE_BLINK_ALL
+  ok: led_chaser_get_mode() == LED_MODE_CHASE
+  ...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+	<testcase name="led_chaser_integration" classname="led_chaser_integration" time="0.00169872" status="run">
+		<properties>
+			<property name="cmake_labels" value="integration"/>
+		</properties>
+		<system-out>[led_chaser] unit tests
+  ok: led_chaser_chase_mask(0) == 0x01U
+  ok: led_chaser_chase_mask(7) == 0x80U
+  ok: led_chaser_chase_mask(8) == 0x01U
+  ok: led_chaser_chase_mask(255) == 0x80U
+  ok: led_chaser_current_mask() == 0x01U
+  ok: led_chaser_current_mask() == 0x02U
+  ok: led_chaser_current_mask() == 0x01U
+  ok: first != 0U
+  ok: monotonic_ok == 1
+  ok: b0 != b1
+  ok: (b0 == 0xFFU &amp;&amp; b1 == 0x00U) || (b0 == 0x00U &amp;&amp; b1 == 0xFFU)
+  ok: led_chaser_breathe_duty(0) == 0U
+  ok: led_chaser_breathe_duty(LED_COUNT / 2U) == LED_PWM_STEPS
+  ok: led_chaser_breathe_duty(LED_COUNT - 1U) == 2U
+  ok: saw_on == 1
+  ok: saw_off == 1
+  ok: g_gpio_out[0] == 0x08U
+  ok: g_gpio_out[0] == 0x00U
+  ok: g_gpio_out[0] == 0x81U
+  ok: g_gpio_out[0] == 0x81U
+  ok: led_chaser_get_mode() == LED_MODE_CHASE
+  ok: led_chaser_get_mode() == LED_MODE_CHASE
+  ok: led_chaser_get_mode() == LED_MODE_BOUNCE
+  ok: led_chaser_get_mode() == LED_MODE_BOUNCE
+  ok: led_chaser_get_mode() == LED_MODE_BLINK_ALL
+  ok: led_chaser_get_mode() == LED_MODE_CHASE
+  ...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+	<testcase name="led_chaser_system_scenario_test" classname="led_chaser_system_scenario_test" time="0.00116003" status="run">
+		<properties>
+			<property name="cmake_labels" value="integration"/>
+		</properties>
+		<system-out>[led_chaser] SYSTEM qualification test (scenario-driven)
+
+[Scenario 1] 上电默认流水 (CHASE, PA0 first, advance PA0→PA7 wrapping)
+  ok: led_chaser_get_mode() == LED_MODE_CHASE
+  ok: led_chaser_current_mask() == 0x01U
+  ok: led_chaser_current_mask() == 0x01U
+  ok: s1_monotonic == 1
+
+[Scenario 2] 按钮切换模式 (PB0 debounced: CHASE→BOUNCE→BLINK_ALL→BREATHE→CHASE)
+  ok: led_chaser_get_mode() == LED_MODE_CHASE
+  ok: led_chaser_get_mode() == LED_MODE_BOUNCE
+  ok: led_chaser_get_mode() == LED_MODE_BLINK_ALL
+  ok: led_chaser_get_mode() == LED_MODE_BREATHE
+  ok: led_chaser_get_mode() == LED_MODE_CHASE
+
+[Scenario 3] 消抖（单次按下只切一次）
+  ok: led_chaser_get_mode() == LED_MODE_CHASE
+  ok: led_chaser_get_mode() == LED_MODE_BOUNCE
+
+[Scenario 4] 低功耗空闲 (WFI idle sleep)
+  ok: led_chaser_tick_pending() == 1U
+  ok: led_chaser_tick_count() &gt;= 1U
+
+[Scenario 5] 安全配置 (RCC APB2ENR IOPA/IOPB, GPIOA CRL push-pull 2MHz, GPIOB CRL PB0 input pull-up)
+  ok: (ts-&gt;apb2enr &amp; (1U &lt;&lt; 2)) ...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+</testsuite>

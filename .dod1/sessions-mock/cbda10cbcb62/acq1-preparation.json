@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "acq1-preparation",
+  "status": "completed",
+  "doc": "docs/acquisition-plan.md",
+  "register": "docs/acquisition-requirements.yaml",
+  "record_count": 0,
+  "pending_count": 0
+}

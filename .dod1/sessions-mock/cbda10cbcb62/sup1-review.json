@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "sup1-review",
+  "status": "completed",
+  "verified": [
+    "docs/qa-plan.md",
+    "docs/qa-record-register.yaml"
+  ]
+}

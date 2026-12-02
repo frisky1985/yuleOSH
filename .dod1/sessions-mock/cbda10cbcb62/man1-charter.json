@@ -1,0 +1,8 @@
+{
+  "session": "run-20261202-155741",
+  "step": "man1-charter",
+  "status": "completed",
+  "doc": "docs/project-charter.md",
+  "charter": ".osh/project/charter.json",
+  "charter_present": true
+}

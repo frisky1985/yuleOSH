@@ -1,0 +1,8 @@
+{
+  "session": "run-20261202-155741",
+  "step": "sup1-quality",
+  "status": "completed",
+  "plan": "docs/qa-plan.md",
+  "register": "docs/qa-record-register.yaml",
+  "record_count": 0
+}

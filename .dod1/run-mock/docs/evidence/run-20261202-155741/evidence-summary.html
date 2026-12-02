@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>证据摘要 — run-20261202-155741</title>
+<style>
+  :root { --bg:#0a0e17; --surface:#111827; --line:#1e293b; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:32px; background:var(--bg); color:var(--text);
+         font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+  h1 { font-size:22px; margin:0 0 6px; }
+  .badge { display:inline-block; padding:4px 10px; border-radius:999px;
+            font-size:12px; font-weight:700; color:#04121f; background:#f59e0b; }
+  .meta { color:var(--muted); font-size:13px; margin-bottom:24px; }
+  section { background:var(--surface); border:1px solid var(--line);
+             border-radius:12px; padding:18px 20px; margin-bottom:20px; }
+  h2 { font-size:15px; margin:0 0 14px; color:#cbd5e1; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; }
+  code { color:#93c5fd; }
+  .digest { color:var(--muted); font-size:11px; }
+  .kpis { display:flex; gap:16px; flex-wrap:wrap; }
+  .kpi { background:#0f172a; border:1px solid var(--line); border-radius:10px;
+          padding:12px 16px; min-width:120px; }
+  .kpi b { display:block; font-size:22px; margin-bottom:4px; }
+  .kpi span { color:var(--muted); font-size:12px; }
+  .st-passed { color:#10b981; } .st-completed { color:#10b981; }
+  .st-failed { color:#ef4444; } .st-skipped { color:#f59e0b; }
+  .st-not-run { color:#94a3b8; } .st-stale { color:#f59e0b; }
+</style>
+</head>
+<body>
+  <h1>证据摘要 — run-20261202-155741</h1>
+  <div class="meta">状态 completed ·
+    门禁结论 <span class="badge">unverified</span>
+    · gate evidence incomplete (G1=skipped, G2=failed, G3=skipped, G6=not-run, G7=skipped, G8=skipped, G9=skipped, G10=skipped, TRACE=failed) ·
+    生成于 2026-12-02T15:57:43</div>
+
+  <section>
+    <h2>统计</h2>
+    <div class="kpis">
+      <div class="kpi"><b>25</b><span>门禁总数</span></div>
+      <div class="kpi"><b>16</b><span>门禁通过</span></div>
+      <div class="kpi"><b>1</b><span>门禁失败</span></div>
+      <div class="kpi"><b>1</b><span>门禁未运行</span></div>
+      <div class="kpi"><b>104</b><span>步骤总数</span></div>
+      <div class="kpi"><b>0</b><span>步骤失败</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>门禁明细</h2>
+    <table><thead><tr><th>门禁</th><th>名称</th><th>状态</th><th>步骤数</th></tr></thead>
+    <tbody><tr><td>G0</td><td>SYS 系统层 Gate</td><td class='st-passed'>passed</td><td>6</td></tr>
+<tr><td>G1</td><td>SWE.1 需求 Gate</td><td class='st-skipped'>skipped</td><td>4</td></tr>
+<tr><td>G2</td><td>SWE.2 架构 Gate</td><td class='st-failed'>failed</td><td>2</td></tr>
+<tr><td>G3</td><td>SWE.3 实现 Gate</td><td class='st-skipped'>skipped</td><td>4</td></tr>
+<tr><td>G4</td><td>方案评审 Gate（咨询）</td><td class='st-skipped'>skipped</td><td>1</td></tr>
+<tr><td>G5</td><td>测试规划 Gate</td><td class='st-passed'>passed</td><td>1</td></tr>
+<tr><td>G6</td><td>SWE.4 单元验证 Gate</td><td class='st-not-run'>not-run</td><td>4</td></tr>
+<tr><td>G7</td><td>SWE.5 集成 Gate</td><td class='st-skipped'>skipped</td><td>5</td></tr>
+<tr><td>G8</td><td>安全门禁 Gate</td><td class='st-skipped'>skipped</td><td>2</td></tr>
+<tr><td>G9</td><td>合并门禁 Gate</td><td class='st-skipped'>skipped</td><td>1</td></tr>
+<tr><td>G10</td><td>SWE.6 合格性 Gate</td><td class='st-skipped'>skipped</td><td>1</td></tr>
+<tr><td>G11</td><td>VAL.1 确认 Gate</td><td class='st-passed'>passed</td><td>2</td></tr>
+<tr><td>G12</td><td>MAN.6 测量 Gate</td><td class='st-passed'>passed</td><td>2</td></tr>
+<tr><td>G13</td><td>MAN.5 风险管理 Gate</td><td class='st-passed'>passed</td><td>2</td></tr>
+<tr><td>G14</td><td>ACQ.4 供应商监控 Gate</td><td class='st-passed'>passed</td><td>2</td></tr>
+<tr><td>G15</td><td>REU.2 复用管理 Gate</td><td class='st-passed'>passed</td><td>2</td></tr>
+<tr><td>G16</td><td>PIM.3 过程改进 Gate</td><td class='st-passed'>passed</td><td>2</td></tr>
+<tr><td>G17</td><td>HWE 硬件工程 Gate</td><td class='st-passed'>passed</td><td>8</td></tr>
+<tr><td>G18</td><td>MLE 机器学习工程 Gate</td><td class='st-passed'>passed</td><td>8</td></tr>
+<tr><td>G19</td><td>SUP 支持过程 Gate</td><td class='st-passed'>passed</td><td>8</td></tr>
+<tr><td>G20</td><td>MAN 管理过程 Gate</td><td class='st-passed'>passed</td><td>8</td></tr>
+<tr><td>G21</td><td>ACQ/SPL 采购与供应 Gate</td><td class='st-passed'>passed</td><td>8</td></tr>
+<tr><td>G22</td><td>SUP 扩展支持过程 Gate</td><td class='st-passed'>passed</td><td>12</td></tr>
+<tr><td>G23</td><td>PIM/REU 组织过程 Gate</td><td class='st-passed'>passed</td><td>6</td></tr>
+<tr><td>G24</td><td>SPL.2 产品发布 Gate</td><td class='st-passed'>passed</td><td>3</td></tr></tbody></table>
+  </section>
+
+  <section>
+    <h2>步骤明细</h2>
+    <table><thead><tr><th>步骤</th><th>状态</th><th>产物</th><th>错误</th></tr></thead>
+    <tbody><tr><td>sys-requirements</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/system-requirements.md</code></td><td></td></tr>
+<tr><td>sys-architecture</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/system-architecture.md</code></td><td></td></tr>
+<tr><td>sys-verification</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/system-verification.md</code></td><td></td></tr>
+<tr><td>sys-integration</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/system-integration.md</code></td><td></td></tr>
+<tr><td>sys-validation</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/system-validation.md</code></td><td></td></tr>
+<tr><td>sys-req-review</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>spec-check</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>super-analysis</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/sessions-mock/cbda10cbcb62/startup-analysis.md</code></td><td></td></tr>
+<tr><td>prd</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/sessions-mock/cbda10cbcb62/prd.md</code></td><td></td></tr>
+<tr><td>prd-review</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>architecture</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/sessions-mock/cbda10cbcb62/architecture.md</code></td><td></td></tr>
+<tr><td>arch-review</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>development</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/sessions-mock/cbda10cbcb62/development-plan.md</code></td><td></td></tr>
+<tr><td>development-review</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>codegen-deploy</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>internal-code-review</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>claude-review</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>test-planning</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/sessions-mock/cbda10cbcb62/test-plan.md</code></td><td></td></tr>
+<tr><td>test-case-gen</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>test-codegen</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>verify-loop</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>c-unit-test</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>code-review</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>misra-review</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>integration-test</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>qemu-verify</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>coverage-review</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>review-critical-safety</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>fault-injection</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/sessions-mock/cbda10cbcb62/fault-injection-report.md</code></td><td></td></tr>
+<tr><td>merge-gate</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>test-qualification</td><td class='st-completed'>completed</td><td><code>机器证据（后台）</code></td><td></td></tr>
+<tr><td>val-validation</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/validation-report.md</code></td><td></td></tr>
+<tr><td>val-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/validation-report.md</code></td><td></td></tr>
+<tr><td>measurement</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/measurement-report.md</code></td><td></td></tr>
+<tr><td>measurement-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/measurement-report.md</code></td><td></td></tr>
+<tr><td>risk-assessment</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/risk-report.md</code></td><td></td></tr>
+<tr><td>risk-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/risk-report.md</code></td><td></td></tr>
+<tr><td>acq4-monitoring</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/supplier-monitoring-report.md</code></td><td></td></tr>
+<tr><td>acq4-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/supplier-monitoring-report.md</code></td><td></td></tr>
+<tr><td>reu2-reuse</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/reuse-report.md</code></td><td></td></tr>
+<tr><td>reu2-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/reuse-report.md</code></td><td></td></tr>
+<tr><td>pim3-improvement</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/process-improvement-report.md</code></td><td></td></tr>
+<tr><td>pim3-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/process-improvement-report.md</code></td><td></td></tr>
+<tr><td>hwe1-requirements</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/hw-requirements.md</code></td><td></td></tr>
+<tr><td>hwe1-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/hw-requirements.md</code></td><td></td></tr>
+<tr><td>hwe2-design</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/hw-design.md</code></td><td></td></tr>
+<tr><td>hwe2-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/hw-design.md</code></td><td></td></tr>
+<tr><td>hwe3-implementation</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/hw-implementation-report.md</code></td><td></td></tr>
+<tr><td>hwe3-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/hw-implementation-report.md</code></td><td></td></tr>
+<tr><td>hwe4-verification</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/hw-verification-report.md</code></td><td></td></tr>
+<tr><td>hwe4-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/hw-verification-report.md</code></td><td></td></tr>
+<tr><td>mle1-requirements</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/ml-requirements.md</code></td><td></td></tr>
+<tr><td>mle1-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/ml-requirements.md</code></td><td></td></tr>
+<tr><td>mle2-approach</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/ml-approach.md</code></td><td></td></tr>
+<tr><td>mle2-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/ml-approach.md</code></td><td></td></tr>
+<tr><td>mle3-training</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/ml-training-report.md</code></td><td></td></tr>
+<tr><td>mle3-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/ml-training-report.md</code></td><td></td></tr>
+<tr><td>mle4-evaluation</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/ml-evaluation-report.md</code></td><td></td></tr>
+<tr><td>mle4-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/ml-evaluation-report.md</code></td><td></td></tr>
+<tr><td>sup1-quality</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/qa-plan.md</code></td><td></td></tr>
+<tr><td>sup1-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/qa-plan.md</code></td><td></td></tr>
+<tr><td>sup8-config</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/configuration-management.md</code></td><td></td></tr>
+<tr><td>sup8-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/configuration-management.md</code></td><td></td></tr>
+<tr><td>sup9-problem</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/known-issues.md</code></td><td></td></tr>
+<tr><td>sup9-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/known-issues.md</code></td><td></td></tr>
+<tr><td>sup10-change</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/change-requests.md</code></td><td></td></tr>
+<tr><td>sup10-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/change-requests.md</code></td><td></td></tr>
+<tr><td>man1-charter</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/project-charter.md</code></td><td></td></tr>
+<tr><td>man1-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/project-charter.md</code></td><td></td></tr>
+<tr><td>man2-requirements</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/requirements-baseline.md</code></td><td></td></tr>
+<tr><td>man2-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/requirements-baseline.md</code></td><td></td></tr>
+<tr><td>man3-project</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/project-plan.md</code></td><td></td></tr>
+<tr><td>man3-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/project-plan.md</code></td><td></td></tr>
+<tr><td>man4-quality</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/quality-management.md</code></td><td></td></tr>
+<tr><td>man4-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/quality-management.md</code></td><td></td></tr>
+<tr><td>acq1-preparation</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/acquisition-plan.md</code></td><td></td></tr>
+<tr><td>acq1-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/acquisition-plan.md</code></td><td></td></tr>
+<tr><td>acq2-selection</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/supplier-selection.md</code></td><td></td></tr>
+<tr><td>acq2-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/supplier-selection.md</code></td><td></td></tr>
+<tr><td>acq3-contract</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/contract-agreement.md</code></td><td></td></tr>
+<tr><td>acq3-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/contract-agreement.md</code></td><td></td></tr>
+<tr><td>spl1-tendering</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/tender-plan.md</code></td><td></td></tr>
+<tr><td>spl1-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/tender-plan.md</code></td><td></td></tr>
+<tr><td>sup2-verification</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/verification-plan.md</code></td><td></td></tr>
+<tr><td>sup2-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/verification-plan.md</code></td><td></td></tr>
+<tr><td>sup3-validation</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/product-validation.md</code></td><td></td></tr>
+<tr><td>sup3-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/product-validation.md</code></td><td></td></tr>
+<tr><td>sup4-joint-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/joint-review-report.md</code></td><td></td></tr>
+<tr><td>sup4-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/joint-review-report.md</code></td><td></td></tr>
+<tr><td>sup5-audit</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/audit-report.md</code></td><td></td></tr>
+<tr><td>sup5-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/audit-report.md</code></td><td></td></tr>
+<tr><td>sup6-evaluation</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/product-evaluation.md</code></td><td></td></tr>
+<tr><td>sup6-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/product-evaluation.md</code></td><td></td></tr>
+<tr><td>sup7-documentation</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/documentation-plan.md</code></td><td></td></tr>
+<tr><td>sup7-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/documentation-plan.md</code></td><td></td></tr>
+<tr><td>pim1-establishment</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/process-definition.md</code></td><td></td></tr>
+<tr><td>pim1-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/process-definition.md</code></td><td></td></tr>
+<tr><td>pim2-assessment</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/process-assessment.md</code></td><td></td></tr>
+<tr><td>pim2-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/process-assessment.md</code></td><td></td></tr>
+<tr><td>reu1-assets</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/reuse-asset-library.md</code></td><td></td></tr>
+<tr><td>reu1-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/reuse-asset-library.md</code></td><td></td></tr>
+<tr><td>spl2-release</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/release-plan.md</code></td><td></td></tr>
+<tr><td>spl2-review</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/run-mock/docs/release-plan.md</code></td><td></td></tr>
+<tr><td>final-report</td><td class='st-completed'>completed</td><td><code>/workspace/.dod1/sessions-mock/cbda10cbcb62/final-report.md</code></td><td></td></tr></tbody></table>
+  </section>
+
+  <section>
+    <h2>人类可读产物</h2>
+    <table><thead><tr><th>文件</th><th>大小 (bytes)</th><th>SHA256</th></tr></thead>
+    <tbody><tr><td><code>docs/acquisition-plan.md</code></td><td>942</td><td><code class='digest'>6d1562ee97cdbf9c4910f74848dba9570c8dd934eae7898c24675fc92f5168b7</code></td></tr>
+<tr><td><code>docs/audit-report.md</code></td><td>862</td><td><code class='digest'>c0e40fea0442e06e52a3439d5ceb01481553c9e9529123c99fba636dcd0f60a1</code></td></tr>
+<tr><td><code>docs/change-requests.md</code></td><td>604</td><td><code class='digest'>86f50d0536f4d9b10ad8cc30af31d06f3ccabca32a06a0e23925835ebe5f07c7</code></td></tr>
+<tr><td><code>docs/configuration-management.md</code></td><td>1871</td><td><code class='digest'>2dd8977b1814e26f16e00004a855d1b49c1d7558b663544d64472efa431a1c15</code></td></tr>
+<tr><td><code>docs/contract-agreement.md</code></td><td>895</td><td><code class='digest'>b49ef38d153fec0bb2b8b3684230807316b0182a6228482e2fff4b720fbaf036</code></td></tr>
+<tr><td><code>docs/documentation-plan.md</code></td><td>5213</td><td><code class='digest'>40a2b39d3d8c7e12c6ecdb69a4d1d6d37aa386a8533573c433eda42b2c258227</code></td></tr>
+<tr><td><code>docs/hw-design.md</code></td><td>623</td><td><code class='digest'>ec47106a132e61dec9d215bdcb9f7d93866558713e571100d2b53b9d9027c151</code></td></tr>
+<tr><td><code>docs/hw-implementation-report.md</code></td><td>661</td><td><code class='digest'>24703307646e300da2539d86390a89ad94a89098aa8334eec7a6f72c914811fd</code></td></tr>
+<tr><td><code>docs/hw-requirements.md</code></td><td>971</td><td><code class='digest'>a6c4252f4ed3866dbd8f47ac128e2402679b9f1fe1a54636d6f2be5bb443809b</code></td></tr>
+<tr><td><code>docs/hw-verification-report.md</code></td><td>700</td><td><code class='digest'>a0aead3b014e6f17b05efbce5dc9183ef384030b559414f3a6f5208ce6644020</code></td></tr>
+<tr><td><code>docs/joint-review-report.md</code></td><td>927</td><td><code class='digest'>abc080f753ab949c08e4360323cc8000062f7ac04ff464aab52114a475d32f94</code></td></tr>
+<tr><td><code>docs/known-issues.md</code></td><td>603</td><td><code class='digest'>e6b17ce6392d947ce597ae86edf8e91fd742d35084dd22a0fe96f647c4fc478e</code></td></tr>
+<tr><td><code>docs/measurement-plan.md</code></td><td>1859</td><td><code class='digest'>a68d4214b8f6f40aa5e1665b345f7d3c5137bfad1ef63588b16d080abc9ef92d</code></td></tr>
+<tr><td><code>docs/measurement-report.md</code></td><td>1473</td><td><code class='digest'>f762a614488e21132fea147c57a1b410852a4f299cb4e5dffa746f7f576f911d</code></td></tr>
+<tr><td><code>docs/ml-approach.md</code></td><td>645</td><td><code class='digest'>dd3cf63787efa049bc104f89419a80ecc550f91f0ca12a38e693d96d9038ee29</code></td></tr>
+<tr><td><code>docs/ml-evaluation-report.md</code></td><td>654</td><td><code class='digest'>34577dc6b494e6ca7dd0bc4f70af77cfebd2ec0b97b489b017b941a5d619fc4c</code></td></tr>
+<tr><td><code>docs/ml-requirements.md</code></td><td>1022</td><td><code class='digest'>2d6cb1f355e16144bb3122527d37cd8eaadd82e5add7703d114ddd41c5bdf825</code></td></tr>
+<tr><td><code>docs/ml-training-report.md</code></td><td>567</td><td><code class='digest'>b5729fdc493ec1e67a93b874ffb53d29957a31d8ad51a3ff2c38a4deeeb52b7b</code></td></tr>
+<tr><td><code>docs/process-assessment.md</code></td><td>910</td><td><code class='digest'>dbbe26eb28c7382e42a2d10fb16f387da039feb00cbe647619e4731547613416</code></td></tr>
+<tr><td><code>docs/process-definition.md</code></td><td>927</td><td><code class='digest'>7841bc6b06703364fa189726c9f9de50c3bfecbb537879697722bd9db27ee5a2</code></td></tr>
+<tr><td><code>docs/process-improvement-plan.md</code></td><td>1040</td><td><code class='digest'>d190d9b64d3b80e59131a183d90a52355e87cb8b834ba7c033f9c2109dfc86e9</code></td></tr>
+<tr><td><code>docs/process-improvement-report.md</code></td><td>1075</td><td><code class='digest'>92a061c329a5492f6f9441adfd9c26cbf8eafc023c709c0e02c029524852f580</code></td></tr>
+<tr><td><code>docs/product-evaluation.md</code></td><td>897</td><td><code class='digest'>98db9c52d46432bd7b605d5e46b16906d6718bbac586719783a379e6cb7660db</code></td></tr>
+<tr><td><code>docs/product-validation.md</code></td><td>919</td><td><code class='digest'>ef054fcd773237fc32a7c0f94a80a4dc9a22f3e26ea075c5538e92406fb20e30</code></td></tr>
+<tr><td><code>docs/project-charter.md</code></td><td>1037</td><td><code class='digest'>731235025df5cc39cd4c4b53ae6262205b75b132b33fb978a8f3321fb18c9626</code></td></tr>
+<tr><td><code>docs/project-plan.md</code></td><td>767</td><td><code class='digest'>de4d7bd4caed61352717f41fb9796af1801cf4070393f0862799a30ed7938e61</code></td></tr>
+<tr><td><code>docs/qa-plan.md</code></td><td>864</td><td><code class='digest'>bc0efa8980744fc1713551f394f89f137962ecf77bbd67ac45a7430dad54019e</code></td></tr>
+<tr><td><code>docs/quality-management.md</code></td><td>882</td><td><code class='digest'>866105ce882614aa76fd4be649e91024d87609c26d7ef30d52117daf32ddb0fc</code></td></tr>
+<tr><td><code>docs/release-plan.md</code></td><td>9702</td><td><code class='digest'>069432281b199948e2e2b8ea301ba4507b8e0893d786c5248fea596340b7f5ae</code></td></tr>
+<tr><td><code>docs/requirement-traceability-matrix.md</code></td><td>1600</td><td><code class='digest'>2cbf44c97f0fe31a64327112429b44637d22b3fca81ced68ce6b80a811697ebf</code></td></tr>
+<tr><td><code>docs/requirements-baseline.md</code></td><td>686</td><td><code class='digest'>0884ca121c89ee0f9124ed335276693f8fcdfe0ada411b6a94364a11ede25719</code></td></tr>
+<tr><td><code>docs/reuse-asset-library.md</code></td><td>924</td><td><code class='digest'>ccc201d9ac82352fe22157cea27c0c03975995dd560c0cd7af97f23213e1bed9</code></td></tr>
+<tr><td><code>docs/reuse-report.md</code></td><td>695</td><td><code class='digest'>d0a913fe4c72314a88ccb2487d60e1b2014e70d5878d3dbc47777742e576fb03</code></td></tr>
+<tr><td><code>docs/risk-management-plan.md</code></td><td>1627</td><td><code class='digest'>e15280ebc8b7de5907e8efc5b142f238220347bbd6770464813d55deefd5e164</code></td></tr>
+<tr><td><code>docs/risk-report.md</code></td><td>918</td><td><code class='digest'>a2dbe8af2812bc2a0808b7d903f7b71b3836c44d3f8db329d5daa3bc6abef13c</code></td></tr>
+<tr><td><code>docs/spec.md</code></td><td>21939</td><td><code class='digest'>570e45c06d69193e3938bb07cb035df1d21f8f3d61a9b6b7c88b1d030196cc32</code></td></tr>
+<tr><td><code>docs/supplier-monitoring-report.md</code></td><td>720</td><td><code class='digest'>c9570a800685bbf4aa1f76b5f5942feb508b52582a56005eda904502dbaba86f</code></td></tr>
+<tr><td><code>docs/supplier-selection.md</code></td><td>972</td><td><code class='digest'>72dadfeedcc0aef6abd221fb7c36d1e46a4bc2bdc0298dc8cdb81e96e0cb5287</code></td></tr>
+<tr><td><code>docs/system-architecture.md</code></td><td>5054</td><td><code class='digest'>2eb0303dfc2804423b51d4faa840b521b46e7e03f52032b87d19f4748957f6b1</code></td></tr>
+<tr><td><code>docs/system-integration.md</code></td><td>5364</td><td><code class='digest'>57424da28827a1845ce0ddd712d05afead62370bbb1b929acdd69c1581b7f85e</code></td></tr>
+<tr><td><code>docs/system-requirements.md</code></td><td>3064</td><td><code class='digest'>46d99779a15e1705e09f836b5eaa1150e39e2bfdfc295d53ba0def204796dae1</code></td></tr>
+<tr><td><code>docs/system-validation.md</code></td><td>5288</td><td><code class='digest'>d95331e243e32419644ce2a0ffe23742e1a85930aff6d3233504b77e7cd69e5d</code></td></tr>
+<tr><td><code>docs/system-verification.md</code></td><td>7332</td><td><code class='digest'>9a31b0cd2c08ce97c29972f897485cf2e4f077667a9659ffb8788a2ae936d9e5</code></td></tr>
+<tr><td><code>docs/tender-plan.md</code></td><td>887</td><td><code class='digest'>f1dbd3e531228a1a818a26d3c408eec12ccc50cfde7ec0d7ecb7ee04d457e25d</code></td></tr>
+<tr><td><code>docs/validation-plan.md</code></td><td>5984</td><td><code class='digest'>21fe0879cf50991e7a38fac23c1c5e5476ded693ceec36a753bc2eb438f42c3a</code></td></tr>
+<tr><td><code>docs/validation-report.md</code></td><td>1662</td><td><code class='digest'>24d67dceef61ad303746109a275572e89b9db33341b3a01895f620d7613a673f</code></td></tr>
+<tr><td><code>docs/verification-plan.md</code></td><td>917</td><td><code class='digest'>e7396a2d290686a5015380653a0ebed45d727e8d91a694b3bf94445d8c9fc97d</code></td></tr></tbody></table>
+  </section>
+
+  <section>
+    <h2>机器证据位置</h2>
+    <p class="meta">以下内容仅用于门禁与证据链校验，不在 UI 中展示：<br>
+      <code>.osh/sessions/run-20261202-155741/</code>（步骤标记、门禁汇总）<br>
+      <code>docs/*.yaml</code>（结构化登记表）</p>
+  </section>
+</body>
+</html>

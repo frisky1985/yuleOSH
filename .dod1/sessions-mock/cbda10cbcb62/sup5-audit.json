@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "sup5-audit",
+  "status": "completed",
+  "doc": "docs/audit-report.md",
+  "register": "docs/audit-register.yaml",
+  "record_count": 0,
+  "pending_count": 0
+}

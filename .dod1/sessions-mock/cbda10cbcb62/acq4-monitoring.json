@@ -1,0 +1,9 @@
+{
+  "session": "run-20261202-155741",
+  "step": "acq4-monitoring",
+  "status": "completed",
+  "register": "docs/supplier-register.yaml",
+  "report": "docs/supplier-monitoring-report.md",
+  "supplier_count": 0,
+  "pending_count": 0
+}
