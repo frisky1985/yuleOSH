@@ -1,0 +1,19 @@
+{
+  "file": "/workspace/.dod1/run1/docs/spec.md",
+  "requirements": 7,
+  "scenarios": 5,
+  "total_shall": 17,
+  "issues": [],
+  "issue_count": 0,
+  "error_count": 0,
+  "coverage": {
+    "score": 100.0,
+    "total_requirements": 7,
+    "with_shall": 7,
+    "with_reason": 7,
+    "scenarios_total": 5,
+    "scenarios_complete": 5,
+    "pass_threshold": true
+  },
+  "mode": "file"
+}
