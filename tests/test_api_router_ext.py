@@ -41,6 +41,12 @@ class TestRouter:
             # Per-project aggregate counters (2026-09-05, stage-4):
             # powers ActiveProjectsCard numbers.
             "projects-stats",
+            # Read-only governance cockpit (2026-12-03, Web UI 聚焦治理)
+            "governance",
+            # Desktop workspace + cloud sync receivers (long-standing
+            # registrations in _LAZY_HANDLERS.update — the expected set was
+            # never synced;补齐 2026-12-03).
+            "desktop", "desktop-sync",
         }
         all_resources = set(ROUTES.keys()) | set(_LAZY_HANDLERS.keys())
         assert all_resources == expected

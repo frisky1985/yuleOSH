@@ -212,6 +212,10 @@ def handle_get(handler) -> None:
         handler._serve_file(UI_DIR / "pages" / "pipeline-flow.html", "text/html; charset=utf-8")
     elif path == "/pipeline-board":
         handler._serve_file(UI_DIR / "pages" / "pipeline-board.html", "text/html; charset=utf-8")
+    elif path == "/governance":
+        # Read-only governance cockpit (2026-12-03, Web UI 聚焦治理).
+        # Auth-protected (NOT in _PUBLIC_PATHS): run evidence is tenant data.
+        handler._serve_page("governance.html", {})
     elif path == "/demo":
         handler._serve_page("demo.html", {})
     elif path.startswith("/api/v1/pipeline/status/"):

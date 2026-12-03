@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>治理驾驶舱 - yuleOSH</title>
+<style>
+:root {
+  --bg: #0a0e17;
+  --surface: #111827;
+  --surface2: #1a2332;
+  --border: #1e293b;
+  --text: #e2e8f0;
+  --text2: #94a3b8;
+  --green: #10b981;
+  --blue: #3b82f6;
+  --yellow: #f59e0b;
+  --red: #ef4444;
+  --purple: #8b5cf6;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--bg); color: var(--text); min-height: 100vh;
+}
+.header {
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  padding: 16px 24px; display: flex; align-items: center; justify-content: space-between;
+}
+.header h1 { font-size: 18px; font-weight: 700; }
+.header h1 .green { color: var(--green); }
+.subtitle { color: var(--text2); font-size: 12px; margin-top: 2px; }
+.btn {
+  padding: 6px 16px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface2); color: var(--text); font-size: 13px; cursor: pointer;
+}
+.btn:hover { opacity: .85; }
+.nav {
+  display: flex; gap: 16px; align-items: center; flex-wrap: wrap;
+  padding: 10px 24px; background: var(--surface); border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.nav a { color: var(--text2); text-decoration: none; }
+.nav a:hover { color: var(--text); }
+.nav a.active { color: var(--green); font-weight: 600; }
+.nav details { font-size: 12px; color: var(--text2); }
+.nav details a { display: inline-block; margin-right: 12px; }
+.nav summary { cursor: pointer; }
+.container { max-width: 1400px; margin: 0 auto; padding: 20px 24px; }
+.layout { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 16px; margin-bottom: 16px;
+}
+.card h3 { font-size: 13px; color: var(--text2); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 12px; }
+.run-item {
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+  margin-bottom: 8px; cursor: pointer; background: var(--surface2);
+}
+.run-item:hover { border-color: var(--blue); }
+.run-item.selected { border-color: var(--green); }
+.run-item .rid { font-family: monospace; font-size: 12px; color: var(--blue); }
+.run-item .rname { font-size: 13px; margin: 4px 0; }
+.run-item .rmeta { font-size: 11px; color: var(--text2); }
+.badge {
+  font-size: 11px; padding: 2px 8px; border-radius: 10px;
+  display: inline-block; font-weight: 600;
+}
+.b-green { background: rgba(16,185,129,.15); color: var(--green); }
+.b-red { background: rgba(239,68,68,.15); color: var(--red); }
+.b-yellow { background: rgba(245,158,11,.15); color: var(--yellow); }
+.b-gray { background: rgba(148,163,184,.15); color: var(--text2); }
+.b-blue { background: rgba(59,130,246,.15); color: var(--blue); }
+.verdict-banner { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.verdict-outcome { font-size: 26px; font-weight: 800; }
+.verdict-reason { color: var(--text2); font-size: 13px; margin-top: 6px; line-height: 1.5; }
+.gates-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; }
+.gate-cell {
+  padding: 8px; border-radius: 8px; background: var(--surface2);
+  border: 1px solid var(--border); text-align: center;
+}
+.gate-cell .gname { font-size: 12px; font-weight: 700; font-family: monospace; }
+.gate-cell .gstatus { font-size: 11px; margin-top: 4px; }
+.contracts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.contract-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+.contract-card .ckey { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+.contract-card .cmeta { font-size: 12px; color: var(--text2); line-height: 1.7; }
+.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; font-size: 13px; }
+.kv .k { color: var(--text2); font-size: 11px; }
+.kv .v { font-weight: 600; margin-top: 2px; }
+.errors-list { font-size: 12px; color: var(--yellow); line-height: 1.8; font-family: monospace; white-space: pre-wrap; }
+.links a { color: var(--blue); font-size: 13px; margin-right: 16px; text-decoration: none; }
+.links a:hover { text-decoration: underline; }
+.loading, .empty { text-align: center; padding: 48px; color: var(--text2); font-size: 14px; }
+.chip { display: inline-block; margin: 2px 4px 2px 0; }
+.muted { color: var(--text2); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    <h1><span class="green">🛡️ 治理驾驶舱</span></h1>
+    <div class="subtitle">yuleOSH 运行治理视图 — 门禁裁决 · 输出契约 · 合规证据（只读）</div>
+  </div>
+  <button class="btn" onclick="loadRuns()">🔄 刷新</button>
+</div>
+
+<div class="nav">
+  <a href="/governance" class="active">治理驾驶舱</a>
+  <a href="/health">系统健康</a>
+  <a href="/apikeys">API 密钥</a>
+  <details>
+    <summary>开发者入口（操作型，非治理功能）</summary>
+    <a href="/demo">Demo</a>
+    <a href="/pipeline-board">Pipeline Board</a>
+    <a href="/pipeline-flow">Pipeline Flow</a>
+    <a href="/spec-studio">Spec Studio</a>
+  </details>
+</div>
+
+<div class="container">
+  <div class="layout">
+    <div>
+      <div class="card">
+        <h3>运行记录</h3>
+        <div id="runList" class="loading">加载中…</div>
+      </div>
+    </div>
+    <div id="detail">
+      <div class="card empty">请选择左侧一条运行记录查看治理详情</div>
+    </div>
+  </div>
+</div>
+
+<script>
+let selectedRun = null;
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+async function api(path) {
+  const resp = await fetch(path, {method: 'GET', headers: {}, credentials: 'same-origin'});
+  if (resp.status === 401) { window.location.href = '/login'; return {}; }
+  return resp.json();
+}
+
+function outcomeBadge(outcome) {
+  if (!outcome) return '<span class="badge b-gray">未判定</span>';
+  const o = String(outcome).toLowerCase();
+  const cls = o === 'green' || o === 'passed' ? 'b-green'
+    : o === 'failed' || o === 'red' ? 'b-red' : 'b-yellow';
+  return `<span class="badge ${cls}">${esc(outcome)}</span>`;
+}
+
+function gateStatusClass(s) {
+  const v = String(s || '').toLowerCase();
+  if (v === 'passed') return 'b-green';
+  if (v === 'failed') return 'b-red';
+  if (v === 'not-run' || v === 'not_run') return 'b-yellow';
+  return 'b-gray';
+}
+
+function complianceBadge(c) {
+  const v = String(c || '').toLowerCase();
+  const cls = v === 'ok' ? 'b-green' : v === 'partial' ? 'b-yellow' : 'b-gray';
+  return `<span class="badge ${cls}">${esc(c || 'unknown')}</span>`;
+}
+
+async function loadRuns() {
+  const el = document.getElementById('runList');
+  el.className = 'loading';
+  el.textContent = '加载中…';
+  const res = await api('/api/v1/governance/runs');
+  const runs = (res.data && res.data.runs) || [];
+  if (!runs.length) {
+    el.className = 'empty';
+    el.textContent = (res.data && res.data.note) || '暂无运行记录';
+    return;
+  }
+  el.className = '';
+  el.innerHTML = runs.map(r => `
+    <div class="run-item ${r.run_id === selectedRun ? 'selected' : ''}" onclick="selectRun('${esc(r.run_id)}')">
+      <div class="rid">${esc(r.run_id)}</div>
+      <div class="rname">${esc(r.name)} ${r.mock_mode ? '<span class="badge b-blue">mock</span>' : ''}</div>
+      <div class="rmeta">${outcomeBadge(r.outcome)} <span class="badge b-gray">${esc(r.status)}</span></div>
+      <div class="rmeta">${esc(r.updated_at || '')} · errors ${esc(r.errors_count)}</div>
+    </div>`).join('');
+  const q = new URLSearchParams(window.location.search).get('run');
+  const target = selectedRun || q;
+  if (target && runs.some(r => r.run_id === target)) {
+    selectRun(target);
+  }
+}
+
+async function selectRun(runId) {
+  selectedRun = runId;
+  document.querySelectorAll('.run-item').forEach(el => el.classList.remove('selected'));
+  const res = await api('/api/v1/governance/runs/' + encodeURIComponent(runId));
+  if (!res.data) { return; }
+  renderDetail(res.data);
+  loadRunsSelection(runId);
+}
+
+function loadRunsSelection(runId) {
+  document.querySelectorAll('.run-item').forEach(el => {
+    const rid = el.querySelector('.rid');
+    el.classList.toggle('selected', rid && rid.textContent === runId);
+  });
+}
+
+function renderDetail(d) {
+  const el = document.getElementById('detail');
+  const v = d.verdict || {};
+  const gates = (d.gates && d.gates.gates) || [];
+  const trace = v.traceability || {};
+  const blocking = v.blocking_gates || [];
+  const warnings = d.warnings || [];
+
+  el.innerHTML = `
+    <div class="card">
+      <h3>门禁裁决 · ${esc(d.name)} <span class="muted">${esc(d.run_id)}</span></h3>
+      <div class="verdict-banner">
+        <div>
+          <div class="verdict-outcome">${outcomeBadge(v.outcome)}</div>
+          <div class="verdict-reason">${esc(v.reason || '本次运行尚无持久化门禁判定（gate_verdict 缺失），不做任何推断。')}</div>
+        </div>
+      </div>
+      ${blocking.length ? `<div style="margin-top:10px">${blocking.map(b =>
+        `<span class="chip badge ${gateStatusClass(b.status)}">${esc(b.gate)}: ${esc(b.status)}</span>`).join('')}</div>` : ''}
+      ${trace.coverage_pct != null ? `<div class="muted" style="margin-top:8px">追溯覆盖率 TRACE: ${esc(trace.coverage_pct)}%（阈值 ${esc(trace.threshold)}%）· ${esc(trace.reason || '')}</div>` : ''}
+      ${warnings.length ? `<div class="errors-list" style="margin-top:8px">${warnings.map(esc).join('\n')}</div>` : ''}
+    </div>
+
+    <div class="card">
+      <h3>运行概要</h3>
+      <div class="kv">
+        <div><div class="k">状态</div><div class="v">${esc(d.status)}</div></div>
+        <div><div class="k">步骤</div><div class="v">${esc(d.steps_completed)} / ${esc(d.steps_total)}</div></div>
+        <div><div class="k">最差门禁</div><div class="v">${esc(d.worst_gate_status || '—')}</div></div>
+        <div><div class="k">产物索引</div><div class="v">${esc((d.gates && d.gates.artifact_index_count) || 0)}</div></div>
+        <div><div class="k">模式</div><div class="v">${d.mock_mode ? 'mock' : 'real'}</div></div>
+        <div><div class="k">更新时间</div><div class="v">${esc(d.updated_at || '—')}</div></div>
+      </div>
+      <div class="muted" style="margin-top:8px">${esc(d.project_dir || '')}</div>
+    </div>
+
+    <div class="card">
+      <h3>门禁状态（${gates.length}）</h3>
+      ${gates.length ? `<div class="gates-grid">${gates.map(g => `
+        <div class="gate-cell">
+          <div class="gname">${esc(g.gate)}</div>
+          <div class="gstatus"><span class="badge ${gateStatusClass(g.status)}">${esc(g.status)}</span></div>
+        </div>`).join('')}</div>`
+      : '<div class="empty">gate-summary.json 不可用</div>'}
+    </div>
+
+    <div class="card">
+      <h3>输出契约合规</h3>
+      <div class="contracts-grid">${(d.contracts || []).map(c => `
+        <div class="contract-card">
+          <div class="ckey">${esc(c.key)} ${c.available ? complianceBadge(c.compliance) : '<span class="badge b-gray">无报告</span>'}</div>
+          <div class="cmeta">
+            ${c.available ? `
+              版本: ${esc(c.contract_version || '—')}<br>
+              issues: ${esc(c.issues_count)}（blocking ${esc(c.blocking_count)}）<br>
+              补全章节: ${(c.patched_sections && c.patched_sections.length) ? esc(c.patched_sections.join(', ')) : '无'}
+            ` : (c.degraded ? '报告文件不可读（degraded）' : '该产物未生成契约报告')}
+          </div>
+        </div>`).join('')}</div>
+    </div>
+
+    ${(d.errors && d.errors.length) ? `
+    <div class="card">
+      <h3>错误与警告（${d.errors.length}）</h3>
+      <div class="errors-list">${d.errors.map(esc).join('\n')}</div>
+    </div>` : ''}
+
+    <div class="card links">
+      <h3>证据与报告</h3>
+      ${d.links && d.links.final_report_preview ? `<a href="${esc(d.links.final_report_preview)}" target="_blank">📄 最终报告（JSON 预览）</a>` : '<span class="muted">无最终报告</span>'}
+      ${d.links && d.links.evidence_pack ? `<a href="${esc(d.links.evidence_pack)}" target="_blank">📦 证据包清单</a>` : ''}
+    </div>`;
+}
+
+loadRuns();
+</script>
+</body>
+</html>

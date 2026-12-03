@@ -55,6 +55,9 @@ _LAZY_HANDLERS = {
     "members": ("yuleosh.api.members", "handle_members"),
     "requirements": ("yuleosh.api.requirements", "handle_requirements"),
     "matrix": ("yuleosh.api.matrix", "handle_matrix"),
+    # Read-only governance cockpit (2026-12-03): run-centric aggregation of
+    # gate verdict + gate summary + output-contract reports. No operations.
+    "governance": ("yuleosh.api.governance", "handle_governance"),
     # Realtime event subscription (SSE, 2026-09-04): ``GET /api/v1/events/stream``
     # streams process-local realtime events (pipeline / evidence / gap / etc.).
     "events": ("yuleosh.api.events", "handle_events"),
