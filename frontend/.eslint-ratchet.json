@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-03T10:02:36.258Z",
+  "generatedAt": "2026-12-03T11:05:56.254Z",
   "files": {
     "__mocks__/next-link.ts": {
       "errors": 1,
@@ -49,10 +49,6 @@
     "src/app/dashboard/test-layers/page.tsx": {
       "errors": 1,
       "warnings": 1
-    },
-    "src/app/dashboard/tests/page.tsx": {
-      "errors": 2,
-      "warnings": 7
     },
     "src/app/dashboard/traceability/page.tsx": {
       "errors": 3,
