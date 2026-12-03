@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -62,16 +62,13 @@ function saveSettings(userId: number | string | undefined, settings: PersistedSe
 
 /** 决策者顶栏 → 用户设置：本地偏好设置（语言/通知/主题）。
  * 占位实现：后端无 /api/v1/me/settings 端点，仅持久化在 localStorage。 */
-export function UserSettingsDialog({ open, onOpenChange, userId, onOpenLLM, llmLabel }: UserSettingsDialogProps) {
-  const [settings, setSettings] = useState<PersistedSettings>(DEFAULT_SETTINGS);
-  const [hydrated, setHydrated] = useState(false);
+export function UserSettingsDialog(props: UserSettingsDialogProps) {
+  if (!props.open) return null;
+  return <UserSettingsDialogPanel key={String(props.userId ?? "anonymous")} {...props} />;
+}
 
-  useEffect(() => {
-    if (open) {
-      setSettings(loadSettings(userId));
-      setHydrated(true);
-    }
-  }, [open, userId]);
+function UserSettingsDialogPanel({ open, onOpenChange, userId, onOpenLLM, llmLabel }: UserSettingsDialogProps) {
+  const [settings, setSettings] = useState<PersistedSettings>(() => loadSettings(userId));
 
   const update = <K extends keyof PersistedSettings>(key: K, value: PersistedSettings[K]) => {
     setSettings((s) => ({ ...s, [key]: value }));
@@ -120,7 +117,7 @@ export function UserSettingsDialog({ open, onOpenChange, userId, onOpenLLM, llmL
               className="h-8 w-full rounded-lg border border-input bg-input/30 px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
               value={settings.language}
               onChange={(e) => update("language", e.target.value as PersistedSettings["language"])}
-              disabled={!hydrated}
+             
             >
               <option value="zh-CN">简体中文</option>
               <option value="en-US">English (US)</option>
@@ -136,7 +133,7 @@ export function UserSettingsDialog({ open, onOpenChange, userId, onOpenLLM, llmL
                   variant={settings.theme === t ? "secondary" : "outline"}
                   size="sm"
                   onClick={() => update("theme", t)}
-                  disabled={!hydrated}
+                 
                   className="justify-center"
                 >
                   {t === "dark" ? <Moon className="w-3.5 h-3.5" /> : t === "light" ? <Sun className="w-3.5 h-3.5" /> : null}
@@ -154,7 +151,7 @@ export function UserSettingsDialog({ open, onOpenChange, userId, onOpenLLM, llmL
                 className="accent-[#722ed1]"
                 checked={settings.notifyOnEvidence}
                 onChange={(e) => update("notifyOnEvidence", e.target.checked)}
-                disabled={!hydrated}
+               
               />
               <span>证据包就绪时通知我</span>
             </label>
@@ -164,7 +161,7 @@ export function UserSettingsDialog({ open, onOpenChange, userId, onOpenLLM, llmL
                 className="accent-[#722ed1]"
                 checked={settings.notifyOnPipelineFinish}
                 onChange={(e) => update("notifyOnPipelineFinish", e.target.checked)}
-                disabled={!hydrated}
+               
               />
               <span>流水线完成 / 失败时通知我</span>
             </label>
@@ -175,7 +172,7 @@ export function UserSettingsDialog({ open, onOpenChange, userId, onOpenLLM, llmL
           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
             取消
           </Button>
-          <Button variant="default" size="sm" onClick={onSave} disabled={!hydrated}>
+          <Button variant="default" size="sm" onClick={onSave}>
             保存
           </Button>
         </DialogFooter>

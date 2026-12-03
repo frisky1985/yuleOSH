@@ -73,8 +73,12 @@ interface PaletteItem {
  * 桌面端命令面板（Ctrl/Cmd+K）：头部「治理工具」收进下拉后，
  * 用可搜索的键盘入口统一承载工程切换、治理面板与常用操作。
  */
-export function CommandPalette({
-  open,
+export function CommandPalette(props: CommandPaletteProps) {
+  if (!props.open) return null;
+  return <CommandPalettePanel {...props} />;
+}
+
+function CommandPalettePanel({
   onClose,
   projects,
   activeId,
@@ -212,6 +216,7 @@ export function CommandPalette({
     canCancel,
     hasSelection,
     notificationsOn,
+    notificationChannel,
     onAction,
     onSelectProject,
     onOpenFile,
@@ -227,18 +232,12 @@ export function CommandPalette({
     );
   }, [items, query]);
 
-  // 每次打开重置查询与光标
+  // 面板只在打开时挂载（见 CommandPalette 包装），查询/光标状态天然重置；
+  // 这里只负责把焦点移入输入框。
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setCursor(0);
     const t = window.setTimeout(() => inputRef.current?.focus(), 0);
     return () => window.clearTimeout(t);
-  }, [open]);
-
-  useEffect(() => {
-    setCursor(0);
-  }, [query]);
+  }, []);
 
   // 保持选中项可见
   useEffect(() => {
@@ -247,8 +246,6 @@ export function CommandPalette({
     );
     el?.scrollIntoView?.({ block: "nearest" });
   }, [cursor, filtered]);
-
-  if (!open) return null;
 
   const execute = (item: PaletteItem | undefined) => {
     if (!item) return;
@@ -302,7 +299,10 @@ export function CommandPalette({
             ref={inputRef}
             data-testid="cmd-input"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setCursor(0);
+            }}
             onKeyDown={onKeyDown}
             placeholder="搜索产物文件、工程、治理工具或操作…"
             className="w-full bg-transparent text-sm text-[#e2e8f0] placeholder:text-[#475569] focus:outline-none"

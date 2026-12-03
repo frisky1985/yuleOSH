@@ -6,9 +6,6 @@ import { useRouter } from "next/navigation";
 import {
   FolderOpen,
   FolderPlus,
-  FileText,
-  Code2,
-  TestTube2,
   Send,
   Play,
   UploadCloud,
@@ -22,7 +19,6 @@ import {
   XCircle,
   Clock,
   Terminal,
-  BookOpen,
   Sparkles,
   Search,
   Filter,
@@ -295,7 +291,7 @@ export default function DesktopWorkspacePage() {
   const [showPm, setShowPm] = useState(false);
   const [showReviews, setShowReviews] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
-  const [loading, setLoading] = useState(true);
+
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   // ── 工作现场恢复 / 持久化 ────────────────────────────────────────────
@@ -424,7 +420,6 @@ export default function DesktopWorkspacePage() {
 
   // ── Load projects ──────────────────────────────────────────────────────
   const loadProjects = useCallback(async () => {
-    setLoading(true);
     try {
       const data = await apiFetch<{ projects: ProjectMeta[] }>("/api/v1/desktop/projects");
       const list = data.projects || [];
@@ -435,8 +430,6 @@ export default function DesktopWorkspacePage() {
       ));
     } catch (e) {
       console.error("Failed to load projects", e);
-    } finally {
-      setLoading(false);
     }
   }, []);
 
@@ -647,7 +640,7 @@ export default function DesktopWorkspacePage() {
   };
 
   const handleCliCommand = (cmd: string) => {
-    const [name, ...args] = cmd.slice(1).split(/\s+/);
+    const [name] = cmd.slice(1).split(/\s+/);
     if (name === "run" || name === "pipeline") {
       handleRunPipeline();
     } else if (name === "sync") {
@@ -736,7 +729,7 @@ export default function DesktopWorkspacePage() {
                             status: "approved" | "rejected" | "needs_revision" = "approved") => {
     if (!activeId) return;
     try {
-      const payload: any = { scope, status };
+      const payload: Record<string, string> = { scope, status };
       if (scope === "section" && section) payload.section = section;
       const r = await apiFetch<{ created: number; updated: number }>(
         `/api/v1/desktop/projects/${activeId}/review/bulk`,
@@ -752,7 +745,7 @@ export default function DesktopWorkspacePage() {
   const exportReviews = async () => {
     if (!activeId) return;
     try {
-      const r = await apiFetch<{ content: string; path: string; total: number; summary: any }>(
+      const r = await apiFetch<{ content: string; path: string; total: number; summary?: unknown }>(
         `/api/v1/desktop/projects/${activeId}/review/export`,
       );
       pushAssistant(`📄 评审报告已导出到 \`${r.path}\`（${r.total} 条评审）。可在 evidence 分区查看。`);
@@ -887,7 +880,7 @@ export default function DesktopWorkspacePage() {
           const s = await apiFetch<{
             status: string; progress: number; current_stage?: string;
             stages?: Array<{ key: string; name?: string; status: string }>;
-            logs?: string[]; result?: any;
+            logs?: string[]; result?: { error?: string; summary?: string } | null;
           }>(pollUrl);
           setPollProgress(s.progress ?? 0);
           const currentStage = s.stages?.find((st) => st.status === "running");
