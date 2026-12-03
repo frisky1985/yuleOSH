@@ -44,6 +44,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { apiFetch } from "@/lib/api-fetch";
+import { getDesktopBridge, useIsDesktop } from "@/lib/desktop-bridge";
 import {
   buildSections,
   countFiles,
@@ -133,8 +134,6 @@ interface ChatMessage {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
-const isDesktop = typeof window !== "undefined" && !!(window as any).electronAPI?.isDesktop;
-
 function timeAgo(iso?: string | null): string {
   if (!iso) return "—";
   const diff = Date.now() - new Date(iso).getTime();
@@ -198,7 +197,7 @@ function notificationsEnabled(): boolean {
 function notifyDesktop(title: string, body: string) {
   if (typeof window === "undefined") return;
   if (!notificationsEnabled()) return;
-  const api = (window as any).electronAPI;
+  const api = getDesktopBridge();
   if (api?.notify) {
     api.notify({ title, body }).catch(() => {});
     return;
@@ -216,6 +215,7 @@ function notifyDesktop(title: string, body: string) {
 
 export default function DesktopWorkspacePage() {
   const router = useRouter();
+  const isDesktop = useIsDesktop();
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activeProject, setActiveProject] = useState<ProjectMeta | null>(null);
@@ -347,13 +347,7 @@ export default function DesktopWorkspacePage() {
 
   // ── Python 后端健康状态（Electron） ─────────────────────────────────
   useEffect(() => {
-    const api = (window as Window & {
-      electronAPI?: {
-        getBackendStatus?: () => Promise<{ running?: boolean }>;
-        onBackendReady?: (cb: () => void) => () => void;
-        onBackendError?: (cb: (msg?: string) => void) => () => void;
-      };
-    }).electronAPI;
+    const api = getDesktopBridge();
     if (!api?.getBackendStatus) return;
     let alive = true;
     api.getBackendStatus()
@@ -400,9 +394,7 @@ export default function DesktopWorkspacePage() {
   }, []);
 
   useEffect(() => {
-    const api = (window as Window & {
-      electronAPI?: { getVersion?: () => Promise<string> };
-    }).electronAPI;
+    const api = getDesktopBridge();
     if (api?.getVersion) {
       api.getVersion().then((v) => setAppVersion(v)).catch(() => {});
     }
@@ -677,18 +669,19 @@ export default function DesktopWorkspacePage() {
 
   // ── Import requirements from file (native dialog) ──────────────────────
   const handleImportFile = async () => {
-    if (!isDesktop) {
+    const api = getDesktopBridge();
+    if (!api?.openFile || !api.readFile) {
       pushAssistant("文件导入仅在桌面端可用。");
       return;
     }
-    const path = await (window as any).electronAPI.openFile({ title: "导入需求文档" });
+    const path = await api.openFile({ title: "导入需求文档" });
     if (!path) return;
-    const res = await (window as any).electronAPI.readFile(path);
+    const res = await api.readFile(path);
     if (!res.ok) {
       pushAssistant(`读取失败: ${res.error}`);
       return;
     }
-    setChatInput(res.content);
+    setChatInput(res.content ?? "");
     setChatMessages((m) => [...m, {
       role: "assistant",
       content: `已加载文件内容，点击发送即可导入到工程。`,
@@ -1142,7 +1135,7 @@ export default function DesktopWorkspacePage() {
 
   const revealSelectedFile = async () => {
     if (!activeId || !selectedFile) return;
-    const api = (window as any).electronAPI;
+    const api = getDesktopBridge();
     if (!api?.revealArtifact) {
       pushAssistant("「在文件管理器中显示」仅在桌面端可用。");
       return;
@@ -1203,7 +1196,7 @@ export default function DesktopWorkspacePage() {
 
   // 托盘：最近工程 + 运行状态
   useEffect(() => {
-    const api = (window as any).electronAPI;
+    const api = getDesktopBridge();
     if (!api?.updateTray) return;
     api.updateTray({
       recentProjects: projects.map((p) => ({ id: p.id, name: p.name })),
@@ -1213,7 +1206,7 @@ export default function DesktopWorkspacePage() {
 
   // 托盘「最近工程」点击 + 深链接入口
   useEffect(() => {
-    const api = (window as any).electronAPI;
+    const api = getDesktopBridge();
     if (!api) return;
     const offOpen = api.onOpenProject?.((pid: string) => setActiveId(pid));
     const offLink = api.onDeepLink?.((url: string) => {
@@ -1987,17 +1980,16 @@ export default function DesktopWorkspacePage() {
                     >
                       <Copy className="h-3 w-3" /> {copiedPath ? "已复制" : "复制路径"}
                     </button>
-                    {isDesktop && (
-                      <button
-                        type="button"
-                        data-testid="reveal-in-folder"
-                        onClick={() => void revealSelectedFile()}
-                        title="在文件管理器中显示"
-                        className="inline-flex items-center gap-1 rounded border border-[#1e293b] px-1.5 py-0.5 text-[10px] text-[#94a3b8] hover:text-white"
-                      >
-                        <FolderOpen className="h-3 w-3" /> 定位
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      data-testid="reveal-in-folder"
+                      onClick={() => void revealSelectedFile()}
+                      disabled={!isDesktop}
+                      title={isDesktop ? "在文件管理器中显示" : "在文件管理器中显示（需桌面端）"}
+                      className="inline-flex items-center gap-1 rounded border border-[#1e293b] px-1.5 py-0.5 text-[10px] text-[#94a3b8] hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-[#94a3b8]"
+                    >
+                      <FolderOpen className="h-3 w-3" /> 定位
+                    </button>
                   </>
                 )}
               />
