@@ -11,6 +11,12 @@ import {
   getToken,
   setToken,
   clearToken,
+  getASPICEStatus,
+  getCoverage,
+  getDashboardOverview,
+  getGapAnalysis,
+  getLLMHealth,
+  getSWEStatus,
   type SigninResult,
   type UserInfo,
 } from "@/lib/api";
@@ -257,6 +263,54 @@ describe("api.auth.logout", () => {
       "/api/auth/logout",
       expect.objectContaining({ method: "POST", credentials: "same-origin" })
     );
+  });
+});
+
+describe("sparse dashboard payloads", () => {
+  const sparsePayload = {
+    items: [],
+    summary: {},
+    note: "demo preview: no live backend",
+  };
+
+  it.each<[string, () => Promise<unknown>, Record<string, unknown>]>([
+    [
+      "LLM health",
+      () => getLLMHealth(),
+      { providers: [], active_provider: "", active_model: "", live: false, summary: sparsePayload.note },
+    ],
+    [
+      "V-model overview",
+      () => getDashboardOverview(),
+      { compliance_score: 0, dimensions: [], coverage: 0, test_pass_rate: 0 },
+    ],
+    ["ASPICE status", () => getASPICEStatus(), { families: {} }],
+    [
+      "SWE status",
+      () => getSWEStatus("1"),
+      { swe: {}, overall_pct: 0, completed_count: 0, total_count: 6 },
+    ],
+    [
+      "coverage",
+      () => getCoverage("1"),
+      { line_pct: 0, branch_pct: 0, function_pct: 0, modules: [], trend: [] },
+    ],
+    [
+      "gap analysis",
+      () => getGapAnalysis({ projectId: "1" }),
+      {
+        items: [],
+        summary: { total: 0, critical: 0, major: 0, minor: 0 },
+        has_more: false,
+        total_items: 0,
+      },
+    ],
+  ])("normalizes %s without breaking its render contract", async (_name, invoke, expected) => {
+    global.fetch = jest.fn().mockResolvedValue(
+      jsonResponse(200, { ok: true, data: sparsePayload }),
+    );
+
+    await expect(invoke()).resolves.toMatchObject(expected);
   });
 });
 

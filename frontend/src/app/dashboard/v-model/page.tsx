@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api-fetch";
+import { getASPICEStatus, getDashboardOverview } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -80,8 +80,8 @@ export default function VModelPage() {
 
   const fetchData = useCallback(async () => {
     await Promise.all([
-      apiFetch<ASPICEStatusResponse>("/api/v1/dashboard-v2/aspice-status"),
-      apiFetch<OverviewResponse>("/api/v1/dashboard-v2/overview"),
+      getASPICEStatus(),
+      getDashboardOverview(),
     ])
       .then(([aspiceData, overviewData]) => {
         setAspice(aspiceData);

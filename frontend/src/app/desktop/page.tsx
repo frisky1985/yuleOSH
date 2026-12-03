@@ -1396,8 +1396,8 @@ export default function DesktopWorkspacePage() {
         </div>
       )}
       {/* ── Header ─────────────────────────────────────────────────────── */}
-      <header className="flex items-center justify-between px-4 py-3 border-b border-[#1e293b] bg-[#0d111f] shrink-0">
-        <div className="flex items-center gap-3">
+      <header className="flex items-center justify-between gap-3 overflow-x-auto whitespace-nowrap px-4 py-3 border-b border-[#1e293b] bg-[#0d111f] shrink-0">
+        <div className="flex shrink-0 items-center gap-3">
           <span className="text-xl font-black">
             <span className="text-[#10b981]">yule</span>
             <span className="text-[#1677ff]">OSH</span>
@@ -1440,7 +1440,7 @@ export default function DesktopWorkspacePage() {
           {/* 驾驶舱 · 工程快照 */}
           <div
             data-testid="header-snapshot"
-            className="hidden md:flex items-center gap-3 rounded-md border border-[#1e293b] bg-[#111827] px-2.5 py-1 text-[11px]"
+            className="hidden min-[1440px]:flex items-center gap-3 rounded-md border border-[#1e293b] bg-[#111827] px-2.5 py-1 text-[11px]"
             title="当前工程的运行与评审概览"
           >
             <span className={`flex items-center gap-1 ${headerState.cls}`}>
@@ -1459,7 +1459,7 @@ export default function DesktopWorkspacePage() {
         {/* 驾驶舱 · 运行 Stage 看板 */}
         <div
           data-testid="header-stage-board"
-          className="hidden xl:flex min-w-0 flex-1 items-center gap-2 px-4"
+          className="hidden min-[1600px]:flex min-w-0 flex-1 items-center gap-2 px-4"
           title={running ? "流水线实时阶段与日志" : "当前没有运行中的流水线"}
         >
           {running ? (
@@ -1493,7 +1493,7 @@ export default function DesktopWorkspacePage() {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {/* 驾驶舱 · 治理角标 */}
           <div className="hidden lg:flex items-center gap-1.5">
             <button
@@ -1644,9 +1644,9 @@ export default function DesktopWorkspacePage() {
       )}
 
       {/* ── Body ───────────────────────────────────────────────────────── */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 flex-col overflow-hidden md:flex-row">
         {/* Left: 5-section artifact tree */}
-        <aside className="w-64 border-r border-[#1e293b] bg-[#0d111f] overflow-y-auto shrink-0 flex flex-col">
+        <aside className="flex h-72 w-full shrink-0 flex-col overflow-y-auto border-b border-[#1e293b] bg-[#0d111f] md:h-auto md:w-64 md:border-b-0 md:border-r">
           {/* 三视角切换：文件 / 看板 / 缺口 */}
           <div className="flex shrink-0 items-center gap-1 border-b border-[#1e293b] px-2 py-1.5" role="tablist" aria-label="侧边栏视角">
             {([
@@ -2179,7 +2179,7 @@ export default function DesktopWorkspacePage() {
         </aside>
 
         {/* Center: unified code view */}
-        <main className="flex-1 flex flex-col overflow-hidden">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Breadcrumb */}
           <div className="flex border-b border-[#1e293b] bg-[#0d111f] shrink-0 items-center justify-between px-4 py-2">
             <div className="flex items-center gap-2 text-xs text-[#64748b]">
@@ -2203,7 +2203,7 @@ export default function DesktopWorkspacePage() {
                   })()}
                 </>
               ) : (
-                <span className="text-[#475569]">从左侧选择文件查看</span>
+                <span className="text-[#475569]">从文件分区选择文件查看</span>
               )}
             </div>
             {activeProject && (
@@ -2285,10 +2285,10 @@ export default function DesktopWorkspacePage() {
               <div className="flex-1 flex items-center justify-center text-center px-8">
                 <div className="space-y-2">
                   <div className="text-5xl">📂</div>
-                  <div className="text-[#64748b] text-sm">展开左侧「{(() => {
+                  <div className="text-[#64748b] text-sm">展开文件分区中的「{(() => {
                     const sections = buildSections(tree);
                     return sections[0] ? sectionMeta(sections[0].name).label : "需求";
-                  })()}」分区，点击文件查看内容</div>
+                  })()}」，点击文件查看内容</div>
                 </div>
               </div>
             )}

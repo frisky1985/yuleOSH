@@ -38,7 +38,7 @@ export default function LandingPage() {
             <div className="hidden md:flex items-center gap-8">
               <a href="#features" className="text-sm text-[#94a3b8] hover:text-[#e2e8f0] transition-colors">功能</a>
               <a href="#how-it-works" className="text-sm text-[#94a3b8] hover:text-[#e2e8f0] transition-colors">工作流</a>
-              <Link href="/pricing" className="text-sm text-[#94a3b8] hover:text-[#e2e8f0] transition-colors">定价</Link>
+              <Link href="/#pricing" className="text-sm text-[#94a3b8] hover:text-[#e2e8f0] transition-colors">定价</Link>
               <Link href="/login" className="text-sm text-[#94a3b8] hover:text-[#e2e8f0] transition-colors">登录</Link>
               <Link href="/register"
                 className="text-sm inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg font-semibold min-h-[48px] bg-gradient-to-r from-[#10b981] to-[#059669] text-white shadow-lg shadow-[#10b981]/20 hover:from-[#10b981]/90 hover:to-[#059669]/90 transition-all"
@@ -66,7 +66,7 @@ export default function LandingPage() {
             <div className="px-4 py-4 space-y-3">
               <a href="#features" onClick={() => setMobileOpen(false)} className="block text-sm text-[#94a3b8] hover:text-white transition-colors">功能</a>
               <a href="#how-it-works" onClick={() => setMobileOpen(false)} className="block text-sm text-[#94a3b8] hover:text-white transition-colors">工作流</a>
-              <Link href="/pricing" onClick={() => setMobileOpen(false)} className="block text-sm text-[#94a3b8] hover:text-white transition-colors">定价</Link>
+              <Link href="/#pricing" onClick={() => setMobileOpen(false)} className="block text-sm text-[#94a3b8] hover:text-white transition-colors">定价</Link>
               <Link href="/login" onClick={() => setMobileOpen(false)} className="block text-sm text-[#94a3b8] hover:text-white transition-colors">登录</Link>
               <Link href="/register" onClick={() => setMobileOpen(false)}
                 className="block text-sm px-4 py-3 rounded-lg font-semibold bg-gradient-to-r from-[#10b981] to-[#059669] text-white text-center"
@@ -383,7 +383,7 @@ export default function LandingPage() {
       </section>
 
       {/* Pricing Snapshot */}
-      <section className="py-24 bg-[#0a0e17] border-t border-[#1e293b]">
+      <section id="pricing" className="scroll-mt-20 py-24 bg-[#0a0e17] border-t border-[#1e293b]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-[#722ed1]/30 bg-[#722ed1]/5 text-[#722ed1] text-xs font-medium mb-6">
             <span className="w-1.5 h-1.5 rounded-full bg-[#722ed1]"></span>
@@ -474,7 +474,7 @@ export default function LandingPage() {
           </div>
 
           <div className="mt-10">
-            <Link href="/pricing" className="inline-flex items-center gap-2 px-6 py-3 rounded-xl border border-[#1e293b] text-[#94a3b8] hover:border-white/20 hover:text-white text-sm font-medium transition-all">
+            <Link href="/#pricing" className="inline-flex items-center gap-2 px-6 py-3 rounded-xl border border-[#1e293b] text-[#94a3b8] hover:border-white/20 hover:text-white text-sm font-medium transition-all">
               查看完整对比
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 8l4 4m0 0l-4 4m4-4H3"/></svg>
             </Link>
@@ -532,7 +532,7 @@ export default function LandingPage() {
             </div>
             <div className="flex items-center gap-6">
               <a href="#features" className="text-xs text-[#64748b] hover:text-[#94a3b8] transition-colors">功能</a>
-              <Link href="/pricing" className="text-xs text-[#64748b] hover:text-[#94a3b8] transition-colors">定价</Link>
+              <Link href="/#pricing" className="text-xs text-[#64748b] hover:text-[#94a3b8] transition-colors">定价</Link>
               <Link href="/login" className="text-xs text-[#64748b] hover:text-[#94a3b8] transition-colors">登录</Link>
               <Link href="/register" className="text-xs text-[#10b981] hover:text-[#10b981]/80 transition-colors font-medium">免费开始试用</Link>
               <a href="https://github.com/frisky1985/yuleOSH" target="_blank" rel="noreferrer" className="text-xs text-[#64748b] hover:text-[#94a3b8] transition-colors">GitHub</a>

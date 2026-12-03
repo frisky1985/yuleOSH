@@ -666,6 +666,14 @@ interface CoverageResponse {
   display_mode?: string;
 }
 
+function numberOr(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function stringOr(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
 async function getDashboardProjects(): Promise<DashboardProjectsResponse> {
   return requestV1<DashboardProjectsResponse>("/api/v1/dashboard/projects", { method: "GET" });
 }
@@ -674,7 +682,22 @@ async function getSWEStatus(projectId?: string): Promise<SWEStatusResponse> {
   const path = projectId
     ? `/api/v1/dashboard/swe-status?project_id=${encodeURIComponent(projectId)}`
     : "/api/v1/dashboard/swe-status";
-  return requestV1<SWEStatusResponse>(path, { method: "GET" });
+  const data = await requestV1<Record<string, unknown>>(path, { method: "GET" });
+  return {
+    swe:
+      data.swe && typeof data.swe === "object" && !Array.isArray(data.swe)
+        ? (data.swe as SWEStatusResponse["swe"])
+        : {},
+    sys_status:
+      data.sys_status && typeof data.sys_status === "object" && !Array.isArray(data.sys_status)
+        ? (data.sys_status as SWEStatusResponse["sys_status"])
+        : {},
+    gates: Array.isArray(data.gates) ? (data.gates as GateStatus[]) : [],
+    overall_pct: numberOr(data.overall_pct),
+    completed_count: numberOr(data.completed_count),
+    total_count: numberOr(data.total_count, 6),
+    note: typeof data.note === "string" ? data.note : null,
+  };
 }
 
 async function getGapAnalysis(params?: {
@@ -690,7 +713,26 @@ async function getGapAnalysis(params?: {
   if (params?.severity) sp.set("severity", params.severity);
   const qs = sp.toString();
   const path = qs ? `/api/v1/dashboard/gap-analysis?${qs}` : "/api/v1/dashboard/gap-analysis";
-  return requestV1<GapAnalysisResponse>(path, { method: "GET" });
+  const data = await requestV1<Record<string, unknown>>(path, { method: "GET" });
+  const summary =
+    data.summary && typeof data.summary === "object" && !Array.isArray(data.summary)
+      ? (data.summary as Record<string, unknown>)
+      : {};
+  const items = Array.isArray(data.items) ? (data.items as GapItem[]) : [];
+  return {
+    items,
+    summary: {
+      total: numberOr(summary.total),
+      critical: numberOr(summary.critical),
+      major: numberOr(summary.major),
+      minor: numberOr(summary.minor),
+    },
+    page: numberOr(data.page, params?.page ?? 1),
+    limit: numberOr(data.limit, params?.limit ?? 10),
+    has_more: typeof data.has_more === "boolean" ? data.has_more : false,
+    total_items: numberOr(data.total_items, items.length),
+    note: typeof data.note === "string" ? data.note : null,
+  };
 }
 
 // ── Gap detail / run (per-item analysis & remediation) ────────────────
@@ -813,7 +855,16 @@ async function getCoverage(projectId?: string): Promise<CoverageResponse> {
   const path = projectId
     ? `/api/v1/dashboard/coverage?project_id=${encodeURIComponent(projectId)}`
     : "/api/v1/dashboard/coverage";
-  return requestV1<CoverageResponse>(path, { method: "GET" });
+  const data = await requestV1<Record<string, unknown>>(path, { method: "GET" });
+  return {
+    line_pct: numberOr(data.line_pct),
+    branch_pct: numberOr(data.branch_pct),
+    function_pct: numberOr(data.function_pct),
+    trend: Array.isArray(data.trend) ? (data.trend as CoverageTrendPoint[]) : [],
+    modules: Array.isArray(data.modules) ? (data.modules as CoverageModule[]) : [],
+    note: typeof data.note === "string" ? data.note : null,
+    display_mode: typeof data.display_mode === "string" ? data.display_mode : undefined,
+  };
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -951,9 +1002,17 @@ export interface LLMHealth {
 }
 export async function getLLMHealth(live = false): Promise<LLMHealth> {
   const qs = live ? "?live=1" : "";
-  return requestV1<LLMHealth>(`/api/v1/dashboard/llm-health${qs}`, {
+  const data = await requestV1<Record<string, unknown>>(`/api/v1/dashboard/llm-health${qs}`, {
     method: "GET",
   });
+  return {
+    active_provider: stringOr(data.active_provider),
+    active_model: stringOr(data.active_model),
+    live: typeof data.live === "boolean" ? data.live : false,
+    providers: Array.isArray(data.providers) ? (data.providers as LLMProviderHealth[]) : [],
+    summary: stringOr(data.summary, stringOr(data.note)),
+    error: typeof data.error === "boolean" ? data.error : undefined,
+  };
 }
 
 // ── Dashboard v2: overview + ASPICE status ────────────────────────────────
@@ -1007,11 +1066,37 @@ interface ASPICEStatusResponse {
 }
 
 async function getDashboardOverview(): Promise<OverviewResponse> {
-  return requestV1<OverviewResponse>("/api/v1/dashboard-v2/overview", { method: "GET" });
+  const data = await requestV1<Record<string, unknown>>("/api/v1/dashboard-v2/overview", {
+    method: "GET",
+  });
+  return {
+    compliance_score: numberOr(data.compliance_score),
+    dimensions: Array.isArray(data.dimensions) ? (data.dimensions as OverviewDimension[]) : [],
+    coverage: numberOr(data.coverage),
+    test_pass_rate: numberOr(data.test_pass_rate),
+    misra_violations: numberOr(data.misra_violations),
+    active_pipelines: numberOr(data.active_pipelines),
+    projects_count: numberOr(data.projects_count),
+    devices_summary:
+      data.devices_summary && typeof data.devices_summary === "object" && !Array.isArray(data.devices_summary)
+        ? (data.devices_summary as DevicesSummary)
+        : null,
+    generated_at: stringOr(data.generated_at),
+    note: typeof data.note === "string" ? data.note : null,
+  };
 }
 
 async function getASPICEStatus(): Promise<ASPICEStatusResponse> {
-  return requestV1<ASPICEStatusResponse>("/api/v1/dashboard-v2/aspice-status", { method: "GET" });
+  const data = await requestV1<Record<string, unknown>>("/api/v1/dashboard-v2/aspice-status", {
+    method: "GET",
+  });
+  return {
+    families:
+      data.families && typeof data.families === "object" && !Array.isArray(data.families)
+        ? (data.families as ASPICEStatusResponse["families"])
+        : {},
+    note: typeof data.note === "string" ? data.note : null,
+  };
 }
 
 export {

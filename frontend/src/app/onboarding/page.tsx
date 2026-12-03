@@ -430,7 +430,7 @@ export default function OnboardingPage() {
                   <p className="text-xs font-medium">订阅管理</p>
                   <p className="text-[10px] text-[#64748b]">Trial 状态</p>
                 </div>
-                <div className="rounded-xl border border-[#1e293b] bg-[#0a0e17] p-4 text-center hover:border-[#f59e0b]/30 transition-all cursor-pointer" onClick={() => router.push("/pricing")}>
+                <div className="rounded-xl border border-[#1e293b] bg-[#0a0e17] p-4 text-center hover:border-[#f59e0b]/30 transition-all cursor-pointer" onClick={() => router.push("/#pricing")}>
                   <Rocket className="w-5 h-5 text-[#f59e0b] mx-auto mb-1" />
                   <p className="text-xs font-medium">升级 Pro</p>
                   <p className="text-[10px] text-[#64748b]">解锁更多功能</p>

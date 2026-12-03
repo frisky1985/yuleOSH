@@ -336,6 +336,8 @@ export default function TraceabilityPage() {
 
   const summary = matrix?.summary;
   const gaps = matrix?.gaps;
+  const gapByType = gaps?.by_type ?? {};
+  const gapItems: MatrixGapItem[] = Array.isArray(gaps?.items) ? gaps.items : [];
   const rows = matrix?.requirements || [];
   const isEmpty = !loading && rows.length === 0;
   const noProjects = !projectsLoading && projects.length === 0;
@@ -845,7 +847,7 @@ export default function TraceabilityPage() {
                       {/* by-type counts */}
                       <div className="grid grid-cols-5 gap-1.5">
                         {DIM_META.map((d) => {
-                          const count = (gaps.by_type as unknown as Record<string, number>)[`no_${d.key}`] ?? 0;
+                          const count = (gapByType as Record<string, number>)[`no_${d.key}`] ?? 0;
                           return (
                             <div
                               key={d.key}
@@ -861,7 +863,7 @@ export default function TraceabilityPage() {
                       </div>
 
                       {/* gap items */}
-                      {gaps.items.length === 0 ? (
+                      {gapItems.length === 0 ? (
                         <div className="py-4 text-center text-xs text-[#64748b]">
                           <div className="text-xl mb-1">🎉</div>
                           暂无缺口
@@ -871,10 +873,10 @@ export default function TraceabilityPage() {
                           <div className="text-xs text-[#94a3b8] mb-2 flex items-center gap-1.5">
                             <AlertCircle className="w-3 h-3 text-[#faad14]" />
                             缺口明细
-                            <span className="text-[#64748b]">{gaps.items.length} 条</span>
+                            <span className="text-[#64748b]">{gapItems.length} 条</span>
                           </div>
                           <div className="space-y-1.5 max-h-80 overflow-y-auto">
-                            {gaps.items.map((g) => (
+                            {gapItems.map((g) => (
                               <div
                                 key={g.req_id}
                                 className="flex items-center gap-2 rounded-lg border border-[#1e293b] bg-[#0a0e17]/60 px-2.5 py-2"

@@ -315,7 +315,8 @@ export default function PipelinePage() {
   const [allChecked, setAllChecked] = useState(true);
   const [opRunning, setOpRunning] = useState(false);
   const [opMsg, setOpMsg] = useState("");
-  const [stepPanelOpen, setStepPanelOpen] = useState(true);
+  const [stepPanelOpen, setStepPanelOpen] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState<"artifacts" | "output" | "history">("artifacts");
 
   // ── 运行过程看板（轮询 checkpoint）──
   const [checkpoint, setCheckpoint] = useState<CheckpointSnapshot | null>(null);
@@ -552,6 +553,12 @@ export default function PipelinePage() {
     return Array.from(byPath.values());
   }, [runnableProjects, userProjects]);
 
+  useEffect(() => {
+    if (!selectedProject && allProjects.length > 0) {
+      setSelectedProject(allProjects[0].path);
+    }
+  }, [allProjects, selectedProject]);
+
   // 概览页「运行 Pipeline」带 ?project=<id> 跳转时，自动预选对应用户项目
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -752,6 +759,7 @@ export default function PipelinePage() {
         }
         // 提交成功后开始接收实时进度（T10：SSE 推送，不可用则退回轮询）
         hasRunRef.current = true;
+        setWorkspaceTab("output");
         setActiveRunId(null); // 新运行即最新
         void loadRuns();
         void loadEvidence();
@@ -821,6 +829,7 @@ export default function PipelinePage() {
       // <project_dir>/.yuleosh/checkpoint-state.db，这里按 selectedProject 读取，
       // G1–G24 进度随各步完成逐格变色。
       hasRunRef.current = true;
+      setWorkspaceTab("output");
       setActiveRunId(null); // 新运行即最新
       void loadRuns();
       void loadEvidence();
@@ -871,20 +880,48 @@ export default function PipelinePage() {
   useRealtimeFeed({ topics: ["pipeline"], onEvent: handleRealtime });
 
   const isEmpty = !loading && pipelines.length === 0;
+  const selectedProjectMeta = allProjects.find((p) => p.path === selectedProject);
+  const checkpointSteps = checkpoint?.steps ?? [];
+  const passedCount = checkpointSteps.filter((s) => (s.status || "").toLowerCase() === "passed").length;
+  const failedCount = checkpointSteps.filter((s) => (s.status || "").toLowerCase() === "failed").length;
+  const activeStep = checkpointSteps.find((s) => (s.status || "").toLowerCase() === "running");
+  const failedStep = checkpointSteps.find(
+    (s) => (s.status || "").toLowerCase() === "failed" && s.error,
+  );
+  const runTotal = checkpointSteps.length || steps.length;
+  const runFinished = passedCount + failedCount;
+  const runProgress = runTotal > 0 ? Math.round((runFinished / runTotal) * 100) : 0;
+  const runStatus = pipelineRunning ? "running" : checkpoint?.state?.status || "idle";
+  const runStatusMeta = pipelineStatusMeta(runStatus);
+  const runStatusLabel = pipelineRunning
+    ? "运行中"
+    : failedCount > 0
+      ? "有失败"
+      : runFinished > 0
+        ? "已完成"
+        : "待运行";
+  const canRunSelected = Boolean(
+    selectedProject && selected.size > 0 && steps.length > 0 && !pipelineRunning,
+  );
+  const canResume = Boolean(selectedProject && checkpointSteps.length > 0 && !pipelineRunning);
+  const canStop = Boolean(selectedProject && pipelineRunning && !opRunning);
 
   return (
   <div className="min-h-screen bg-[#0a0e17] text-[#e2e8f0]">
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-7">
         {/* Header */}
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-start justify-between gap-4 mb-6">
           <div>
-            <h1 className="text-lg font-bold text-[#e2e8f0] flex items-center gap-2">
-              <Workflow className="w-4.5 h-4.5 text-[#722ed1]" />
-              流水线管理
+            <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.18em] text-[#64748b]">
+              Engineering / Pipeline
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight text-[#f1f5f9] flex items-center gap-2.5">
+              <Workflow className="w-6 h-6 text-[#8b5cf6]" />
+              流水线指挥台
             </h1>
-            <p className="text-xs text-[#94a3b8] mt-0.5">
-              Pipeline 运行记录与阶段产出物（展开行查看产出物树，点击文件预览）
+            <p className="text-sm text-[#94a3b8] mt-1.5">
+              运行、定位失败、获取证据——当前最重要的信息始终在第一屏。
             </p>
           </div>
           <Button
@@ -899,56 +936,178 @@ export default function PipelinePage() {
           </Button>
         </div>
 
-        {/* ── 运行控制：重跑 / 勾选某几项 / 续跑 / 停止 ── */}
-        <Card className="border-[#1e293b] bg-[#111827] mb-4">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-sm font-bold text-[#e2e8f0] flex items-center gap-2">
-                <ListChecks className="w-4 h-4 text-[#722ed1]" />
-                运行控制
-              </CardTitle>
+        {/* ── 运行指挥台：当前状态 + 下一步动作 ── */}
+        <Card className="mb-5 overflow-hidden border-[#263449] bg-[#101724] shadow-[0_18px_60px_rgba(0,0,0,0.22)]">
+          <div className="h-0.5 bg-gradient-to-r from-[#722ed1] via-[#1677ff] to-[#10b981]" />
+          <CardHeader className="pb-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <CardTitle className="text-base font-semibold text-[#f1f5f9] flex items-center gap-2">
+                  <ListChecks className="w-4.5 h-4.5 text-[#8b5cf6]" />
+                  当前运行
+                </CardTitle>
+                <CardDescription className="text-xs text-[#64748b] mt-1 font-mono">
+                  {selectedProjectMeta?.path || "选择项目后即可开始"}
+                </CardDescription>
+              </div>
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
+                style={{
+                  color: runStatusMeta.color,
+                  background: `${runStatusMeta.color}14`,
+                  border: `1px solid ${runStatusMeta.color}38`,
+                }}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${pipelineRunning ? "animate-pulse" : ""}`} style={{ background: runStatusMeta.color }} />
+                {runStatusLabel}
+              </span>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <div className="grid gap-4 lg:grid-cols-[1fr_auto] lg:items-end">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span className="text-lg font-semibold text-[#e2e8f0]">
+                    {selectedProjectMeta?.name || "未选择项目"}
+                  </span>
+                  <span className="text-xs text-[#64748b]">
+                    {activeStep
+                      ? `正在执行 ${activeStep.name}`
+                      : runFinished > 0
+                        ? `已完成 ${runFinished} 个阶段`
+                        : "等待第一次运行"}
+                  </span>
+                </div>
+                <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#1e293b]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#722ed1] to-[#1677ff] transition-all duration-500"
+                    style={{ width: `${runProgress}%` }}
+                    role="progressbar"
+                    aria-label="流水线进度"
+                    aria-valuenow={runProgress}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  />
+                </div>
+                <div className="mt-2 flex items-center justify-between text-xs text-[#94a3b8]">
+                  <span>{runFinished}/{runTotal || 0} 阶段</span>
+                  <span className="font-mono text-[#e2e8f0]">{runProgress}%</span>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center lg:w-64">
+                <div className="rounded-lg border border-[#1e293b] bg-[#0a0e17]/70 px-3 py-2">
+                  <div className="text-lg font-semibold text-[#10b981]">{passedCount}</div>
+                  <div className="text-[11px] text-[#64748b]">通过</div>
+                </div>
+                <div className="rounded-lg border border-[#1e293b] bg-[#0a0e17]/70 px-3 py-2">
+                  <div className="text-lg font-semibold text-[#ff4d4f]">{failedCount}</div>
+                  <div className="text-[11px] text-[#64748b]">失败</div>
+                </div>
+                <div className="rounded-lg border border-[#1e293b] bg-[#0a0e17]/70 px-3 py-2">
+                  <div className="text-lg font-semibold text-[#e2e8f0]">{selected.size}</div>
+                  <div className="text-[11px] text-[#64748b]">已选阶段</div>
+                </div>
+              </div>
+            </div>
+
+            {failedStep && (
+              <div className="mt-4 rounded-lg border border-[#ff4d4f]/30 bg-[#ff4d4f]/10 px-3 py-2.5 text-xs text-[#ffc9c9]">
+                <span className="font-semibold text-[#ff7875]">{failedStep.name} 失败：</span>
+                {failedStep.error}
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#1e293b]/80 pt-4">
+              <select
+                value={selectedProject}
+                onChange={(e) => setSelectedProject(e.target.value)}
+                disabled={pipelineRunning}
+                className="w-full rounded-md border border-[#334155] bg-[#0a0e17] px-3 py-2 text-sm text-[#e2e8f0] disabled:opacity-60 sm:w-auto sm:min-w-52"
+                aria-label="选择项目"
+              >
+                <option value="">选择项目…</option>
+                {allProjects.map((p) => (
+                  <option key={p.path} value={p.path}>{p.name}</option>
+                ))}
+              </select>
+              <Button
+                size="sm"
+                onClick={() => void runDemoProject()}
+                disabled={pipelineRunning || !selectedProject}
+                className="h-9 bg-[#722ed1] px-4 text-white hover:bg-[#8b5cf6]"
+                title="运行完整流水线并实时查看输出"
+              >
+                {opRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                一键运行
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void runControl("run-selected")}
+                disabled={!canRunSelected}
+                className="h-9 border-[#334155] text-[#cbd5e1] hover:text-white"
+                title={selected.size === 0 ? "请至少勾选一个阶段" : "仅运行已勾选的阶段"}
+              >
+                <Play className="w-3.5 h-3.5" />
+                运行选中
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void runControl("resume")}
+                disabled={!canResume}
+                className="h-9 border-[#334155] text-[#cbd5e1] hover:text-white"
+                title={canResume ? "从最近检查点继续" : "存在可续跑的检查点时可用"}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                续跑
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void runControl("stop")}
+                disabled={!canStop}
+                className="h-9 border-[#ff4d4f]/30 text-[#ff7875] hover:bg-[#ff4d4f]/10"
+                title={canStop ? "停止当前运行" : "仅在运行中可用"}
+              >
+                <Square className="w-3.5 h-3.5" />
+                停止
+              </Button>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setStepPanelOpen((v) => !v)}
-                className="flex items-center gap-1.5 text-xs text-[#94a3b8] hover:text-white transition-colors select-none"
+                aria-expanded={stepPanelOpen}
+                className="inline-flex items-center gap-1.5 text-xs text-[#94a3b8] transition-colors hover:text-white"
               >
-                {stepPanelOpen ? "收起" : "展开选择"}
-                {stepPanelOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                )}
+                {stepPanelOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                自定义阶段（{selected.size}/{steps.length}）
               </button>
+              {allProjects.length === 0 && !loading && (
+                <span className="text-xs text-[#64748b]">请先在概览页创建含 docs/spec.md 的项目</span>
+              )}
             </div>
-            <CardDescription className="text-xs text-[#64748b] mt-1">
-              {stepPanelOpen
-                ? "勾选要运行的阶段（默认全选）；可只跑选中的几项，其余标记为跳过"
-                : "已收起阶段选择；展开后可勾选特定阶段，或直接点击下方按钮运行/续跑/停止"}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="pt-0">
+
             {stepPanelOpen && (
-              <div className="mb-3 relative">
-                <label
-                  className={`flex items-center gap-1.5 text-xs select-none mb-2 ${
-                    pipelineRunning ? "text-[#64748b] cursor-not-allowed" : "text-[#94a3b8] cursor-pointer"
-                  }`}
-                >
+              <div className="mt-3 rounded-lg border border-[#1e293b] bg-[#0a0e17]/60 p-3">
+                <label className={`mb-2 flex items-center gap-1.5 text-xs select-none ${pipelineRunning ? "text-[#64748b]" : "cursor-pointer text-[#94a3b8]"}`}>
                   <input
                     type="checkbox"
                     checked={allChecked}
                     disabled={pipelineRunning}
                     onChange={() => void toggleAll()}
-                    className="accent-[#722ed1] w-3.5 h-3.5"
+                    className="h-3.5 w-3.5 accent-[#722ed1]"
                   />
                   全选
                 </label>
                 {steps.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {steps.map((s) => (
                       <label
                         key={s.key}
-                        className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
+                        className={`flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs transition-colors ${
                           pipelineRunning ? "cursor-not-allowed opacity-60" : "cursor-pointer"
                         } ${
                           selected.has(s.key)
@@ -961,95 +1120,28 @@ export default function PipelinePage() {
                           checked={selected.has(s.key)}
                           disabled={pipelineRunning}
                           onChange={() => void toggleStep(s.key)}
-                          className="accent-[#722ed1] w-3.5 h-3.5 shrink-0"
+                          className="h-3.5 w-3.5 shrink-0 accent-[#722ed1]"
                         />
-                        <span className="font-mono text-[10px] opacity-60">{s.key}</span>
-                        <span className="truncate">{s.name}</span>
+                        <span className="w-5 font-mono text-[10px] text-[#64748b]">{String(s.index + 1).padStart(2, "0")}</span>
+                        <span className="truncate">{s.name || s.key}</span>
+                        {s.name !== s.key && <span className="ml-auto font-mono text-[10px] opacity-50">{s.key}</span>}
                       </label>
                     ))}
                   </div>
                 ) : (
                   <div className="text-xs text-[#64748b]">加载阶段列表…</div>
                 )}
-                {pipelineRunning && (
-                  <div className="absolute inset-0 flex items-start justify-end rounded-md bg-[#0a0e17]/50 pointer-events-none">
-                    <span className="mt-1 mr-1 text-[10px] text-[#94a3b8]">运行中 · 选择已锁定</span>
-                  </div>
-                )}
               </div>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={selectedProject}
-                onChange={(e) => setSelectedProject(e.target.value)}
-                className="bg-[#0a0e17] border border-[#1e293b] rounded px-2 py-1.5 text-[#e2e8f0] text-xs max-w-[320px]"
-                aria-label="选择项目"
-              >
-                <option value="">选择项目…</option>
-                {allProjects.map((p) => (
-                  <option key={p.path} value={p.path}>{p.name}</option>
-                ))}
-              </select>
-              <Button
-                size="sm"
-                onClick={() => void runDemoProject()}
-                disabled={opRunning || !selectedProject}
-                className="bg-[#722ed1] hover:bg-[#8b5cf6] text-white"
-                title="用编排器（真实 LLM 全链）异步跑选中的项目，产物同步到下方「产出物总览」"
-              >
-                <Play className="w-3.5 h-3.5" />
-                一键运行
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => void runControl("run-selected")}
-                disabled={opRunning}
-                className="bg-[#722ed1] hover:bg-[#8b5cf6] text-white"
-              >
-                <Play className="w-3.5 h-3.5" />
-                运行选中
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => void runControl("resume")}
-                disabled={opRunning}
-                className="bg-[#faad14] hover:bg-[#ffc53d] text-[#0a0e17]"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${opRunning ? "animate-spin" : ""}`} />
-                续跑
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => void runControl("stop")}
-                disabled={opRunning}
-                className="bg-[#ff4d4f] hover:bg-[#ff7875] text-white"
-              >
-                <Square className="w-3.5 h-3.5" />
-                停止
-              </Button>
-              {runnableProjects.length === 0 && (
-                <span className="text-xs text-[#64748b]">未发现可运行项目（需含 docs/spec.md）</span>
-              )}
-              {opMsg && (
-                <span
-                  className={`text-xs ml-1 ${
-                    opMsg.startsWith("已停止")
-                      ? "text-[#ff4d4f]"
-                      : opMsg.startsWith("已提交续跑")
-                      ? "text-[#faad14]"
-                      : opMsg.startsWith("已提交")
-                      ? "text-[#722ed1]"
-                      : "text-[#94a3b8]"
-                  }`}
-                >
-                  {opMsg}
-                </span>
-              )}
-            </div>
-            {currentRun && (
-              <div className="mt-2 text-xs text-[#94a3b8]">
-                当前运行：<span className="text-[#e2e8f0] font-mono">{currentRun.name}</span>
-                （{currentRun.run_id}）· 状态 <span className="text-[#722ed1]">{currentRun.status}</span>
+
+            {(opMsg || currentRun) && (
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" role="status">
+                {opMsg && <span className={opMsg.startsWith("已停止") ? "text-[#ff7875]" : "text-[#a78bfa]"}>{opMsg}</span>}
+                {currentRun && (
+                  <span className="text-[#64748b]">
+                    运行 ID <span className="font-mono text-[#94a3b8]">{currentRun.run_id}</span>
+                  </span>
+                )}
               </div>
             )}
           </CardContent>
@@ -1067,16 +1159,46 @@ export default function PipelinePage() {
           onSelectRun={viewRun}
         />
 
+        <div className="mb-4 flex gap-1 overflow-x-auto rounded-xl border border-[#1e293b] bg-[#0d1421] p-1" role="tablist" aria-label="流水线工作区">
+          {([
+            ["artifacts", "产出物"],
+            ["output", "实时输出"],
+            ["history", "运行记录"],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={workspaceTab === id}
+              onClick={() => setWorkspaceTab(id)}
+              className={`min-w-24 flex-1 rounded-lg px-4 py-2 text-sm transition-colors ${
+                workspaceTab === id
+                  ? "bg-[#1e293b] font-medium text-[#f1f5f9] shadow-sm"
+                  : "text-[#64748b] hover:bg-[#111c2d] hover:text-[#cbd5e1]"
+              }`}
+            >
+              {label}
+              {id === "history" && evidence.length > 0 && (
+                <span className="ml-2 rounded-full bg-[#722ed1]/20 px-1.5 py-0.5 text-[10px] text-[#c4b5fd]">{evidence.length}</span>
+              )}
+            </button>
+          ))}
+        </div>
+
         {/* Token 级 LLM 实时输出（流式总线，不进全局 store） */}
-        <LLMLiveOutputPanel stepDefs={steps} />
+        {workspaceTab === "output" && <LLMLiveOutputPanel stepDefs={steps} />}
 
         {/* T9：证据包历史 + 下载 */}
-        <EvidencePanel
-          packages={evidence}
-          loading={evidenceLoading}
-          onRefresh={() => void loadEvidence()}
-        />
+        {workspaceTab === "history" && (
+          <EvidencePanel
+            packages={evidence}
+            loading={evidenceLoading}
+            onRefresh={() => void loadEvidence()}
+          />
+        )}
 
+        {workspaceTab === "artifacts" && (
+          <>
         {/* ── 产出物总览（一键运行 / 编排器 .osh/sessions） ── */}
         <Card className="border-[#1e293b] bg-[#111827] mb-4">
           <CardHeader className="pb-3">
@@ -1255,8 +1377,10 @@ export default function PipelinePage() {
                 })}
               </div>
             ) : (
-              <div className="py-8 text-center text-xs text-[#64748b]">
-                暂无产出物（运行一次流水线后自动出现）
+              <div className="py-10 text-center">
+                <FolderOpen className="mx-auto mb-3 h-7 w-7 text-[#475569]" />
+                <div className="text-sm text-[#94a3b8]">还没有产出物</div>
+                <div className="mt-1 text-xs text-[#64748b]">运行后，需求、架构、代码与测试证据会在这里汇总。</div>
               </div>
             )}
           </CardContent>
@@ -1304,10 +1428,10 @@ export default function PipelinePage() {
                   加载中…
                 </div>
               ) : isEmpty ? (
-                <div className="py-14 text-center text-[#64748b] text-sm">
-                  <div className="text-2xl mb-2">🗂️</div>
-                  暂无数据
-                  <div className="text-xs mt-1 text-[#475569]">未发现 pipeline 运行记录</div>
+                <div className="py-12 text-center text-sm text-[#64748b]">
+                  <FolderOpen className="mx-auto mb-3 h-7 w-7 text-[#475569]" />
+                  暂无运行记录
+                  <div className="mt-1 text-xs text-[#475569]">第一次运行后，可在这里展开记录并查看文件。</div>
                 </div>
               ) : (
                 <div>
@@ -1464,9 +1588,9 @@ export default function PipelinePage() {
                 </div>
               )}
               {!preview ? (
-                <div className="py-12 text-center text-[#64748b] text-sm">
-                  <div className="text-2xl mb-2">📄</div>
-                  暂无预览
+                <div className="py-12 text-center text-sm text-[#64748b]">
+                  <Eye className="mx-auto mb-3 h-7 w-7 text-[#475569]" />
+                  选择文件后在这里预览
                 </div>
               ) : preview.loading ? (
                 <div className="flex items-center justify-center py-12 text-[#64748b]">
@@ -1497,6 +1621,8 @@ export default function PipelinePage() {
             </CardContent>
           </Card>
         </div>
+          </>
+        )}
       </div>
   </div>
   );
@@ -1641,8 +1767,8 @@ function CheckpointPanel({
   const selectedByKey = new Map<string, boolean>();
   for (const d of stepDefs) selectedByKey.set(d.key, selectedKeys.has(d.key));
 
-  // 看板默认隐藏（点击运行前不出现），有数据或有轮询时显示
-  if (!polling && !snapshot) return null;
+  // 空闲且没有步骤时不渲染空白看板；首屏运行卡已表达“待运行”。
+  if (!polling && !error && steps.length === 0) return null;
 
   return (
     <Card className="border-[#1e293b] bg-[#111827] mb-4">

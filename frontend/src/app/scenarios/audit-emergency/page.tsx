@@ -26,7 +26,7 @@ export default function AuditEmergencyPage() {
             <div className="flex items-center gap-8">
               <div className="hidden md:flex items-center gap-6">
                 <Link href="/scenarios/audit-emergency" className="text-sm text-[#10b981] font-medium">审计突击</Link>
-                <Link href="/scenarios/budget-friendly" className="text-sm text-[#94a3b8] hover:text-[#e2e8f0] transition-colors">预算困境</Link>
+                <span className="text-sm text-[#475569]" title="内容筹备中">预算困境 · 筹备中</span>
                 <Link href="/scenarios/review-bottleneck" className="text-sm text-[#94a3b8] hover:text-[#e2e8f0] transition-colors">审查瓶颈</Link>
               </div>
               <div className="flex items-center gap-3">
@@ -45,7 +45,7 @@ export default function AuditEmergencyPage() {
         {mobileOpen && (
           <div className="md:hidden border-t border-[#1e293b] bg-[#0a0e17]/95 px-4 py-4 space-y-3">
             <Link href="/scenarios/audit-emergency" className="block text-sm text-[#10b981]">审计突击</Link>
-            <Link href="/scenarios/budget-friendly" className="block text-sm text-[#94a3b8]">预算困境</Link>
+            <span className="block text-sm text-[#475569]">预算困境 · 筹备中</span>
             <Link href="/scenarios/review-bottleneck" className="block text-sm text-[#94a3b8]">审查瓶颈</Link>
             <Link href="/dashboard" className="block text-sm px-4 py-2 rounded-lg font-semibold bg-gradient-to-r from-[#722ed1] to-[#1677ff] text-white text-center">Dashboard →</Link>
           </div>
@@ -286,7 +286,7 @@ export default function AuditEmergencyPage() {
               立即体验一键合规
               <ArrowRight className="w-4 h-4" />
             </Link>
-            <Link href="/pricing"
+            <Link href="/#pricing"
                className="inline-flex items-center gap-2 px-8 py-3.5 rounded-xl border border-[#1e293b] text-[#94a3b8] hover:border-white/20 hover:text-white text-sm font-medium transition-all">
               查看定价
             </Link>
@@ -306,7 +306,7 @@ export default function AuditEmergencyPage() {
             </div>
             <div className="flex items-center gap-6">
               <Link href="/scenarios/audit-emergency" className="text-xs text-[#64748b] hover:text-[#94a3b8] transition-colors">审计突击</Link>
-              <Link href="/scenarios/budget-friendly" className="text-xs text-[#64748b] hover:text-[#94a3b8] transition-colors">预算困境</Link>
+              <span className="text-xs text-[#475569]">预算困境 · 筹备中</span>
               <Link href="/scenarios/review-bottleneck" className="text-xs text-[#64748b] hover:text-[#94a3b8] transition-colors">审查瓶颈</Link>
               <Link href="https://github.com/frisky1985/yuleOSH" target="_blank" className="text-xs text-[#64748b] hover:text-[#94a3b8] transition-colors">GitHub</Link>
             </div>
