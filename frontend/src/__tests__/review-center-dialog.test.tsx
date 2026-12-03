@@ -252,4 +252,21 @@ describe("ReviewCenterDialog", () => {
     expect(screen.queryByTestId("review-row-code/main.c")).toBeNull();
     expect(screen.queryByTestId("review-row-tests/test_main.c")).toBeNull();
   });
+
+  it("initialStatusFilter 预筛：打开即只显示需修改的产物", async () => {
+    fetchMock.mockReturnValueOnce(jsonResponse(LIST_BODY));
+    render(
+      <ReviewCenterDialog
+        open
+        onOpenChange={jest.fn()}
+        projectId="p1"
+        initialStatusFilter="needs_revision"
+      />,
+    );
+    await screen.findByTestId("review-row-tests/test_main.c");
+
+    // 需修改项保留，通过/未评审项被预筛掉
+    expect(screen.queryByTestId("review-row-code/main.c")).toBeNull();
+    expect(screen.queryByTestId("review-row-code/util.c")).toBeNull();
+  });
 });
