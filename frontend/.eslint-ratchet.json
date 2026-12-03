@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-03T08:55:42.123Z",
+  "generatedAt": "2026-12-03T10:02:36.258Z",
   "files": {
     "__mocks__/next-link.ts": {
       "errors": 1,
@@ -213,10 +213,6 @@
     "src/lib/markdown.ts": {
       "errors": 1,
       "warnings": 0
-    },
-    "src/lib/realtime-store.ts": {
-      "errors": 8,
-      "warnings": 2
     },
     "src/lib/use-realtime-feed.ts": {
       "errors": 4,
