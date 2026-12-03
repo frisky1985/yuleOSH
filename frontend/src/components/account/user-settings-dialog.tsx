@@ -17,7 +17,7 @@ interface UserSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   userId?: number | string;
-  /** 桌面端：打开模型配置弹窗（不传则不展示该入口）。 */
+  /** 打开本地模型配置弹窗（不传则不展示该入口）。 */
   onOpenLLM?: () => void;
   llmLabel?: string;
 }
@@ -88,7 +88,7 @@ export function UserSettingsDialog({ open, onOpenChange, userId, onOpenLLM, llmL
         <DialogHeader>
           <DialogTitle>用户设置</DialogTitle>
           <DialogDescription>
-            当前用户偏好。界面偏好保存在本浏览器 localStorage；桌面端的模型配置保存在本机工作区。
+            当前用户偏好。界面偏好保存在本浏览器 localStorage；模型与工作区配置保存在后端工作区。
           </DialogDescription>
         </DialogHeader>
 

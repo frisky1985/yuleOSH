@@ -75,3 +75,14 @@ export function useDesktopBridge(): DesktopBridge | null {
 export function useIsDesktop(): boolean {
   return useDesktopBridge() !== null;
 }
+
+const emptySubscribe = () => () => {};
+
+/**
+ * 是否已完成客户端挂载。
+ * 用于区分「服务端预渲染、环境未知」与「浏览器环境」：
+ * 挂载前不渲染仅 Web 可见的品牌/入口，避免桌面端启动时闪出 Web 文案。
+ */
+export function useHasMounted(): boolean {
+  return useSyncExternalStore(emptySubscribe, () => true, () => false);
+}

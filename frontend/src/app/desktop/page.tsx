@@ -44,7 +44,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { apiFetch } from "@/lib/api-fetch";
-import { getDesktopBridge, useIsDesktop } from "@/lib/desktop-bridge";
+import { getDesktopBridge, useHasMounted, useIsDesktop } from "@/lib/desktop-bridge";
 import {
   buildSections,
   countFiles,
@@ -215,7 +215,9 @@ function notifyDesktop(title: string, body: string) {
 
 export default function DesktopWorkspacePage() {
   const router = useRouter();
+  const mounted = useHasMounted();
   const isDesktop = useIsDesktop();
+  const isWeb = mounted && !isDesktop;
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activeProject, setActiveProject] = useState<ProjectMeta | null>(null);
@@ -1021,7 +1023,7 @@ export default function DesktopWorkspacePage() {
       } else if (res.pending) {
         setChatMessages((m) => [...m, {
           role: "assistant",
-          content: `⚠️ 尚未配置云端地址。请在桌面设置中填入 YULEOSH_CLOUD_URL 后重试。\n${res.error || ""}`,
+          content: `⚠️ 尚未配置云端地址。请在${isDesktop ? "桌面设置" : "服务端环境变量"}中填入 YULEOSH_CLOUD_URL 后重试。\n${res.error || ""}`,
           timestamp: new Date().toISOString(),
         }]);
       } else {
@@ -1316,8 +1318,21 @@ export default function DesktopWorkspacePage() {
           <span className="text-xl font-black">
             <span className="text-[#10b981]">yule</span>
             <span className="text-[#1677ff]">OSH</span>
-            <span className="text-xs text-[#64748b] ml-2 font-normal">Desktop</span>
+            <span className="text-xs text-[#64748b] ml-2 font-normal">
+              {isDesktop ? "Desktop" : mounted ? "Web" : ""}
+            </span>
           </span>
+          {isWeb && (
+            <button
+              type="button"
+              data-testid="back-to-dashboard"
+              onClick={() => router.push("/dashboard")}
+              title="返回 Web 控制台"
+              className="inline-flex items-center gap-1 rounded-md border border-[#1e293b] px-2 py-1 text-xs text-[#94a3b8] transition-colors hover:text-white"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> 返回控制台
+            </button>
+          )}
           <div className="h-6 w-px bg-[#1e293b]" />
           <select
             value={activeId || ""}
@@ -1814,7 +1829,7 @@ export default function DesktopWorkspacePage() {
                   icon={notificationsOn
                     ? <Bell className="w-3.5 h-3.5" />
                     : <BellOff className="w-3.5 h-3.5" />}
-                  label={notificationsOn ? "桌面通知：开" : "桌面通知：关"}
+                  label={`${isDesktop ? "桌面" : "浏览器"}通知：${notificationsOn ? "开" : "关"}`}
                   onClick={() => {
                     setNotificationsOn((v) => {
                       const next = !v;
@@ -2291,6 +2306,7 @@ export default function DesktopWorkspacePage() {
         canCancel={running}
         hasSelection={Boolean(selectedFile)}
         notificationsOn={notificationsOn}
+        notificationChannel={isDesktop ? "桌面" : "浏览器"}
         onSelectProject={setActiveId}
         onOpenFile={(path) => { void handleSelectFile(path); }}
         onGovernance={handleGovernanceSelect}

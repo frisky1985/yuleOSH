@@ -3,7 +3,7 @@
  * 才允许走原生能力。
  */
 import { renderHook } from "@testing-library/react";
-import { getDesktopBridge, useIsDesktop } from "@/lib/desktop-bridge";
+import { getDesktopBridge, useHasMounted, useIsDesktop } from "@/lib/desktop-bridge";
 
 describe("desktop-bridge", () => {
   afterEach(() => {
@@ -34,5 +34,10 @@ describe("desktop-bridge", () => {
   it("useIsDesktop 在浏览器环境保持 false", () => {
     const { result } = renderHook(() => useIsDesktop());
     expect(result.current).toBe(false);
+  });
+
+  it("useHasMounted 在客户端挂载后为 true", () => {
+    const { result } = renderHook(() => useHasMounted());
+    expect(result.current).toBe(true);
   });
 });

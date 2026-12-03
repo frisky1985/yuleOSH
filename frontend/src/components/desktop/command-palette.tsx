@@ -48,8 +48,10 @@ interface CommandPaletteProps {
   canCancel?: boolean;
   /** 当前是否有选中的文件（决定是否展示「复制路径」）。 */
   hasSelection?: boolean;
-  /** 桌面通知开关状态。 */
+  /** 通知开关状态。 */
   notificationsOn?: boolean;
+  /** 通知渠道文案：桌面端「桌面」，Web 端「浏览器」。 */
+  notificationChannel?: string;
   onSelectProject: (id: string) => void;
   onOpenFile?: (path: string) => void;
   onGovernance: (key: GovernanceKey) => void;
@@ -81,6 +83,7 @@ export function CommandPalette({
   canCancel = false,
   hasSelection = false,
   notificationsOn = true,
+  notificationChannel = "桌面",
   onSelectProject,
   onOpenFile,
   onGovernance,
@@ -149,7 +152,9 @@ export function CommandPalette({
     }
     actions.push({
       id: "action-toggle-notifications",
-      label: notificationsOn ? "关闭桌面通知" : "开启桌面通知",
+      label: notificationsOn
+        ? `关闭${notificationChannel}通知`
+        : `开启${notificationChannel}通知`,
       hint: "流水线完成/失败时是否弹出系统通知",
       group: "操作",
       icon: notificationsOn ? BellOff : Bell,
