@@ -1396,8 +1396,8 @@ export default function DesktopWorkspacePage() {
         </div>
       )}
       {/* ── Header ─────────────────────────────────────────────────────── */}
-      <header className="flex items-center justify-between px-4 py-3 border-b border-[#1e293b] bg-[#0d111f] shrink-0">
-        <div className="flex items-center gap-3">
+      <header className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#1e293b] bg-gradient-to-b from-[#0f1526] to-[#0d111f] shrink-0">
+        <div className="flex min-w-0 shrink-0 items-center gap-3 whitespace-nowrap">
           <span className="text-xl font-black">
             <span className="text-[#10b981]">yule</span>
             <span className="text-[#1677ff]">OSH</span>
@@ -1437,29 +1437,12 @@ export default function DesktopWorkspacePage() {
             onUpdated={handleProjectUpdated}
             onDeleted={handleProjectDeleted}
           />
-          {/* 驾驶舱 · 工程快照 */}
-          <div
-            data-testid="header-snapshot"
-            className="hidden md:flex items-center gap-3 rounded-md border border-[#1e293b] bg-[#111827] px-2.5 py-1 text-[11px]"
-            title="当前工程的运行与评审概览"
-          >
-            <span className={`flex items-center gap-1 ${headerState.cls}`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${running ? "bg-[#60a5fa] animate-pulse" : "bg-current"}`} />
-              {headerState.label}
-            </span>
-            <span className="text-[#64748b]" title={`已评审 ${headerStats.reviewed} / ${headerStats.total} 个产物`}>
-              覆盖率 <span className="tabular-nums text-[#94a3b8]">{headerStats.coverage}%</span>
-            </span>
-            <span className="text-[#64748b]">
-              运行 <span className="tabular-nums text-[#94a3b8]">{headerStats.runs}</span> 次
-            </span>
-          </div>
         </div>
 
         {/* 驾驶舱 · 运行 Stage 看板 */}
         <div
           data-testid="header-stage-board"
-          className="hidden xl:flex min-w-0 flex-1 items-center gap-2 px-4"
+          className="hidden xl:flex min-w-0 flex-1 items-center gap-2 px-2"
           title={running ? "流水线实时阶段与日志" : "当前没有运行中的流水线"}
         >
           {running ? (
@@ -1487,13 +1470,26 @@ export default function DesktopWorkspacePage() {
               )}
             </>
           ) : (
-            <span className="text-[11px] text-[#475569]">
-              空闲 · {activeId ? "点击「运行流水线」开始构建" : "请先选择工程"}
-            </span>
+            <div className="flex min-w-0 items-center gap-3 overflow-hidden text-[11px]">
+              {/* 空闲时在这里展示工程快照，避免与左侧工程操作区争抢宽度 */}
+              <span
+                data-testid="header-snapshot"
+                className="flex shrink-0 items-center gap-1 rounded-md border border-[#1e293b] bg-[#111827] px-2 py-0.5"
+                title={`已评审 ${headerStats.reviewed} / ${headerStats.total} 个产物 · 运行 ${headerStats.runs} 次`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${running ? "bg-[#60a5fa] animate-pulse" : "bg-current"} ${headerState.cls}`} />
+                <span className={headerState.cls}>{headerState.label}</span>
+                <span className="text-[#475569]">·</span>
+                <span className="text-[#64748b]">覆盖率 <span className="tabular-nums text-[#94a3b8]">{headerStats.coverage}%</span></span>
+              </span>
+              <span className="truncate text-[#475569]">
+                {activeId ? "空闲 · 点击「运行流水线」开始构建" : "请先选择工程"}
+              </span>
+            </div>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
           {/* 驾驶舱 · 治理角标 */}
           <div className="hidden lg:flex items-center gap-1.5">
             <button
@@ -1542,13 +1538,15 @@ export default function DesktopWorkspacePage() {
               后端离线
             </span>
           )}
-          <SyncStatusChip status={syncStatus} onSync={handleSync} disabled={!activeId || syncing} />
+          <div className="shrink-0">
+            <SyncStatusChip status={syncStatus} onSync={handleSync} disabled={!activeId || syncing} />
+          </div>
           <Button
             variant="outline"
             size="sm"
             onClick={handleSync}
             disabled={!activeId || syncing}
-            className="border-[#1e293b] text-[#94a3b8] hover:text-white"
+            className="shrink-0 whitespace-nowrap border-[#1e293b] text-[#94a3b8] hover:text-white"
           >
             {syncing ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <UploadCloud className="w-4 h-4 mr-1" />}
             同步云端
