@@ -39,6 +39,7 @@ import {
   LogOut,
   LogIn,
   UserRound,
+  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1317,27 +1318,29 @@ export default function DesktopWorkspacePage() {
           </div>
         </div>
       )}
-      {/* ── Header ─────────────────────────────────────────────────────── */}
-      <header className="flex items-center justify-between px-4 py-3 border-b border-[#1e293b] bg-[#0d111f] shrink-0">
-        <div className="flex items-center gap-3">
-          <span className="text-xl font-black">
+      {/* ── Header（三区分离：项目区 / 运行中心 / 工具区） ────────────────── */}
+      <header className="flex items-center justify-between px-4 py-2.5 border-b border-[#1e293b] bg-gradient-to-b from-[#0f1526] to-[#0d111f] shrink-0">
+        {/* 左区：品牌 + 项目切换 */}
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="text-lg font-black shrink-0">
             <span className="text-[#10b981]">yule</span>
             <span className="text-[#1677ff]">OSH</span>
-            <span className="text-xs text-[#64748b] ml-2 font-normal">Desktop</span>
+            <span className="text-[10px] text-[#475569] ml-1 font-normal">DESKTOP</span>
           </span>
-          <div className="h-6 w-px bg-[#1e293b]" />
+          <div className="h-5 w-px bg-[#1e293b]" />
           <select
             value={activeId || ""}
             onChange={(e) => setActiveId(e.target.value)}
-            className="bg-[#111827] border border-[#1e293b] rounded-md px-3 py-1.5 text-sm text-[#e2e8f0] focus:outline-none focus:border-[#1677ff]"
+            className="bg-[#111827] border border-[#1e293b] rounded-md px-2.5 py-1 text-sm text-[#e2e8f0] focus:outline-none focus:border-[#1677ff] focus:ring-1 focus:ring-[#1677ff]/30 transition-colors min-w-[140px] max-w-[200px]"
           >
             {projects.length === 0 && <option value="">（无工程）</option>}
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
-          <Button variant="outline" size="sm" onClick={() => setShowNewProject(true)} className="border-[#1e293b] text-[#94a3b8] hover:text-white">
-            <FolderPlus className="w-4 h-4 mr-1" /> 新建
+          <Button variant="outline" size="sm" onClick={() => setShowNewProject(true)}
+            className="border-[#1e293b] text-[#94a3b8] hover:text-white hover:border-[#334155] h-7 px-2.5 text-xs transition-all">
+            <FolderPlus className="w-3.5 h-3.5 mr-1" /> 新建
           </Button>
           <ProjectActionsMenu
             project={activeProject}
@@ -1347,65 +1350,86 @@ export default function DesktopWorkspacePage() {
             onDeleted={handleProjectDeleted}
           />
         </div>
+
+        {/* 中区：运行流水线（桌面端核心操作） */}
         <div className="flex items-center gap-2">
+          {running ? (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#722ed1]/30 bg-[#722ed1]/10 min-w-[240px]">
+              <Loader2 className="w-4 h-4 text-[#a78bfa] animate-spin shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="h-1 w-full bg-[#1e293b] rounded-full overflow-hidden">
+                  <div className="h-full bg-gradient-to-r from-[#722ed1] to-[#1677ff] transition-all duration-500 ease-out"
+                    style={{ width: `${pollProgress}%` }} />
+                </div>
+                <div className="flex items-center justify-between mt-1">
+                  <span className="text-[10px] text-[#c4b5fd]">
+                    {pollProgress}% {pollStage ? `· ${pollStage}` : "运行中"}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="cancel-run"
+                    onClick={() => void handleCancelPipeline()}
+                    disabled={cancelling || !runJobId}
+                    title="取消运行"
+                    className="text-[10px] text-[#f87171] hover:text-[#fca5a5] disabled:opacity-50 transition-colors"
+                  >
+                    {cancelling ? "取消中…" : "取消"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <Button
+              onClick={() => handleRunPipeline()}
+              disabled={!activeId}
+              size="sm"
+              className="bg-gradient-to-r from-[#722ed1] to-[#1677ff] text-white h-8 px-4 font-medium shadow-lg shadow-[#722ed1]/20 hover:shadow-[#722ed1]/30 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:shadow-none"
+            >
+              <Play className="w-3.5 h-3.5 mr-1.5 fill-current" />
+              运行流水线
+            </Button>
+          )}
+        </div>
+
+        {/* 右区：同步 + 命令面板 + 治理 */}
+        <div className="flex items-center gap-1.5">
           {backendUp === false && (
             <span
               data-testid="backend-offline"
-              title="Python 后端未就绪，请点击「重试启动」或稍候"
-              className="flex items-center gap-1 rounded-full border border-[#ef4444]/40 bg-[#ef4444]/10 px-2 py-0.5 text-[11px] text-[#f87171]"
+              title="Python 后端未就绪"
+              className="flex items-center gap-1 rounded-full border border-[#ef4444]/40 bg-[#ef4444]/10 px-2 py-0.5 text-[10px] text-[#f87171]"
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-[#ef4444]" />
-              后端离线
+              <span className="h-1.5 w-1.5 rounded-full bg-[#ef4444] animate-pulse" />
+              离线
             </span>
           )}
           <SyncStatusChip status={syncStatus} onSync={handleSync} disabled={!activeId || syncing} />
-          <Button
-            variant="outline"
-            size="sm"
+          <button
+            type="button"
             onClick={handleSync}
             disabled={!activeId || syncing}
-            className="border-[#1e293b] text-[#94a3b8] hover:text-white"
+            title={syncing ? "同步中…" : "同步云端"}
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-[#1e293b] text-[#94a3b8] hover:text-white hover:border-[#334155] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
-            {syncing ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <UploadCloud className="w-4 h-4 mr-1" />}
-            同步云端
-          </Button>
+            {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
+          </button>
+
+          <div className="h-5 w-px bg-[#1e293b] mx-1" />
+
+          {/* 命令面板 */}
           <button
             type="button"
             onClick={() => setShowPalette(true)}
             data-testid="palette-trigger"
             aria-label="命令面板"
             title="命令面板 (Ctrl+K)"
-            className="rounded-md border border-[#1e293b] p-1.5 text-[#94a3b8] transition-colors hover:text-white"
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-[#1e293b] text-[#94a3b8] hover:text-white hover:border-[#334155] transition-colors"
           >
-            <Search className="h-4 w-4" />
+            <Search className="h-3.5 w-3.5" />
           </button>
+
+          {/* 治理工具 */}
           <GovernanceMenu disabled={!activeId} onSelect={handleGovernanceSelect} />
-          <Button size="sm" onClick={() => handleRunPipeline()} disabled={!activeId || running}
-            className="bg-gradient-to-r from-[#722ed1] to-[#1677ff] text-white">
-            {running ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Play className="w-4 h-4 mr-1" />}
-            运行流水线
-          </Button>
-          {running && (
-            <div className="flex items-center gap-2 min-w-[180px]">
-              <div className="h-1.5 w-24 bg-[#1e293b] rounded-full overflow-hidden">
-                <div className="h-full bg-gradient-to-r from-[#722ed1] to-[#1677ff] transition-all duration-500"
-                  style={{ width: `${pollProgress}%` }} />
-              </div>
-              <span className="text-xs text-[#f59e0b] tabular-nums">
-                {pollProgress}% {pollStage ? `· ${pollStage}` : ""}
-              </span>
-              <button
-                type="button"
-                data-testid="cancel-run"
-                onClick={() => void handleCancelPipeline()}
-                disabled={cancelling || !runJobId}
-                title="取消运行（在当前阶段结束后停止）"
-                className="rounded border border-[#7f1d1d] px-1.5 py-0.5 text-[11px] text-[#f87171] transition-colors hover:bg-[#7f1d1d]/30 disabled:opacity-50"
-              >
-                {cancelling ? "取消中…" : "取消"}
-              </button>
-            </div>
-          )}
         </div>
       </header>
 
@@ -1462,24 +1486,28 @@ export default function DesktopWorkspacePage() {
       {/* ── Body ───────────────────────────────────────────────────────── */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left: 5-section artifact tree */}
-        <aside className="w-64 border-r border-[#1e293b] bg-[#0d111f] overflow-y-auto shrink-0 flex flex-col">
-          <div className="px-3 py-2 text-xs font-semibold text-[#64748b] uppercase tracking-wider flex items-center justify-between shrink-0">
-            <span>产出物分区</span>
+        <aside className="w-64 border-r border-[#1e293b] bg-gradient-to-b from-[#0f1526] to-[#0d111f] overflow-y-auto shrink-0 flex flex-col">
+          {/* 分区标题栏 */}
+          <div className="px-3 py-2 text-[11px] font-semibold text-[#64748b] uppercase tracking-wider flex items-center justify-between shrink-0">
+            <span className="flex items-center gap-1.5">
+              <Layers className="w-3 h-3 text-[#1677ff]" />
+              产出物分区
+            </span>
             <button onClick={() => activeId && apiFetch<{ tree: TreeNode }>(`/api/v1/desktop/projects/${activeId}/artifacts`).then(d => setTree(d.tree))}
-              className="text-[#64748b] hover:text-white" title="刷新">
-              <RefreshCw className="w-3.5 h-3.5" />
+              className="text-[#64748b] hover:text-white transition-colors" title="刷新">
+              <RefreshCw className="w-3 h-3" />
             </button>
           </div>
 
           {/* 工具栏：搜索 + 展开/折叠 + 过滤 */}
-          <div className="px-3 pb-2 space-y-1.5 shrink-0">
+          <div className="px-3 pb-2 space-y-1.5 shrink-0 border-b border-[#1e293b]/50">
             <div className="relative">
-              <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#475569]" />
+              <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-[#475569]" />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="搜索文件..."
-                className="bg-[#111827] border-[#1e293b] text-xs h-7 pl-7"
+                className="bg-[#111827] border-[#1e293b] text-[11px] h-7 pl-6 focus:border-[#1677ff] focus:ring-1 focus:ring-[#1677ff]/30 transition-colors"
               />
             </div>
             <div className="flex items-center gap-1.5 text-[11px] text-[#64748b]">
@@ -1704,7 +1732,7 @@ export default function DesktopWorkspacePage() {
                           ? "bg-[#1e293b] text-white"
                           : "text-[#94a3b8] hover:text-white hover:bg-[#1e293b]/60"
                       }`}>
-                      {isOpen ? <ChevronDown className="w-3 h-3 shrink-0" /> : <ChevronRight className="w-3 h-3 shrink-0" />}
+                      <ChevronDown className={`w-3 h-3 shrink-0 transition-transform duration-200 ${isOpen ? "" : "-rotate-90"}`} />
                       <Icon className={`w-3.5 h-3.5 shrink-0 ${meta.warn ? "text-[#f59e0b]" : ""}`} />
                       <span className={`flex-1 text-left ${meta.warn ? "text-[#fbbf24]" : ""}`}>{meta.label}</span>
                       {aggregate && (
@@ -1746,7 +1774,10 @@ export default function DesktopWorkspacePage() {
 
           {/* Pipeline runs */}
           <div className="px-3 py-2 border-t border-[#1e293b] shrink-0">
-            <div className="text-xs font-semibold text-[#64748b] uppercase tracking-wider mb-2">流水线记录</div>
+            <div className="text-[11px] font-semibold text-[#64748b] uppercase tracking-wider mb-2 flex items-center gap-1.5">
+              <Terminal className="w-3 h-3 text-[#10b981]" />
+              流水线记录
+            </div>
             {runs.length === 0 ? (
               <div className="text-xs text-[#475569]">暂无运行记录</div>
             ) : (
@@ -1900,13 +1931,13 @@ export default function DesktopWorkspacePage() {
         {/* Center: unified code view */}
         <main className="flex-1 flex flex-col overflow-hidden">
           {/* Breadcrumb */}
-          <div className="flex border-b border-[#1e293b] bg-[#0d111f] shrink-0 items-center justify-between px-4 py-2">
+          <div className="flex border-b border-[#1e293b] bg-gradient-to-b from-[#0f1526] to-[#0d111f] shrink-0 items-center justify-between px-4 py-2">
             <div className="flex items-center gap-2 text-xs text-[#64748b]">
               {selectedFile ? (
                 <>
-                  <span className="text-[#94a3b8]">{sectionOf(selectedFile)}</span>
-                  <span className="text-[#334155]">/</span>
-                  <span className="text-[#cbd5e1] truncate max-w-[360px]">{selectedFile}</span>
+                  <span className="text-[#94a3b8] font-medium">{sectionOf(selectedFile)}</span>
+                  <ChevronRight className="w-3 h-3 text-[#334155]" />
+                  <span className="font-mono text-[#cbd5e1] truncate max-w-[360px]">{selectedFile}</span>
                   {(() => {
                     const rev = [...reviews].reverse().find((r) => r.artifact === selectedFile);
                     if (!rev) return null;
@@ -1922,23 +1953,33 @@ export default function DesktopWorkspacePage() {
                   })()}
                 </>
               ) : (
-                <span className="text-[#475569]">从左侧选择文件查看</span>
+                <span className="text-[#475569] flex items-center gap-1.5">
+                  <Search className="w-3 h-3" />
+                  从左侧选择文件 · 或拖拽 .md 到窗口
+                </span>
               )}
             </div>
             {activeProject && (
-              <div className="flex items-center gap-3 text-xs text-[#64748b]">
-                <span>运行: {activeProject.pipeline_runs || 0}</span>
+              <div className="flex items-center gap-3 text-[11px] text-[#64748b]">
+                <span className="flex items-center gap-1">
+                  <Terminal className="w-3 h-3" />
+                  运行 <span className="text-[#94a3b8] tabular-nums">{activeProject.pipeline_runs || 0}</span>
+                </span>
                 {activeProject.last_pipeline_status && (
-                  <Badge variant="outline" className={
+                  <span className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium ${
                     activeProject.last_pipeline_status === "passed"
-                      ? "border-[#10b981]/40 text-[#10b981]"
-                      : "border-[#ef4444]/40 text-[#ef4444]"
-                  }>
+                      ? "bg-[#10b981]/10 text-[#10b981]"
+                      : "bg-[#ef4444]/10 text-[#ef4444]"
+                  }`}>
+                    {activeProject.last_pipeline_status === "passed" ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
                     {activeProject.last_pipeline_status}
-                  </Badge>
+                  </span>
                 )}
                 {activeProject.cloud_synced ? (
-                  <span className="flex items-center gap-1 text-[#10b981]"><UploadCloud className="w-3 h-3" />已同步</span>
+                  <span className="flex items-center gap-1 text-[#10b981]">
+                    <UploadCloud className="w-3 h-3" />
+                    已同步
+                  </span>
                 ) : null}
               </div>
             )}
@@ -2003,12 +2044,19 @@ export default function DesktopWorkspacePage() {
               />
             ) : (
               <div className="flex-1 flex items-center justify-center text-center px-8">
-                <div className="space-y-2">
-                  <div className="text-5xl">📂</div>
-                  <div className="text-[#64748b] text-sm">展开左侧「{(() => {
-                    const sections = buildSections(tree);
-                    return sections[0] ? sectionMeta(sections[0].name).label : "需求";
-                  })()}」分区，点击文件查看内容</div>
+                <div className="space-y-3">
+                  <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#1e293b]/60 border border-[#1e293b]">
+                    <Folder className="w-7 h-7 text-[#64748b]" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[#64748b] text-sm font-medium">从左侧选择文件</div>
+                    <div className="text-[#475569] text-xs">
+                      展开左侧「{(() => {
+                        const sections = buildSections(tree);
+                        return sections[0] ? sectionMeta(sections[0].name).label : "需求";
+                      })()}」分区 · 或直接拖拽 .md 文件到窗口
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

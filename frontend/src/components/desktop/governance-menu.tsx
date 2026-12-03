@@ -38,6 +38,8 @@ export interface GovernanceItem {
 
 export interface GovernanceGroup {
   label: string;
+  /** 分组主题色，用于图标高亮 */
+  accent: string;
   items: GovernanceItem[];
 }
 
@@ -52,6 +54,7 @@ interface GovernanceMenuProps {
 export const GOVERNANCE_GROUPS: GovernanceGroup[] = [
   {
     label: "追溯与变更",
+    accent: "#1677ff",
     items: [
       {
         key: "traceability",
@@ -75,6 +78,7 @@ export const GOVERNANCE_GROUPS: GovernanceGroup[] = [
   },
   {
     label: "质量与合规",
+    accent: "#10b981",
     items: [
       {
         key: "quality-gates",
@@ -98,6 +102,7 @@ export const GOVERNANCE_GROUPS: GovernanceGroup[] = [
   },
   {
     label: "问题与审计",
+    accent: "#faad14",
     items: [
       {
         key: "issues",
@@ -115,6 +120,7 @@ export const GOVERNANCE_GROUPS: GovernanceGroup[] = [
   },
   {
     label: "项目管理",
+    accent: "#722ed1",
     items: [
       {
         key: "project-mgmt",
@@ -175,11 +181,14 @@ export function GovernanceMenu({ disabled, onSelect }: GovernanceMenuProps) {
         <div
           role="menu"
           data-testid="gov-menu"
-          className="absolute right-0 top-full z-50 mt-1 w-72 rounded-lg border border-[#1e293b] bg-[#111827] p-1.5 shadow-xl"
+          className="absolute right-0 top-full z-50 mt-1 w-72 rounded-lg border border-[#1e293b] bg-[#111827] p-1.5 shadow-xl ring-1 ring-black/40"
         >
           {GOVERNANCE_GROUPS.map((group) => (
             <div key={group.label} className="mb-1 last:mb-0">
-              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#475569]">
+              <div
+                className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider"
+                style={{ color: group.accent }}
+              >
                 {group.label}
               </div>
               {group.items.map((item) => {
@@ -194,7 +203,10 @@ export function GovernanceMenu({ disabled, onSelect }: GovernanceMenuProps) {
                     title={item.hint}
                     className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[#1e293b]/60"
                   >
-                    <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748b]" />
+                    <Icon
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                      style={{ color: group.accent }}
+                    />
                     <span className="min-w-0">
                       <span className="block text-xs text-[#e2e8f0]">{item.label}</span>
                       <span className="block truncate text-[10px] text-[#64748b]">{item.hint}</span>
