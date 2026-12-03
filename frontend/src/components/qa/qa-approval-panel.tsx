@@ -27,6 +27,7 @@ export function QaApprovalPanel({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载/切换项目即刷新列表，保持既有首屏加载行为；改为渲染期派生需引入异步数据层。
     refresh();
   }, [refresh]);
 

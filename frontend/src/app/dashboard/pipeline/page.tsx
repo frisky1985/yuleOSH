@@ -4,32 +4,23 @@ import { apiFetch } from "@/lib/api-fetch";
 
 import { marked } from "marked";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useRealtimeFeed, type RealtimeFrame } from "@/lib/use-realtime-feed";
 import { pushDelta, type LlmDeltaPayload } from "@/lib/llm-stream-bus";
 import { LLMLiveOutputPanel } from "@/components/dashboard/llm-live-output-panel";
 import {
   AlertCircle,
-  BookMarked,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Cpu,
   Download,
   Eye,
   FileText,
-  FlaskConical,
   FolderOpen,
   Info,
-  LayoutDashboard,
   ListChecks,
   Loader2,
-  Pause,
   Play,
   RefreshCw,
-  ScrollText,
-  ShieldCheck,
   Square,
   Workflow,
 } from "lucide-react";
@@ -207,6 +198,21 @@ interface EvidencePackage {
   artifacts: EvidenceArtifact[];
 }
 
+interface CheckpointRun {
+  run_id: string;
+  op: string;
+  mode?: string;
+  status: string;
+  started_at?: string;
+}
+
+interface PipelineStepDef {
+  index: number;
+  key: string;
+  agent: string;
+  name: string;
+}
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 
@@ -314,7 +320,7 @@ export default function PipelinePage() {
   // ── 运行过程看板（轮询 checkpoint）──
   const [checkpoint, setCheckpoint] = useState<CheckpointSnapshot | null>(null);
   const [checkpointError, setCheckpointError] = useState("");
-  const [runs, setRuns] = useState<any[]>([]); // 历史运行列表
+  const [runs, setRuns] = useState<CheckpointRun[]>([]); // 历史运行列表
   const [activeRunId, setActiveRunId] = useState<string | null>(null); // null=最新
   // T9：证据包（每次运行一条：执行记录 + 产物，可打包下载）
   const [evidence, setEvidence] = useState<EvidencePackage[]>([]);
@@ -369,7 +375,7 @@ export default function PipelinePage() {
   // 拉取历史运行列表（看板「运行历史」下拉）
   const loadRuns = useCallback(async () => {
     try {
-      const res = await apiFetch<{ runs: any[] }>(
+      const res = await apiFetch<{ runs: CheckpointRun[] }>(
         `/api/v1/pipeline/checkpoint/runs?pipeline=agent-pipeline${pdq}`
       );
       setRuns(res.runs || []);
@@ -433,7 +439,7 @@ export default function PipelinePage() {
         }
       })();
     },
-    [fetchCheckpoint, stopPolling]
+    [fetchCheckpoint, stopPolling, pdq]
   );
 
   // 轮询兜底（SSE 不可用时使用）
@@ -483,7 +489,7 @@ export default function PipelinePage() {
 
       es.addEventListener("runs", (ev) => {
         try {
-          const data = JSON.parse((ev as MessageEvent).data) as { runs: any[] };
+          const data = JSON.parse((ev as MessageEvent).data) as { runs: CheckpointRun[] };
           if (data && Array.isArray(data.runs)) setRuns(data.runs);
         } catch {
           /* 忽略 */
@@ -562,8 +568,8 @@ export default function PipelinePage() {
   useEffect(() => {
     void (async () => {
       try {
-        const res = await apiFetch<any>("/api/v1/pipeline/steps");
-        const list = (res?.steps || []) as { index: number; key: string; agent: string; name: string }[];
+        const res = await apiFetch<{ steps?: PipelineStepDef[] }>("/api/v1/pipeline/steps");
+        const list = (res?.steps || []) as PipelineStepDef[];
         setSteps(list);
         // 从 localStorage 恢复勾选（与当前步骤求交集），否则默认全选
         const saved = loadSavedSelection();
@@ -715,13 +721,13 @@ export default function PipelinePage() {
       try {
         const body = JSON.stringify({ project_dir: selectedProject });
         if (action === "resume") {
-          const res = await apiFetch<any>("/api/v1/pipeline/resume", {
+          const res = await apiFetch<{ op?: string }>("/api/v1/pipeline/resume", {
             method: "POST",
             body,
           });
           setOpMsg(`已提交续跑：${res?.op || "resume"}`);
         } else if (action === "stop") {
-          const res = await apiFetch<any>("/api/v1/pipeline/stop", {
+          const res = await apiFetch<{ op?: string }>("/api/v1/pipeline/stop", {
             method: "POST",
             body,
           });
@@ -734,11 +740,11 @@ export default function PipelinePage() {
           }
           const res =
             ids.length === steps.length
-              ? await apiFetch<any>("/api/v1/pipeline/rerun", {
+              ? await apiFetch<{ op?: string }>("/api/v1/pipeline/rerun", {
                   method: "POST",
                   body: JSON.stringify({ project_dir: selectedProject }),
                 })
-              : await apiFetch<any>("/api/v1/pipeline/retry", {
+              : await apiFetch<{ op?: string }>("/api/v1/pipeline/retry", {
                   method: "POST",
                   body: JSON.stringify({ step_ids: ids, project_dir: selectedProject }),
                 });
@@ -1594,7 +1600,7 @@ interface CheckpointPanelProps {
   error: string;
   stepDefs: { key: string; name: string; agent: string }[];
   selectedKeys: Set<string>;
-  runs: any[];
+  runs: CheckpointRun[];
   activeRunId: string | null;
   onSelectRun: (id: string | null) => void;
 }

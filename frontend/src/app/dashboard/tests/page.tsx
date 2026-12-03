@@ -3,23 +3,16 @@
 import { apiFetch } from "@/lib/api-fetch";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
   AlertCircle,
-  BookMarked,
-  Cpu,
   FlaskConical,
   History,
   Info,
-  LayoutDashboard,
   Layers,
   ListChecks,
   Loader2,
   RefreshCw,
-  ScrollText,
-  ShieldCheck,
   Target,
-  Workflow,
 } from "lucide-react";
 // 导航（顶栏/左栏）由 dashboard/layout 统一渲染，页面只提供内容
 
@@ -219,12 +212,16 @@ export default function TestsPage() {
   }, []);
 
   useEffect(() => {
-    void loadAll();
+    void (async () => {
+      await loadAll();
+    })();
   }, [loadAll]);
 
   // refetch the case list whenever the layer tab changes
   useEffect(() => {
-    void loadCases(activeLayer);
+    void (async () => {
+      await loadCases(activeLayer);
+    })();
   }, [activeLayer, loadCases]);
 
   const handleRefresh = useCallback(() => {

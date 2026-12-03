@@ -188,49 +188,63 @@ export function QaAuditDialog({ open, onOpenChange, projectId }: QaAuditDialogPr
   // Creation returns the full audit — skip the redundant detail fetch.
   const skipDetailRef = useRef<string | null>(null);
 
-  const load = useCallback(async () => {
+  const fetchAudits = useCallback(async () => {
     if (!projectId) return;
+    await apiFetch<{ audits: QaAuditRow[] }>(
+      `/api/v1/desktop/projects/${projectId}/qa`,
+    )
+      .then((data) => {
+        const list = data.audits || [];
+        setAudits(list);
+        setSelectedId((cur) => (list.some((a) => a.id === cur) ? cur : list[0]?.id ?? null));
+      })
+      .catch((e: unknown) => {
+        setError((e as Error).message || "加载 QA 审计失败");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [projectId]);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    try {
-      const data = await apiFetch<{ audits: QaAuditRow[] }>(
-        `/api/v1/desktop/projects/${projectId}/qa`,
-      );
-      const list = data.audits || [];
-      setAudits(list);
-      setSelectedId((cur) => (list.some((a) => a.id === cur) ? cur : list[0]?.id ?? null));
-    } catch (e) {
-      setError((e as Error).message || "加载 QA 审计失败");
-    } finally {
-      setLoading(false);
+    await fetchAudits();
+  }, [fetchAudits]);
+
+  // 打开（或切换 projectId）时重置表单与列表；渲染期按 prop 变化调整 state，
+  // 避免在 effect 中同步 setState。
+  const openKey = open ? projectId ?? "" : null;
+  const [prevOpenKey, setPrevOpenKey] = useState<string | null>(null);
+  if (openKey !== prevOpenKey) {
+    setPrevOpenKey(openKey);
+    if (openKey !== null) {
+      setAudits([]);
+      setSelectedId(null);
+      setAudit(null);
+      setTitle("");
+      setAuditor("");
+      setScope("");
+      setFindingDesc("");
+      setFindingSeverity("medium");
+      setFindingAssignee("");
+      setFindingNote("");
+      setApprover("");
+      setError("");
+      setNotice("");
+      setLoading(Boolean(projectId));
     }
-  }, [projectId]);
+  }
 
   useEffect(() => {
     if (!open) return;
-    setAudits([]);
-    setSelectedId(null);
-    setAudit(null);
-    setTitle("");
-    setAuditor("");
-    setScope("");
-    setFindingDesc("");
-    setFindingSeverity("medium");
-    setFindingAssignee("");
-    setFindingNote("");
-    setApprover("");
     skipDetailRef.current = null;
-    setError("");
-    setNotice("");
-    load();
-  }, [open, projectId, load]);
+    void fetchAudits();
+  }, [open, projectId, fetchAudits]);
 
   // The list endpoint returns summaries only; findings live in the detail.
   useEffect(() => {
-    if (!open || !projectId || !selectedId) {
-      setAudit(null);
-      return;
-    }
+    if (!open || !projectId || !selectedId) return;
     if (skipDetailRef.current === selectedId) {
       skipDetailRef.current = null;
       return;

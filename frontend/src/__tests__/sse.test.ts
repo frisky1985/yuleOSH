@@ -28,18 +28,25 @@ class FakeES {
   }
 }
 
+interface StatusPayload {
+  status: string;
+  progress_pct: number;
+}
+
+const globalScope = global as unknown as { EventSource?: typeof FakeES };
+
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe("subscribeSSE", () => {
   afterEach(() => {
     FakeES.instances = [];
-    delete (global as any).EventSource;
+    delete globalScope.EventSource;
   });
 
   it("SSE 推送终态时调用 onStatus 并关闭连接", () => {
-    (global as any).EventSource = FakeES;
-    const onStatus = jest.fn((d: any) => d.status === "completed");
-    const handle = subscribeSSE({
+    globalScope.EventSource = FakeES;
+    const onStatus = jest.fn((d: StatusPayload) => d.status === "completed");
+    const handle = subscribeSSE<StatusPayload>({
       url: "/api/v1/x/stream?task_id=t1",
       onStatus,
     });
@@ -71,7 +78,7 @@ describe("subscribeSSE", () => {
   });
 
   it("SSE 连接错误时自动降级到 fallbackPoll 并关闭原连接", async () => {
-    (global as any).EventSource = FakeES;
+    globalScope.EventSource = FakeES;
     FakeES.instances = [];
     const fallbackPoll = jest.fn().mockResolvedValue(false);
     const onStatus = jest.fn(() => false);
@@ -91,7 +98,7 @@ describe("subscribeSSE", () => {
   });
 
   it("gone 事件停止全部且不盲目轮询", () => {
-    (global as any).EventSource = FakeES;
+    globalScope.EventSource = FakeES;
     const fallbackPoll = jest.fn(() => false);
     const onGone = jest.fn();
     const handle = subscribeSSE({

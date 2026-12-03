@@ -38,6 +38,7 @@ export function LLMHealthCard() {
   // 项⑪：挂载即做一次配置级诊断（不发网络请求），让用户一眼看到真实 LLM
   // 链路是否就绪；点「在线探测」才对每个已配置 provider 发极短实测。
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load 内部同步置 loading，保持挂载即诊断、首帧显示「诊断中…」的既有行为；改为渲染期派生需引入异步数据层。
     void load(false);
   }, [load]);
 

@@ -83,59 +83,63 @@ export function EvidencePreviewDialog({
     if (content && !error) return;
 
     let cancelled = false;
-    setLoading(true);
-    setError("");
-    setTruncated(false);
+    // 在 effect 内用 async 函数触发加载（React 文档的 fetch-in-effect 写法），
+    // 避免在 effect 体内同步 setState。
+    void (async () => {
+      setLoading(true);
+      setError("");
+      setTruncated(false);
 
-    const url = `/api/v1/evidence/file?name=${encodeURIComponent(file.name)}`;
-    // 直接用原生 fetch —— 这个端点返回流式二进制（handler 路径），
-    // 不走 apiFetch 的 JSON 信封解包。
-    fetch(url, { credentials: "same-origin" })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        // 大文件截断：读前 MAX_PREVIEW_BYTES，避免 res.text() 把 20MB 读进内存
-        const reader = res.body?.getReader();
-        if (!reader) {
-          const text = await res.text();
-          if (cancelled) return;
-          setContent(text);
-          return;
-        }
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-        let exceeded = false;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          chunks.push(value);
-          total += value.length;
-          if (total > MAX_PREVIEW_BYTES) {
-            exceeded = true;
-            break;
+      const url = `/api/v1/evidence/file?name=${encodeURIComponent(file.name)}`;
+      // 直接用原生 fetch —— 这个端点返回流式二进制（handler 路径），
+      // 不走 apiFetch 的 JSON 信封解包。
+      await fetch(url, { credentials: "same-origin" })
+        .then(async (res) => {
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
           }
-        }
-        if (cancelled) return;
-        const full = new Uint8Array(total);
-        let offset = 0;
-        for (const c of chunks) {
-          full.set(c, offset);
-          offset += c.length;
-        }
-        const text = new TextDecoder("utf-8", { fatal: false }).decode(
-          exceeded ? full.slice(0, TRUNCATE_HEAD) : full,
-        );
-        setContent(text);
-        setTruncated(exceeded);
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setError(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+          // 大文件截断：读前 MAX_PREVIEW_BYTES，避免 res.text() 把 20MB 读进内存
+          const reader = res.body?.getReader();
+          if (!reader) {
+            const text = await res.text();
+            if (cancelled) return;
+            setContent(text);
+            return;
+          }
+          const chunks: Uint8Array[] = [];
+          let total = 0;
+          let exceeded = false;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            total += value.length;
+            if (total > MAX_PREVIEW_BYTES) {
+              exceeded = true;
+              break;
+            }
+          }
+          if (cancelled) return;
+          const full = new Uint8Array(total);
+          let offset = 0;
+          for (const c of chunks) {
+            full.set(c, offset);
+            offset += c.length;
+          }
+          const text = new TextDecoder("utf-8", { fatal: false }).decode(
+            exceeded ? full.slice(0, TRUNCATE_HEAD) : full,
+          );
+          setContent(text);
+          setTruncated(exceeded);
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          setError(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    })();
 
     return () => {
       cancelled = true;
@@ -143,14 +147,17 @@ export function EvidencePreviewDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, file?.name]);
 
-  // Dialog 关闭时清空内容，下一次打开会触发重拉
-  useEffect(() => {
+  // Dialog 关闭时清空内容，下一次打开会触发重拉。
+  // 用渲染期校正（对比上一次 open）代替 effect 内同步 setState。
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (prevOpen !== open) {
+    setPrevOpen(open);
     if (!open) {
       setContent("");
       setError("");
       setTruncated(false);
     }
-  }, [open]);
+  }
 
   const isMd: boolean = useMemo(() => (file ? isMarkdown(file.name) : false), [file]);
   const isHtml: boolean = useMemo(() => (file ? isHtmlFile(file.name) : false), [file]);

@@ -27,6 +27,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   if (res.status === 401) {
     resetSessionCache();
     if (typeof window !== "undefined" && window.location.pathname !== "/login") {
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- 该工具在 React 之外被调用（401 兜底），拿不到 useRouter；会话失效必须整页跳转以重置模块级缓存。
       window.location.assign("/login");
     }
     throw new Error("未授权，请重新登录");

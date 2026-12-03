@@ -72,8 +72,8 @@ function formatTime(iso: string): string {
   return date.toLocaleString("zh-CN", { hour12: false });
 }
 
-/** 桌面端模型设置：配置本地流水线使用的 provider / model / API Key。
- * 配置写入桌面工作区并即时生效，无需登录云端账号。 */
+/** 本地模型设置：配置当前工作区流水线使用的 provider / model / API Key。
+ * 配置写入本地工作区并即时生效，无需登录云端账号。 */
 export function DesktopLLMSettingsDialog({ open, onOpenChange }: DesktopLLMSettingsDialogProps) {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -213,7 +213,7 @@ export function DesktopLLMSettingsDialog({ open, onOpenChange }: DesktopLLMSetti
         <DialogHeader>
           <DialogTitle>模型设置</DialogTitle>
           <DialogDescription>
-            配置本机流水线使用的大模型。设置仅保存在当前桌面工作区，保存后立即生效。
+            配置本机流水线使用的大模型。设置仅保存在当前本地工作区，保存后立即生效。
           </DialogDescription>
         </DialogHeader>
 

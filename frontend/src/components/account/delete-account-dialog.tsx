@@ -73,6 +73,7 @@ export function DeleteAccountDialog({
       // 注销成功 → 失效会话缓存 + 跳登录页（与登出一致）
       resetSessionCache();
       if (typeof window !== "undefined") {
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- 注销后必须整页跳转：客户端路由不会重载页面，模块级会话缓存与内存状态无法彻底重置。
         window.location.assign("/login");
       }
       return;

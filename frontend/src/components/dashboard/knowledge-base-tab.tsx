@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import {
-  BookOpen, ChevronRight, Search, X, ExternalLink, Loader2,
+  BookOpen, ChevronRight, Search, X, Loader2,
   FileText, AlertCircle, Hash,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,41 +44,48 @@ export function KnowledgeBaseTab() {
   const [fmeaLoading, setFmeaLoading] = useState(true);
 
   // Load KB articles
+  const fetchArticles = useCallback(async (search?: string, offset = 0) => {
+    await getKBArticles({
+      search: search || undefined,
+      limit: pageSize,
+      offset,
+    })
+      .then((res) => {
+        setArticles(res.items);
+        setKbTotal(res.total);
+      })
+      .catch((err: unknown) => {
+        setArticlesError(err instanceof Error && err.message ? err.message : "加载知识库失败");
+      })
+      .finally(() => {
+        setArticlesLoading(false);
+      });
+  }, [pageSize]);
+
   const loadArticles = useCallback(async (search?: string, offset?: number) => {
     setArticlesLoading(true);
     setArticlesError("");
-    try {
-      const res = await getKBArticles({
-        search: search || undefined,
-        limit: pageSize,
-        offset: offset ?? kbOffset,
-      });
-      setArticles(res.items);
-      setKbTotal(res.total);
-    } catch (err: any) {
-      setArticlesError(err.message || "加载知识库失败");
-    } finally {
-      setArticlesLoading(false);
-    }
-  }, [kbOffset]);
+    await fetchArticles(search, offset);
+  }, [fetchArticles]);
 
   // Load FMEA entries
-  const loadFmea = useCallback(async () => {
-    setFmeaLoading(true);
-    try {
-      const res = await getFMEAEntries({ limit: 10, sort_by: "rpn", sort_desc: true });
-      setFmeaEntries(res.items);
-    } catch {
-      // Silently fail
-    } finally {
-      setFmeaLoading(false);
-    }
+  const fetchFmea = useCallback(async () => {
+    await getFMEAEntries({ limit: 10, sort_by: "rpn", sort_desc: true })
+      .then((res) => {
+        setFmeaEntries(res.items);
+      })
+      .catch(() => {
+        // Silently fail
+      })
+      .finally(() => {
+        setFmeaLoading(false);
+      });
   }, []);
 
   useEffect(() => {
-    loadArticles();
-    loadFmea();
-  }, []);
+    void fetchArticles();
+    void fetchFmea();
+  }, [fetchArticles, fetchFmea]);
 
   // Search handler
   const handleSearch = () => {

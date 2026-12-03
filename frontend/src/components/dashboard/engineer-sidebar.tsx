@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -193,9 +193,13 @@ export function EngineerSidebar() {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // 路由变化后自动收起：点导航项跳转后不应残留遮罩/抽屉。
-  useEffect(() => {
+  // 用渲染期状态校正（React 官方 “storing information from previous renders”），
+  // 避免在 effect 体内同步 setState。
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
     setDrawerOpen(false);
-  }, [pathname]);
+  }
 
   // 视图由登录用户角色决定（layout.tsx 中 isEngineerRole 判定），无需 ?view 参数维持。
   const withView = (href: string) => href;

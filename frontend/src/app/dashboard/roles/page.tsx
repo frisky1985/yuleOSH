@@ -3,16 +3,11 @@
 import { apiFetch } from "@/lib/api-fetch";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import {
   AlertCircle,
-  BookMarked,
   Check,
   ChevronDown,
   ChevronRight,
-  Cpu,
-  FlaskConical,
-  LayoutDashboard,
   Loader2,
   Lock,
   Mail,
@@ -22,7 +17,6 @@ import {
   ShieldCheck,
   Trash2,
   UserPlus,
-  Workflow,
   X,
 } from "lucide-react";
 // 导航（顶栏/左栏）由 dashboard/layout 统一渲染，页面只提供内容
@@ -216,40 +210,53 @@ export default function RolesPage() {
   const [auditLoading, setAuditLoading] = useState(false);
 
   // ── Load members ─────────────────────────────────────────────────────────
+  // 初始加载由 effect 触发，函数内部需避免同步 setState；loading 初值已为 true。
+  const fetchMembers = useCallback(async () => {
+    await apiFetch<MembersResponse>("/api/v1/members")
+      .then((res) => {
+        setMembers(res.members || []);
+        setListNote(res.note ?? null);
+      })
+      .catch((err: unknown) => {
+        setError(errMessage(err));
+        setMembers([]);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, []);
+
   const loadMembers = useCallback(async () => {
     setLoading(true);
     setError("");
-    try {
-      const res = await apiFetch<MembersResponse>("/api/v1/members");
-      setMembers(res.members || []);
-      setListNote(res.note ?? null);
-    } catch (err) {
-      setError(errMessage(err));
-      setMembers([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    await fetchMembers();
+  }, [fetchMembers]);
 
   // ── Load permission matrix ───────────────────────────────────────────────
+  const fetchMatrix = useCallback(async () => {
+    await apiFetch<RolesResponse>("/api/v1/members/roles")
+      .then((res) => {
+        setMatrix(res);
+      })
+      .catch((err: unknown) => {
+        setMatrixError(errMessage(err));
+        setMatrix(null);
+      })
+      .finally(() => {
+        setMatrixLoading(false);
+      });
+  }, []);
+
   const loadMatrix = useCallback(async () => {
     setMatrixLoading(true);
     setMatrixError("");
-    try {
-      const res = await apiFetch<RolesResponse>("/api/v1/members/roles");
-      setMatrix(res);
-    } catch (err) {
-      setMatrixError(errMessage(err));
-      setMatrix(null);
-    } finally {
-      setMatrixLoading(false);
-    }
-  }, []);
+    await fetchMatrix();
+  }, [fetchMatrix]);
 
   useEffect(() => {
-    void loadMembers();
-    void loadMatrix();
-  }, [loadMembers, loadMatrix]);
+    void fetchMembers();
+    void fetchMatrix();
+  }, [fetchMembers, fetchMatrix]);
 
   // ── Invite a member ──────────────────────────────────────────────────────
   const handleInvite = useCallback(async () => {

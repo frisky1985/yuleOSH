@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { useState } from "react";
 import {
-  AlertTriangle, CheckCircle, Clock, FileText, Shield, ArrowRight,
-  Download, Search, BarChart3, Zap, Menu, X, FileSearch, Users,
+  AlertTriangle, Clock, FileText, Shield, ArrowRight,
+  Search, Zap, Menu, X, FileSearch,
 } from "lucide-react";
-import { GithubIcon } from "@/components/github-icon";
 
 export default function AuditEmergencyPage() {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -260,8 +259,8 @@ export default function AuditEmergencyPage() {
             <div className="rounded-xl border border-[#f59e0b]/20 bg-gradient-to-br from-[#f59e0b]/5 to-transparent p-8 text-center relative">
               <div className="text-4xl mb-4">💬</div>
               <blockquote className="text-lg sm:text-xl text-[#e2e8f0] font-medium leading-relaxed mb-6">
-                "甲方突然通知两周后 ASPICE 审计。以前这种情况至少要加班一个月。
-                用 yuleOSH 一键生成证据包，5 分钟就搞定了。审计一次通过。"
+                &quot;甲方突然通知两周后 ASPICE 审计。以前这种情况至少要加班一个月。
+                用 yuleOSH 一键生成证据包，5 分钟就搞定了。审计一次通过。&quot;
               </blockquote>
               <div className="flex items-center justify-center gap-3">
                 <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#f59e0b] to-[#ef4444] flex items-center justify-center text-white font-bold text-sm">张</div>

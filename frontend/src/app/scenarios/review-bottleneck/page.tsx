@@ -3,11 +3,10 @@
 import Link from "next/link";
 import { useState } from "react";
 import {
-  Timer, Code, CheckCircle, Zap, Clock, ArrowRight,
-  AlertTriangle, GitPullRequest, Users, Cpu, Menu, X,
-  BarChart3, Sparkles, Layers, FolderOpen,
+  Timer, Code, CheckCircle, ArrowRight,
+  AlertTriangle, GitPullRequest, Users, Menu, X,
+  BarChart3, Layers, FolderOpen,
 } from "lucide-react";
-import { GithubIcon } from "@/components/github-icon";
 
 export default function ReviewBottleneckPage() {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -232,7 +231,7 @@ export default function ReviewBottleneckPage() {
               },
             ].map((item, i) => (
               <div key={i} className="rounded-xl border border-[#1e293b] bg-[#111827] p-6 feature-card">
-                <div className="text-[#10b981] text-2xl mb-3">"</div>
+                <div className="text-[#10b981] text-2xl mb-3">&quot;</div>
                 <p className="text-sm text-[#94a3b8] leading-relaxed mb-4">{item.quote}</p>
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#722ed1] to-[#3b82f6] flex items-center justify-center text-white text-xs font-bold">

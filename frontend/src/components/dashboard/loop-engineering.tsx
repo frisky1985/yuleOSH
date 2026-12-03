@@ -15,7 +15,110 @@ const LOOP_META: Record<number, { color: string; badgeBg: string }> = {
   4: { color: "#a855f7", badgeBg: "rgba(168,85,247,.12)" },
 };
 
-const LOOP_KPIS: Record<number, (m: any) => { v: string; l: string }[]> = {
+// ── API payload types (mirrors src/yuleosh/api/loops.py) ──────────
+
+interface LoopMetrics {
+  total_ci_failures_24h?: number;
+  spec_deltas_generated?: number;
+  traceability_rate_7d?: number;
+  total_field_defects_30d?: number;
+  active_fmea_entries?: number;
+  safety_alerts_active?: number;
+  closure_rate_30d?: number;
+  active_rca_count?: number;
+  open_tickets?: number;
+  total_kg_entries?: number;
+  avg_confidence?: number;
+  needs_review_count?: number;
+}
+
+interface TrendPoint {
+  date?: string;
+  month?: string;
+  ci_failures?: number;
+  kg_traces?: number;
+  spec_deltas?: number;
+  defects?: number;
+  fmea_updates?: number;
+  safety_alerts?: number;
+}
+
+type TrendKey = Exclude<keyof TrendPoint, "date" | "month">;
+
+interface KpiTrendPoint {
+  date?: string;
+  coverage: number;
+}
+
+interface ConfidenceTrendPoint {
+  date?: string;
+  avg_confidence: number;
+}
+
+interface LoopCharts {
+  traceability_7d?: TrendPoint[];
+  monthly_trend?: TrendPoint[];
+  kpi_trend?: KpiTrendPoint[];
+  confidence_trend?: ConfidenceTrendPoint[];
+}
+
+interface LoopEvent {
+  event_type?: string;
+  timestamp?: string;
+  summary?: string;
+}
+
+interface ImpactNode {
+  name?: string;
+  count?: number;
+  severity?: number;
+  rpn?: number;
+  status?: string;
+}
+
+interface ImpactChain {
+  root?: ImpactNode;
+  children?: ImpactNode[];
+}
+
+interface RcaRecord {
+  metric?: string;
+  status?: string;
+}
+
+interface ImprovementTicket {
+  id?: string;
+  status?: string;
+}
+
+interface ConfidenceBucket {
+  range?: string;
+  pct: number;
+  count?: number;
+}
+
+interface LowConfidenceItem {
+  entity?: string;
+  confidence?: number;
+}
+
+interface LoopData {
+  ok?: boolean;
+  loop_id?: number;
+  label?: string;
+  emoji?: string;
+  last_updated?: string;
+  metrics?: LoopMetrics;
+  charts?: LoopCharts;
+  events?: LoopEvent[];
+  impact_chain?: ImpactChain;
+  rca_records?: RcaRecord[];
+  improvement_tickets?: ImprovementTicket[];
+  confidence_buckets?: ConfidenceBucket[];
+  low_confidence_items?: LowConfidenceItem[];
+}
+
+const LOOP_KPIS: Record<number, (m: LoopMetrics) => { v: string; l: string }[]> = {
   1: (m) => [
     { v: String(m.total_ci_failures_24h ?? 0), l: "24h CI失败" },
     { v: String(m.spec_deltas_generated ?? 0), l: "SpecDelta" },
@@ -58,8 +161,8 @@ function GroupedBars({
   data,
   series,
 }: {
-  data: any[];
-  series: { key: string; color: string }[];
+  data: TrendPoint[];
+  series: { key: TrendKey; color: string }[];
 }) {
   if (!data || data.length === 0)
     return <div className="text-[10px] text-[#64748b] py-4 text-center">无趋势数据</div>;
@@ -132,7 +235,7 @@ function LineChart({
   );
 }
 
-function LoopChart({ id, data }: { id: number; data: any }) {
+function LoopChart({ id, data }: { id: number; data: LoopData }) {
   const charts = data.charts || {};
   if (id === 1 && charts.traceability_7d)
     return (
@@ -157,11 +260,11 @@ function LoopChart({ id, data }: { id: number; data: any }) {
       />
     );
   if (id === 3 && charts.kpi_trend)
-    return <LineChart points={charts.kpi_trend.map((d: any) => d.coverage)} color="#22c55e" />;
+    return <LineChart points={charts.kpi_trend.map((d) => d.coverage)} color="#22c55e" />;
   if (id === 4 && charts.confidence_trend)
     return (
       <LineChart
-        points={charts.confidence_trend.map((d: any) => d.avg_confidence)}
+        points={charts.confidence_trend.map((d) => d.avg_confidence)}
         color="#a855f7"
         area
       />
@@ -171,13 +274,13 @@ function LoopChart({ id, data }: { id: number; data: any }) {
 
 // ── Expandable detail ──────────────────────────────────────────────
 
-function LoopDetail({ id, data }: { id: number; data: any }) {
+function LoopDetail({ id, data }: { id: number; data: LoopData }) {
   if (id === 1) {
     const events = data.events || [];
     return (
       <div>
         <div className="text-[11px] font-semibold mb-1.5 text-[#94a3b8]">回溯时间线</div>
-        {events.map((e: any, i: number) => (
+        {events.map((e, i) => (
           <div key={i} className="flex items-start gap-2 py-1 text-[11px]">
             <span
               className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0"
@@ -210,7 +313,7 @@ function LoopDetail({ id, data }: { id: number; data: any }) {
         <div className="text-[11px] text-[#cbd5e1] mb-1">
           {root?.name} <span className="text-[#64748b]">×{root?.count ?? 0}</span>
         </div>
-        {children.map((c: any, i: number) => (
+        {children.map((c, i) => (
           <div
             key={i}
             className="flex items-center justify-between py-1 text-[11px] border-t border-[#1e293b]"
@@ -234,7 +337,7 @@ function LoopDetail({ id, data }: { id: number; data: any }) {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <div className="text-[11px] font-semibold mb-1 text-[#94a3b8]">RCA 记录</div>
-          {rca.map((r: any, i: number) => (
+          {rca.map((r, i) => (
             <div
               key={i}
               className="flex justify-between py-1 text-[11px] border-t border-[#1e293b]"
@@ -246,7 +349,7 @@ function LoopDetail({ id, data }: { id: number; data: any }) {
         </div>
         <div>
           <div className="text-[11px] font-semibold mb-1 text-[#94a3b8]">改进工单</div>
-          {tickets.map((t: any, i: number) => (
+          {tickets.map((t, i) => (
             <div
               key={i}
               className="flex justify-between py-1 text-[11px] border-t border-[#1e293b]"
@@ -266,7 +369,7 @@ function LoopDetail({ id, data }: { id: number; data: any }) {
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <div className="text-[11px] font-semibold mb-1 text-[#94a3b8]">置信度分布</div>
-        {buckets.map((b: any, i: number) => (
+        {buckets.map((b, i) => (
           <div key={i} className="flex items-center gap-2 text-[10px] py-0.5">
             <span className="w-14 text-[#64748b] shrink-0">{b.range}</span>
             <div className="flex-1 h-2 rounded bg-[#1e293b] overflow-hidden">
@@ -281,7 +384,7 @@ function LoopDetail({ id, data }: { id: number; data: any }) {
       </div>
       <div>
         <div className="text-[11px] font-semibold mb-1 text-[#94a3b8]">低分条目</div>
-        {low.slice(0, 5).map((it: any, i: number) => (
+        {low.slice(0, 5).map((it, i) => (
           <div
             key={i}
             className="flex justify-between py-1 text-[11px] border-t border-[#1e293b]"
@@ -306,7 +409,7 @@ function LoopCard({
   onToggle,
 }: {
   id: number;
-  data: any;
+  data: LoopData;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -356,30 +459,35 @@ function LoopCard({
 // ── Section ─────────────────────────────────────────────────────────
 
 export function LoopEngineering() {
-  const [loops, setLoops] = useState<Record<number, any>>({});
+  const [loops, setLoops] = useState<Record<number, LoopData>>({});
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<number | null>(null);
 
-  const loadAll = useCallback(async () => {
-    try {
-      const results = await Promise.allSettled(
-        LOOP_IDS.map((id) =>
-          fetch(`/api/loops/${id}/data`, { credentials: "same-origin" }).then((r) =>
-            r.json()
-          )
+  // setState happens only inside promise callbacks (external async source),
+  // never synchronously in the effect body — keeps the React compiler rule happy
+  // without changing timing or error handling of the initial load.
+  const loadAll = useCallback(() => {
+    Promise.allSettled(
+      LOOP_IDS.map((id) =>
+        fetch(`/api/loops/${id}/data`, { credentials: "same-origin" }).then((r) =>
+          r.json()
         )
-      );
-      const next: Record<number, any> = {};
-      results.forEach((res, i) => {
-        const id = LOOP_IDS[i];
-        if (res.status === "fulfilled" && res.value?.ok) next[id] = res.value;
+      )
+    )
+      .then((results) => {
+        const next: Record<number, LoopData> = {};
+        results.forEach((res, i) => {
+          const id = LOOP_IDS[i];
+          if (res.status === "fulfilled" && res.value?.ok) next[id] = res.value;
+        });
+        setLoops(next);
+      })
+      .catch((e: unknown) => {
+        console.warn("loop load failed", e);
+      })
+      .finally(() => {
+        setLoading(false);
       });
-      setLoops(next);
-    } catch (e) {
-      console.warn("loop load failed", e);
-    } finally {
-      setLoading(false);
-    }
   }, []);
 
   useEffect(() => {

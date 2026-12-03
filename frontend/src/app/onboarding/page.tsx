@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  ArrowRight, ArrowLeft, Check, Sparkles, FileText, Play, Eye,
-  Loader2, Rocket, ChevronRight,
+  ArrowRight, Check, Sparkles, FileText, Play, Eye,
+  Loader2, Rocket,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -85,8 +85,8 @@ export default function OnboardingPage() {
         return;
       }
       setCurrentStep(2);
-    } catch (err: any) {
-      setCreateError(err?.message || "创建项目请求失败");
+    } catch (err: unknown) {
+      setCreateError(err instanceof Error && err.message ? err.message : "创建项目请求失败");
     } finally {
       setLoading(false);
     }
@@ -141,7 +141,7 @@ export default function OnboardingPage() {
     }
   }
 
-  function useTemplate(template: string) {
+  function applyTemplate(template: string) {
     setSpecContent(template);
   }
 
@@ -293,7 +293,7 @@ export default function OnboardingPage() {
             <CardContent className="space-y-4">
               <div className="flex gap-2">
                 <Button
-                  onClick={() => useTemplate(TEMPLATE_SPEC)}
+                  onClick={() => applyTemplate(TEMPLATE_SPEC)}
                   variant="outline"
                   size="sm"
                   className="border-[#1e293b] text-[#94a3b8] text-xs"
@@ -301,7 +301,7 @@ export default function OnboardingPage() {
                   LED 示例
                 </Button>
                 <Button
-                  onClick={() => useTemplate(TEMPLATE_SPEC2)}
+                  onClick={() => applyTemplate(TEMPLATE_SPEC2)}
                   variant="outline"
                   size="sm"
                   className="border-[#1e293b] text-[#94a3b8] text-xs"

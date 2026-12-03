@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { X, Cpu, Loader2 } from "lucide-react";
 
 const PROVIDER_MODELS: Record<string, string[]> = {
@@ -31,15 +31,18 @@ export default function LLMSettingsModal({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  useEffect(() => {
+  // open（或 current）变化时用最新配置回填表单。
+  // 用渲染期校正（对比上一次的同步键）代替 effect 内同步 setState，行为一致。
+  const syncKey = `${open ? "1" : "0"}|${current?.provider ?? ""}|${current?.model ?? ""}`;
+  const [syncedKey, setSyncedKey] = useState<string | null>(null);
+  if (syncKey !== syncedKey) {
+    setSyncedKey(syncKey);
     if (open) {
-      const p = current?.provider || "";
-      const m = current?.model || "";
-      setProvider(p);
-      setModel(m);
+      setProvider(current?.provider || "");
+      setModel(current?.model || "");
       setErr(null);
     }
-  }, [open, current?.provider, current?.model]);
+  }
 
   if (!open) return null;
 
@@ -65,8 +68,12 @@ export default function LLMSettingsModal({
       const data = cfg?.data ?? cfg ?? { provider, model };
       onSaved({ provider: data.provider ?? provider, model: data.model ?? model });
       onClose();
-    } catch (e: any) {
-      setErr(e?.message || "保存失败");
+    } catch (e) {
+      const msg =
+        typeof e === "string"
+          ? e
+          : (e as { message?: string } | null | undefined)?.message || "保存失败";
+      setErr(msg);
     } finally {
       setSaving(false);
     }

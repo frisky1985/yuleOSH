@@ -203,6 +203,7 @@ export function QualityGatesDialog({ open, onOpenChange, projectId }: QualityGat
   }, [projectId]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开弹窗即拉取门禁报告，保持既有「打开即加载」行为；改为渲染期派生需引入异步数据层。
     if (open) load();
   }, [open, load]);
 

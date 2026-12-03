@@ -19,6 +19,7 @@ import { DeleteAccountDialog } from "@/components/account/delete-account-dialog"
 import { RealtimeProvider } from "@/lib/realtime-store";
 import { RealtimeDegradationBanner } from "@/components/dashboard/realtime-degradation-banner";
 import { useDashboardTabPersistence } from "@/lib/sidebar-persistence";
+import { useHasMounted } from "@/lib/desktop-bridge";
 
 interface DashboardShellContextValue {
   activeTab: DashboardTab;
@@ -79,6 +80,10 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
 
   const [persistedTab, setPersistedTab] = useDashboardTabPersistence();
   const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
+  // 从 URL/localStorage 还原 tab。这是对「外部导航状态」的同步：改为渲染期读取会
+  // 造成 SSR/hydration 不一致（dashboard/page 在 SSR 阶段消费 activeTab），
+  // 故保留 effect，仅按规则位置说明豁免同步 setState。
+  /* eslint-disable react-hooks/set-state-in-effect -- 外部导航状态（URL/localStorage）同步，渲染期读取会破坏 hydration */
   useEffect(() => {
     if (typeof window === "undefined") return;
     const urlTab = new URLSearchParams(window.location.search).get("tab");
@@ -90,6 +95,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
+  /* eslint-enable react-hooks/set-state-in-effect */
   // setActiveTab 包装: 同时更新 localStorage
   const setActiveTabPersisted = useCallback(
     (tab: DashboardTab) => {
@@ -100,11 +106,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   );
   // mounted 门控：服务端/静态 HTML 无法预知角色，未确定前不渲染导航，
   // 既避免 hydration mismatch，也避免闪出错误骨架。
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  // 用 useSyncExternalStore（useHasMounted）替代 effect + setState。
+  const mounted = useHasMounted();
 
   // 用户菜单受控 Dialog（决策者专属；工程师视角不挂这套，避免 placeholder 干扰）
   const [accountOpen, setAccountOpen] = useState(false);

@@ -17,7 +17,7 @@
  *
  * 该面板为纯 UI，可在 Dialog 内嵌（决策者视图）或直接作为页面内容（工程师视图）。
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Trash2, Plus, KeyRound, Loader2, ShieldCheck } from "lucide-react";
 
 import { api, type SecretMeta } from "@/lib/api";
@@ -50,6 +50,11 @@ function ts(v: string | null) {
   }
 }
 
+/** 从 unknown 异常中收窄出可展示的错误信息。 */
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : "";
+}
+
 export default function ApiKeysPanel() {
   const [secrets, setSecrets] = useState<SecretMeta[]>([]);
   const [loading, setLoading] = useState(true);
@@ -70,23 +75,29 @@ export default function ApiKeysPanel() {
 
   const kind: ProviderKind = providerMeta(provider).kind;
 
-  const load = async () => {
+  const fetchSecrets = useCallback(async () => {
+    await api.v1.secrets
+      .list()
+      .then((res) => {
+        setSecrets(res.secrets || []);
+      })
+      .catch((e: unknown) => {
+        setErr(errMsg(e) || "加载失败");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, []);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setErr(null);
-    try {
-      const res = await api.v1.secrets.list();
-      setSecrets(res.secrets || []);
-    } catch (e: any) {
-      setErr(e?.message || "加载失败");
-    } finally {
-      setLoading(false);
-    }
-  };
+    await fetchSecrets();
+  }, [fetchSecrets]);
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void fetchSecrets();
+  }, [fetchSecrets]);
 
   const onProviderChange = (p: string) => {
     setProvider(p);
@@ -127,8 +138,8 @@ export default function ApiKeysPanel() {
         for (const w of writes) {
           try {
             await api.v1.secrets.create({ provider, key_name: w.key_name, value: w.value });
-          } catch (e: any) {
-            lastErr = e?.message || "保存失败";
+          } catch (e: unknown) {
+            lastErr = errMsg(e) || "保存失败";
           }
         }
         if (lastErr) throw new Error(lastErr);
@@ -140,8 +151,8 @@ export default function ApiKeysPanel() {
       setApiKey("");
       setSaveErr(null);
       await load();
-    } catch (e: any) {
-      setSaveErr(e?.message || "保存失败");
+    } catch (e: unknown) {
+      setSaveErr(errMsg(e) || "保存失败");
     } finally {
       setSaving(false);
     }
@@ -152,8 +163,8 @@ export default function ApiKeysPanel() {
     try {
       await api.v1.secrets.remove(id);
       setSecrets((s) => s.filter((x) => x.id !== id));
-    } catch (e: any) {
-      setErr(e?.message || "删除失败");
+    } catch (e: unknown) {
+      setErr(errMsg(e) || "删除失败");
     } finally {
       setBusyId(null);
     }

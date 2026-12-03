@@ -3,27 +3,20 @@
 import { apiFetch } from "@/lib/api-fetch";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import Link from "next/link";
 import {
   AlertCircle,
   BarChart3,
-  BookMarked,
   ChevronDown,
   ChevronRight,
-  Cpu,
   FileText,
-  FlaskConical,
   Download,
   Copy,
   Check,
   Info,
-  LayoutDashboard,
   Loader2,
   RefreshCw,
   ScrollText,
   Search,
-  ShieldCheck,
-  Workflow,
 } from "lucide-react";
 // 导航（顶栏/左栏）由 dashboard/layout 统一渲染，页面只提供内容
 
