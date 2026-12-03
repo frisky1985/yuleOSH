@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-03T08:43:35.059Z",
+  "generatedAt": "2026-12-03T08:55:42.123Z",
   "files": {
     "__mocks__/next-link.ts": {
       "errors": 1,
@@ -140,10 +140,6 @@
     },
     "src/components/dashboard/llm-settings-modal.tsx": {
       "errors": 2,
-      "warnings": 0
-    },
-    "src/components/dashboard/loop-engineering.tsx": {
-      "errors": 16,
       "warnings": 0
     },
     "src/components/dashboard/misra-trends-tab.tsx": {
