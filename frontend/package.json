@@ -10,6 +10,8 @@
     "build": "next build && python3 scripts/inject-meta-csp.py",
     "start": "next start",
     "lint": "eslint",
+    "lint:ratchet": "node scripts/lint-ratchet.mjs",
+    "lint:ratchet:update": "node scripts/lint-ratchet.mjs --update",
     "test": "jest --passWithNoTests",
     "test:e2e": "playwright test --config e2e/playwright.config.ts"
   },

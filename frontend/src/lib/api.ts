@@ -69,6 +69,12 @@ export interface SigninResult {
   error?: string;
 }
 
+interface ApiEnvelope<T> {
+  ok?: boolean;
+  data?: T;
+  error?: string;
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -95,7 +101,10 @@ function clearToken() {
 
 function redirectToLogin() {
   if (typeof window !== "undefined") {
-    window.location.href = "/login";
+    // This helper lives outside React (called from the fetch layer after an
+    // unrecoverable 401), so the app-router alternatives are not available.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.assign("/login");
   }
 }
 
@@ -176,7 +185,7 @@ async function request<T>(
   }
 
   // Parse response body
-  let body: any;
+  let body: unknown;
   const contentType = res.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
     body = await res.json();
@@ -186,11 +195,20 @@ async function request<T>(
   }
 
   // Check API v1 ok/error envelope
-  if (body && body.ok === false) {
-    throw new Error(body.error || `API error (${res.status})`);
+  if (body && typeof body === "object" && (body as { ok?: unknown }).ok === false) {
+    const error = (body as { error?: unknown }).error;
+    throw new Error(typeof error === "string" && error ? error : `API error (${res.status})`);
   }
 
   return body as T;
+}
+
+// Unwrap the API v1 `{ ok, data }` envelope, falling back to the raw body
+// when the server does not wrap the response.
+async function requestV1<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const body = await request<ApiEnvelope<T>>(path, options);
+  if (body && body.ok === true) return body.data as T;
+  return body as unknown as T;
 }
 
 // ---------------------------------------------------------------------------
@@ -260,63 +278,42 @@ async function logout(): Promise<void> {
 // API v1 endpoints (under /api/v1/)
 // ---------------------------------------------------------------------------
 
-async function getV1Health(): Promise<any> {
-  const data = await request<any>("/api/v1/health", { method: "GET" });
-  // API v1 wraps in {ok, data}
-  if (data && data.ok === true) {
-    return data.data;
-  }
-  return data;
+async function getV1Health(): Promise<Record<string, unknown>> {
+  return requestV1<Record<string, unknown>>("/api/v1/health", { method: "GET" });
 }
 
 async function getV1Project(name: string): Promise<ProjectDetail> {
-  const data = await request<any>(`/api/v1/project/${encodeURIComponent(name)}`, {
+  return requestV1<ProjectDetail>(`/api/v1/project/${encodeURIComponent(name)}`, {
     method: "GET",
   });
-  if (data && data.ok === true) {
-    return data.data;
-  }
-  return data;
 }
 
 async function getV1Projects(): Promise<{ projects: ProjectDetail[]; count: number }> {
-  const data = await request<any>("/api/v1/project", { method: "GET" });
-  if (data && data.ok === true) {
-    return data.data;
-  }
-  return data;
+  return requestV1<{ projects: ProjectDetail[]; count: number }>("/api/v1/project", {
+    method: "GET",
+  });
 }
 
 async function createV1Project(name: string, description?: string): Promise<ProjectDetail> {
-  const data = await request<any>("/api/v1/project", {
+  return requestV1<ProjectDetail>("/api/v1/project", {
     method: "POST",
     body: JSON.stringify({ name, description: description || "" }),
   });
-  if (data && data.ok === true) {
-    return data.data;
-  }
-  return data;
 }
 
 async function seedDemoProject(
   body?: { name?: string; slug?: string; description?: string }
 ): Promise<ProjectDetail> {
-  const data = await request<any>("/api/v1/project/seed-demo", {
+  return requestV1<ProjectDetail>("/api/v1/project/seed-demo", {
     method: "POST",
     body: JSON.stringify(body || {}),
   });
-  if (data && data.ok === true) {
-    return data.data;
-  }
-  return data;
 }
 
 async function getPipelineStatus(): Promise<{ sessions: PipelineSession[]; count: number }> {
-  const data = await request<any>("/api/v1/pipeline/status", { method: "GET" });
-  if (data && data.ok === true) {
-    return data.data;
-  }
-  return data;
+  return requestV1<{ sessions: PipelineSession[]; count: number }>("/api/v1/pipeline/status", {
+    method: "GET",
+  });
 }
 
 // ── Pipeline 运行控制（重跑 / 续跑 / 选中某几项 / 停止）──
@@ -325,32 +322,41 @@ async function getPipelineSteps(): Promise<{
   steps: { index: number; key: string; agent: string; name: string }[];
   count: number;
 }> {
-  return request<any>("/api/v1/pipeline/steps", { method: "GET" });
+  return request<{
+    steps: { index: number; key: string; agent: string; name: string }[];
+    count: number;
+  }>("/api/v1/pipeline/steps", { method: "GET" });
 }
 
-async function rerunPipeline(projectDir?: string): Promise<any> {
-  return request<any>("/api/v1/pipeline/rerun", {
+async function rerunPipeline(projectDir?: string): Promise<ApiEnvelope<Record<string, unknown>>> {
+  return request<ApiEnvelope<Record<string, unknown>>>("/api/v1/pipeline/rerun", {
     method: "POST",
     body: JSON.stringify(projectDir ? { project_dir: projectDir } : {}),
   });
 }
 
-async function resumePipeline(projectDir?: string): Promise<any> {
-  return request<any>("/api/v1/pipeline/resume", {
+async function resumePipeline(projectDir?: string): Promise<ApiEnvelope<Record<string, unknown>>> {
+  return request<ApiEnvelope<Record<string, unknown>>>("/api/v1/pipeline/resume", {
     method: "POST",
     body: JSON.stringify(projectDir ? { project_dir: projectDir } : {}),
   });
 }
 
-async function retryPipelineStep(stepId: string, projectDir?: string): Promise<any> {
-  return request<any>("/api/v1/pipeline/retry", {
+async function retryPipelineStep(
+  stepId: string,
+  projectDir?: string
+): Promise<ApiEnvelope<Record<string, unknown>>> {
+  return request<ApiEnvelope<Record<string, unknown>>>("/api/v1/pipeline/retry", {
     method: "POST",
     body: JSON.stringify(projectDir ? { step_id: stepId, project_dir: projectDir } : { step_id: stepId }),
   });
 }
 
-async function retryPipelineSteps(stepIds: string[], projectDir?: string): Promise<any> {
-  return request<any>("/api/v1/pipeline/retry", {
+async function retryPipelineSteps(
+  stepIds: string[],
+  projectDir?: string
+): Promise<ApiEnvelope<Record<string, unknown>>> {
+  return request<ApiEnvelope<Record<string, unknown>>>("/api/v1/pipeline/retry", {
     method: "POST",
     body: JSON.stringify(
       projectDir ? { step_ids: stepIds, project_dir: projectDir } : { step_ids: stepIds }
@@ -358,19 +364,15 @@ async function retryPipelineSteps(stepIds: string[], projectDir?: string): Promi
   });
 }
 
-async function stopPipeline(projectDir?: string): Promise<any> {
-  return request<any>("/api/v1/pipeline/stop", {
+async function stopPipeline(projectDir?: string): Promise<ApiEnvelope<Record<string, unknown>>> {
+  return request<ApiEnvelope<Record<string, unknown>>>("/api/v1/pipeline/stop", {
     method: "POST",
     body: JSON.stringify(projectDir ? { project_dir: projectDir } : {}),
   });
 }
 
-async function getV1Stats(): Promise<any> {
-  const data = await request<any>("/api/v1/project/stats", { method: "GET" });
-  if (data && data.ok === true) {
-    return data.data;
-  }
-  return data;
+async function getV1Stats(): Promise<Record<string, unknown>> {
+  return requestV1<Record<string, unknown>>("/api/v1/project/stats", { method: "GET" });
 }
 
 // Stage-4 (2026-09-05): per-project aggregate counters for the
@@ -389,7 +391,7 @@ export interface ProjectStats {
 }
 
 async function getV1ProjectsStats(projectName: string): Promise<ProjectStats> {
-  const data = await request<any>(
+  const data = await request<ApiEnvelope<ProjectStats>>(
     `/api/v1/projects-stats/stats?project=${encodeURIComponent(projectName)}`,
     { method: "GET" },
   );
@@ -406,10 +408,13 @@ async function getV1ProjectsStats(projectName: string): Promise<ProjectStats> {
 }
 
 // v9: per-user usage + org LLM model config (cockpit panel)
-async function getMyUsage(): Promise<any> {
-  const data = await request<any>("/api/v1/me/usage", { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+// Callers consume the envelope (`ok`/`data`), so always return that shape —
+// wrapping a raw (non-enveloped) response as `{ ok: true, data: raw }`.
+async function getMyUsage(): Promise<ApiEnvelope<unknown>> {
+  const data = await request<ApiEnvelope<unknown>>("/api/v1/me/usage", { method: "GET" });
+  // Preserve server envelopes as-is (including ok:false); only wrap raw bodies.
+  if (data && typeof data.ok === "boolean") return data;
+  return { ok: true, data };
 }
 
 // v10: 完整账户信息 / 注销（决策者顶栏用户菜单）
@@ -420,39 +425,47 @@ export interface AccountInfo {
 }
 
 async function getMyAccount(): Promise<AccountInfo> {
-  const data = await request<any>("/api/v1/me/account", { method: "GET" });
-  if (data && data.ok === true) return data.data as AccountInfo;
-  return data;
+  return requestV1<AccountInfo>("/api/v1/me/account", { method: "GET" });
 }
 
 async function deleteMyAccount(payload: {
   confirmation_code: string;
   password: string;
 }): Promise<{ status: string; user_id: number | string; note: string }> {
-  const data = await request<any>("/api/v1/me/account", {
+  return requestV1<{ status: string; user_id: number | string; note: string }>("/api/v1/me/account", {
     method: "DELETE",
     body: JSON.stringify(payload),
   });
-  if (data && data.ok === true) return data.data;
-  return data;
 }
 
-async function getOrgLLMConfig(): Promise<any> {
-  const data = await request<any>("/api/v1/org/llm-config", { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+interface LLMConfig {
+  provider?: string | null;
+  model?: string | null;
+}
+
+// Callers consume both the envelope (`ok`/`data`) and the model fields, so the
+// returned value keeps the envelope shape while remaining assignable to
+// `LLMConfig`.
+type LLMConfigResult = ApiEnvelope<LLMConfig> & LLMConfig;
+
+async function getOrgLLMConfig(): Promise<LLMConfigResult> {
+  const data = await request<LLMConfigResult>("/api/v1/org/llm-config", { method: "GET" });
+  // Preserve server envelopes as-is (including ok:false); only wrap raw bodies.
+  if (data && typeof data.ok === "boolean") return data;
+  return { ok: true, data };
 }
 
 async function updateOrgLLMConfig(payload: {
   provider?: string | null;
   model?: string | null;
-}): Promise<any> {
-  const data = await request<any>("/api/v1/org/llm-config", {
+}): Promise<LLMConfigResult> {
+  const data = await request<LLMConfigResult>("/api/v1/org/llm-config", {
     method: "PUT",
     body: JSON.stringify(payload || {}),
   });
-  if (data && data.ok === true) return data.data;
-  return data;
+  // Preserve server envelopes as-is (including ok:false); only wrap raw bodies.
+  if (data && typeof data.ok === "boolean") return data;
+  return { ok: true, data };
 }
 
 // ── Encrypted provider-secret vault (SEC-PK): API Keys panel ─────────────
@@ -466,9 +479,7 @@ export interface SecretMeta {
 }
 
 async function listSecrets(): Promise<{ secrets: SecretMeta[]; count: number }> {
-  const data = await request<any>("/api/v1/secrets", { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+  return requestV1<{ secrets: SecretMeta[]; count: number }>("/api/v1/secrets", { method: "GET" });
 }
 
 async function createSecret(payload: {
@@ -476,16 +487,14 @@ async function createSecret(payload: {
   key_name: string;
   value: string;
 }): Promise<SecretMeta> {
-  const data = await request<any>("/api/v1/secrets", {
+  return requestV1<SecretMeta>("/api/v1/secrets", {
     method: "POST",
     body: JSON.stringify(payload),
   });
-  if (data && data.ok === true) return data.data;
-  return data;
 }
 
 async function deleteSecret(id: number): Promise<void> {
-  await request<any>(`/api/v1/secrets/${id}`, { method: "DELETE" });
+  await request<unknown>(`/api/v1/secrets/${id}`, { method: "DELETE" });
 }
 
 // ---------------------------------------------------------------------------
@@ -658,18 +667,14 @@ interface CoverageResponse {
 }
 
 async function getDashboardProjects(): Promise<DashboardProjectsResponse> {
-  const data = await request<any>("/api/v1/dashboard/projects", { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+  return requestV1<DashboardProjectsResponse>("/api/v1/dashboard/projects", { method: "GET" });
 }
 
 async function getSWEStatus(projectId?: string): Promise<SWEStatusResponse> {
   const path = projectId
     ? `/api/v1/dashboard/swe-status?project_id=${encodeURIComponent(projectId)}`
     : "/api/v1/dashboard/swe-status";
-  const data = await request<any>(path, { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+  return requestV1<SWEStatusResponse>(path, { method: "GET" });
 }
 
 async function getGapAnalysis(params?: {
@@ -685,9 +690,7 @@ async function getGapAnalysis(params?: {
   if (params?.severity) sp.set("severity", params.severity);
   const qs = sp.toString();
   const path = qs ? `/api/v1/dashboard/gap-analysis?${qs}` : "/api/v1/dashboard/gap-analysis";
-  const data = await request<any>(path, { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+  return requestV1<GapAnalysisResponse>(path, { method: "GET" });
 }
 
 // ── Gap detail / run (per-item analysis & remediation) ────────────────
@@ -755,78 +758,62 @@ interface GapBatchStatus {
 }
 
 async function getGapDetail(gapId: string): Promise<GapDetailResponse> {
-  const data = await request<any>(
+  return requestV1<GapDetailResponse>(
     `/api/v1/dashboard/gap-analysis/${encodeURIComponent(gapId)}`,
     { method: "GET" }
   );
-  if (data && data.ok === true) return data.data;
-  return data;
 }
 
 async function runGap(gapId: string): Promise<GapRunResponse> {
-  const data = await request<any>(
+  return requestV1<GapRunResponse>(
     `/api/v1/dashboard/gap-analysis/${encodeURIComponent(gapId)}/run`,
     { method: "POST", body: JSON.stringify({}) }
   );
-  if (data && data.ok === true) return data.data;
-  return data;
 }
 
 async function getGapRunStatus(
   gapId: string,
   runId: string
 ): Promise<GapRunStatus> {
-  const data = await request<any>(
+  return requestV1<GapRunStatus>(
     `/api/v1/dashboard/gap-analysis/${encodeURIComponent(gapId)}/status?run_id=${encodeURIComponent(runId)}`,
     { method: "GET" }
   );
-  if (data && data.ok === true) return data.data;
-  return data;
 }
 
 async function batchRunGap(ids?: string[]): Promise<{ batch_id: string; total: number; status: string }> {
-  const data = await request<any>(
+  return requestV1<{ batch_id: string; total: number; status: string }>(
     "/api/v1/dashboard/gap-analysis/batch-run",
     { method: "POST", body: JSON.stringify({ ids: ids || [] }) }
   );
-  if (data && data.ok === true) return data.data;
-  return data;
 }
 
 async function getGapBatchStatus(batchId: string): Promise<GapBatchStatus> {
-  const data = await request<any>(
+  return requestV1<GapBatchStatus>(
     `/api/v1/dashboard/gap-analysis/batch/${encodeURIComponent(batchId)}`,
     { method: "GET" }
   );
-  if (data && data.ok === true) return data.data;
-  return data;
 }
 
 async function generateEvidence(projectId?: string): Promise<{ task_id: string; status: string }> {
-  const data = await request<any>("/api/v1/dashboard/evidence/generate", {
+  return requestV1<{ task_id: string; status: string }>("/api/v1/dashboard/evidence/generate", {
     method: "POST",
     body: JSON.stringify({ project_id: projectId || "default" }),
   });
-  if (data && data.ok === true) return data.data;
-  return data;
 }
 
 async function getEvidenceStatus(taskId: string): Promise<EvidenceTask> {
-  const data = await request<any>(
+  return requestV1<EvidenceTask>(
     `/api/v1/dashboard/evidence/status?task_id=${encodeURIComponent(taskId)}`,
     { method: "GET" }
   );
-  if (data && data.ok === true) return data.data;
-  return data;
 }
 
 async function getCoverage(projectId?: string): Promise<CoverageResponse> {
   const path = projectId
     ? `/api/v1/dashboard/coverage?project_id=${encodeURIComponent(projectId)}`
     : "/api/v1/dashboard/coverage";
-  const data = await request<any>(path, { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+  return requestV1<CoverageResponse>(path, { method: "GET" });
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -883,15 +870,11 @@ async function getKBArticles(params?: {
   if (params?.offset) sp.set("offset", String(params.offset));
   const qs = sp.toString();
   const path = qs ? `/api/v1/kb/articles?${qs}` : "/api/v1/kb/articles";
-  const data = await request<any>(path, { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+  return requestV1<KbArticlesResponse>(path, { method: "GET" });
 }
 
 async function getKBArticle(id: number): Promise<KbArticle> {
-  const data = await request<any>(`/api/v1/kb/articles/${id}`, { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+  return requestV1<KbArticle>(`/api/v1/kb/articles/${id}`, { method: "GET" });
 }
 
 async function getFMEAEntries(params?: {
@@ -907,9 +890,7 @@ async function getFMEAEntries(params?: {
   if (params?.offset) sp.set("offset", String(params.offset));
   const qs = sp.toString();
   const path = qs ? `/api/v1/kb/fmea?${qs}` : "/api/v1/kb/fmea";
-  const data = await request<any>(path, { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+  return requestV1<FmeaResponse>(path, { method: "GET" });
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -948,9 +929,7 @@ async function getMISRATrend(projectId?: string): Promise<MisraTrendResponse> {
   const path = projectId
     ? `/api/v1/dashboard/misra-trend?project_id=${encodeURIComponent(projectId)}`
     : "/api/v1/dashboard/misra-trend";
-  const data = await request<any>(path, { method: "GET" });
-  if (data && data.ok === true) return data.data;
-  return data;
+  return requestV1<MisraTrendResponse>(path, { method: "GET" });
 }
 
 // ── LLM health (项⑪ 真实 LLM 链路诊断) ───────────────────────────────
@@ -972,10 +951,9 @@ export interface LLMHealth {
 }
 export async function getLLMHealth(live = false): Promise<LLMHealth> {
   const qs = live ? "?live=1" : "";
-  const data = await request<any>(`/api/v1/dashboard/llm-health${qs}`, {
+  return requestV1<LLMHealth>(`/api/v1/dashboard/llm-health${qs}`, {
     method: "GET",
   });
-  return data && data.ok === true ? data.data : data;
 }
 
 // ── Dashboard v2: overview + ASPICE status ────────────────────────────────
@@ -1029,15 +1007,11 @@ interface ASPICEStatusResponse {
 }
 
 async function getDashboardOverview(): Promise<OverviewResponse> {
-  const data = await request<any>("/api/v1/dashboard-v2/overview", { method: "GET" });
-  if (data && data.ok === true) return data.data as OverviewResponse;
-  return data as OverviewResponse;
+  return requestV1<OverviewResponse>("/api/v1/dashboard-v2/overview", { method: "GET" });
 }
 
 async function getASPICEStatus(): Promise<ASPICEStatusResponse> {
-  const data = await request<any>("/api/v1/dashboard-v2/aspice-status", { method: "GET" });
-  if (data && data.ok === true) return data.data as ASPICEStatusResponse;
-  return data as ASPICEStatusResponse;
+  return requestV1<ASPICEStatusResponse>("/api/v1/dashboard-v2/aspice-status", { method: "GET" });
 }
 
 export {
