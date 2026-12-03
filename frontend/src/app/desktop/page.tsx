@@ -28,6 +28,8 @@ import {
   Filter,
   Copy,
   AlertTriangle,
+  ShieldCheck,
+  Bug,
   ArrowLeft,
   ArrowRight,
   Inbox,
@@ -277,6 +279,14 @@ export default function DesktopWorkspacePage() {
   const [cancelling, setCancelling] = useState(false);
   const [pollProgress, setPollProgress] = useState(0);
   const [pollStage, setPollStage] = useState<string | null>(null);
+  // 头部驾驶舱：运行日志尾行 + 预计剩余时间（ETA）+ 起始时间
+  const [runLogTail, setRunLogTail] = useState<string[]>([]);
+  const [runEta, setRunEta] = useState<number | null>(null);
+  const runStartedRef = useRef<number | null>(null);
+  // 评审角标预筛状态
+  const [reviewInitialFilter, setReviewInitialFilter] = useState<
+    "all" | "unreviewed" | "needs_revision" | "rejected" | "approved"
+  >("all");
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [backendUp, setBackendUp] = useState<boolean | null>(null);
@@ -869,6 +879,9 @@ export default function DesktopWorkspacePage() {
     setCancelling(false);
     setPollProgress(0);
     setPollStage(null);
+    setRunLogTail([]);
+    setRunEta(null);
+    runStartedRef.current = Date.now();
     loggedLogsRef.current = new Set();
     const resumed = Boolean(resumeFrom);
     setChatMessages((m) => [...m, {
@@ -898,6 +911,13 @@ export default function DesktopWorkspacePage() {
           const currentStage = s.stages?.find((st) => st.status === "running");
           setPollStage(currentStage?.name || currentStage?.key || s.current_stage || null);
 
+          // ETA：按已耗时 / 当前进度反推剩余时间（>=5% 才估算，避免早期抖动）
+          if (runStartedRef.current != null && (s.progress ?? 0) >= 5) {
+            const elapsedSec = (Date.now() - runStartedRef.current) / 1000;
+            const remain = Math.round((elapsedSec / (s.progress ?? 1)) * (100 - (s.progress ?? 0)));
+            setRunEta(Number.isFinite(remain) && remain >= 0 ? remain : null);
+          }
+
           // 增量日志：只追加本次运行中尚未展示过的行（最多 3 条/轮询），
           // 比随机抽样更及时，也不会重复刷屏。
           if (s.logs && s.logs.length > 0) {
@@ -905,6 +925,7 @@ export default function DesktopWorkspacePage() {
             const fresh = s.logs.filter((line) => line && !seen.has(line)).slice(-3);
             if (fresh.length > 0) {
               fresh.forEach((line) => seen.add(line));
+              setRunLogTail((prev) => [...prev, ...fresh].slice(-3));
               setChatMessages((m) => [
                 ...m,
                 ...fresh.map((line) => ({
@@ -923,6 +944,9 @@ export default function DesktopWorkspacePage() {
             setRunJobId(null);
             setPollProgress(0);
             setPollStage(null);
+            setRunLogTail([]);
+            setRunEta(null);
+            runStartedRef.current = null;
             // 刷新 runs 列表、产物树和评审标记
             await Promise.all([
               apiFetch<{ tree: TreeNode }>(`/api/v1/desktop/projects/${activeId}/artifacts`)
@@ -967,6 +991,9 @@ export default function DesktopWorkspacePage() {
         setRunJobId(null);
         setPollProgress(0);
         setPollStage(null);
+        setRunLogTail([]);
+        setRunEta(null);
+        runStartedRef.current = null;
       }, 300000);
     } catch (e) {
       setRunning(false);
@@ -974,6 +1001,9 @@ export default function DesktopWorkspacePage() {
       setRunJobId(null);
       setPollProgress(0);
       setPollStage(null);
+      setRunLogTail([]);
+      setRunEta(null);
+      runStartedRef.current = null;
       setChatMessages((m) => [...m, {
         role: "assistant",
         content: `流水线启动失败: ${(e as Error).message}`,
@@ -1186,6 +1216,24 @@ export default function DesktopWorkspacePage() {
   }, [artifactFiles, latestReviews, stalePaths]);
   const gapCount = gapFiles.unreviewed.length + gapFiles.stale.length + openIssues.length;
 
+  // 头部驾驶舱派生数据
+  const overallCoverage = useMemo(
+    () => reviewCoverage(artifactFiles, reviewTones),
+    [artifactFiles, reviewTones],
+  );
+  const coveragePct = overallCoverage.total > 0
+    ? Math.round((overallCoverage.reviewed / overallCoverage.total) * 100)
+    : 0;
+  // 待处理评审：需修改 + 退回 + 过期
+  const reviewAttentionCount =
+    reviewCounts.needs_revision + reviewCounts.rejected + stalePaths.size;
+  const complianceOk = reviewAttentionCount === 0 && openIssues.length === 0;
+  const etaText = runEta != null
+    ? runEta >= 60
+      ? `${Math.floor(runEta / 60)}m${String(runEta % 60).padStart(2, "0")}s`
+      : `${runEta}s`
+    : null;
+
   // 未闭环问题（closed/rejected 之外都算未闭环）
   useEffect(() => {
     if (!activeId) { setOpenIssues([]); return; }
@@ -1317,27 +1365,29 @@ export default function DesktopWorkspacePage() {
           </div>
         </div>
       )}
-      {/* ── Header ─────────────────────────────────────────────────────── */}
-      <header className="flex items-center justify-between px-4 py-3 border-b border-[#1e293b] bg-[#0d111f] shrink-0">
-        <div className="flex items-center gap-3">
-          <span className="text-xl font-black">
+      {/* ── Header（三区驾驶舱：工程快照 / 运行 Stage / 治理角标） ──────── */}
+      <header className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-[#1e293b] bg-gradient-to-b from-[#0f1526] to-[#0d111f] shrink-0">
+        {/* 左区：品牌 + 工程切换 + 工程快照 */}
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="text-lg font-black shrink-0">
             <span className="text-[#10b981]">yule</span>
             <span className="text-[#1677ff]">OSH</span>
-            <span className="text-xs text-[#64748b] ml-2 font-normal">Desktop</span>
+            <span className="text-[10px] text-[#475569] ml-1 font-normal">DESKTOP</span>
           </span>
-          <div className="h-6 w-px bg-[#1e293b]" />
+          <div className="h-5 w-px bg-[#1e293b]" />
           <select
             value={activeId || ""}
             onChange={(e) => setActiveId(e.target.value)}
-            className="bg-[#111827] border border-[#1e293b] rounded-md px-3 py-1.5 text-sm text-[#e2e8f0] focus:outline-none focus:border-[#1677ff]"
+            className="bg-[#111827] border border-[#1e293b] rounded-md px-2.5 py-1 text-xs text-[#e2e8f0] focus:outline-none focus:border-[#1677ff] focus:ring-1 focus:ring-[#1677ff]/30 transition-colors min-w-[130px] max-w-[190px]"
           >
             {projects.length === 0 && <option value="">（无工程）</option>}
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
-          <Button variant="outline" size="sm" onClick={() => setShowNewProject(true)} className="border-[#1e293b] text-[#94a3b8] hover:text-white">
-            <FolderPlus className="w-4 h-4 mr-1" /> 新建
+          <Button variant="outline" size="sm" onClick={() => setShowNewProject(true)}
+            className="border-[#1e293b] text-[#94a3b8] hover:text-white h-7 px-2 text-xs transition-all">
+            <FolderPlus className="w-3.5 h-3.5 mr-1" /> 新建
           </Button>
           <ProjectActionsMenu
             project={activeProject}
@@ -1346,65 +1396,159 @@ export default function DesktopWorkspacePage() {
             onUpdated={handleProjectUpdated}
             onDeleted={handleProjectDeleted}
           />
-        </div>
-        <div className="flex items-center gap-2">
-          {backendUp === false && (
-            <span
-              data-testid="backend-offline"
-              title="Python 后端未就绪，请点击「重试启动」或稍候"
-              className="flex items-center gap-1 rounded-full border border-[#ef4444]/40 bg-[#ef4444]/10 px-2 py-0.5 text-[11px] text-[#f87171]"
+          {/* 工程快照：上次状态 · 覆盖率 · 运行次数（空闲时） */}
+          {activeProject && !running && (
+            <div
+              data-testid="header-snapshot"
+              className="hidden xl:flex items-center gap-1.5 rounded-md border border-[#1e293b] bg-[#0a0e17]/60 px-2 py-1 text-[10px]"
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-[#ef4444]" />
-              后端离线
-            </span>
-          )}
-          <SyncStatusChip status={syncStatus} onSync={handleSync} disabled={!activeId || syncing} />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleSync}
-            disabled={!activeId || syncing}
-            className="border-[#1e293b] text-[#94a3b8] hover:text-white"
-          >
-            {syncing ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <UploadCloud className="w-4 h-4 mr-1" />}
-            同步云端
-          </Button>
-          <button
-            type="button"
-            onClick={() => setShowPalette(true)}
-            data-testid="palette-trigger"
-            aria-label="命令面板"
-            title="命令面板 (Ctrl+K)"
-            className="rounded-md border border-[#1e293b] p-1.5 text-[#94a3b8] transition-colors hover:text-white"
-          >
-            <Search className="h-4 w-4" />
-          </button>
-          <GovernanceMenu disabled={!activeId} onSelect={handleGovernanceSelect} />
-          <Button size="sm" onClick={() => handleRunPipeline()} disabled={!activeId || running}
-            className="bg-gradient-to-r from-[#722ed1] to-[#1677ff] text-white">
-            {running ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Play className="w-4 h-4 mr-1" />}
-            运行流水线
-          </Button>
-          {running && (
-            <div className="flex items-center gap-2 min-w-[180px]">
-              <div className="h-1.5 w-24 bg-[#1e293b] rounded-full overflow-hidden">
-                <div className="h-full bg-gradient-to-r from-[#722ed1] to-[#1677ff] transition-all duration-500"
-                  style={{ width: `${pollProgress}%` }} />
-              </div>
-              <span className="text-xs text-[#f59e0b] tabular-nums">
-                {pollProgress}% {pollStage ? `· ${pollStage}` : ""}
+              <span className={`inline-flex items-center gap-1 font-medium ${
+                activeProject.last_pipeline_status === "passed" ? "text-[#10b981]"
+                  : activeProject.last_pipeline_status === "failed" ? "text-[#ef4444]"
+                  : "text-[#64748b]"
+              }`}>
+                {activeProject.last_pipeline_status === "passed" ? <CheckCircle2 className="w-3 h-3" />
+                  : activeProject.last_pipeline_status === "failed" ? <XCircle className="w-3 h-3" />
+                  : <Clock className="w-3 h-3" />}
+                {activeProject.last_pipeline_status === "passed" ? "通过"
+                  : activeProject.last_pipeline_status === "failed" ? "失败"
+                  : "未运行"}
               </span>
+              <span className="text-[#334155]">·</span>
+              <span className="text-[#94a3b8]">覆盖率 {coveragePct}%</span>
+              <span className="text-[#334155]">·</span>
+              <span className="text-[#94a3b8]">运行 {activeProject.pipeline_runs || 0}</span>
+            </div>
+          )}
+        </div>
+
+        {/* 中区：运行 Stage 看板（阶段名 + 进度 + ETA + 日志尾行） */}
+        <div className="flex items-center justify-center flex-1 min-w-0">
+          {running && (
+            <div
+              data-testid="header-stage-board"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#722ed1]/30 bg-[#722ed1]/10 w-full min-w-[280px] max-w-[440px]"
+            >
+              <Loader2 className="w-4 h-4 text-[#a78bfa] animate-spin shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span data-testid="header-stage-name" className="text-[#c4b5fd] font-medium truncate">
+                    {pollStage || "运行中"}
+                  </span>
+                  <span className="text-[#94a3b8] tabular-nums shrink-0">
+                    {pollProgress}%{etaText ? ` · ETA ${etaText}` : ""}
+                  </span>
+                </div>
+                <div className="h-1 w-full bg-[#1e293b] rounded-full overflow-hidden mt-1">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#722ed1] to-[#1677ff] transition-all duration-500"
+                    style={{ width: `${pollProgress}%` }}
+                  />
+                </div>
+                {runLogTail.length > 0 && (
+                  <div data-testid="header-log-tail" className="mt-1 font-mono text-[9px] text-[#64748b] truncate">
+                    {runLogTail[runLogTail.length - 1]}
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 data-testid="cancel-run"
                 onClick={() => void handleCancelPipeline()}
                 disabled={cancelling || !runJobId}
                 title="取消运行（在当前阶段结束后停止）"
-                className="rounded border border-[#7f1d1d] px-1.5 py-0.5 text-[11px] text-[#f87171] transition-colors hover:bg-[#7f1d1d]/30 disabled:opacity-50"
+                className="rounded border border-[#7f1d1d] px-1.5 py-0.5 text-[11px] text-[#f87171] transition-colors hover:bg-[#7f1d1d]/30 disabled:opacity-50 shrink-0"
               >
                 {cancelling ? "取消中…" : "取消"}
               </button>
             </div>
+          )}
+        </div>
+
+        {/* 右区：治理角标 + 工具 + 运行 */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {backendUp === false && (
+            <span
+              data-testid="backend-offline"
+              title="Python 后端未就绪，请点击「重试启动」或稍候"
+              className="flex items-center gap-1 rounded-full border border-[#ef4444]/40 bg-[#ef4444]/10 px-2 py-0.5 text-[10px] text-[#f87171]"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[#ef4444] animate-pulse" />
+              离线
+            </span>
+          )}
+
+          {/* 治理角标：评审 / 问题 / 合规 */}
+          <button
+            type="button"
+            data-testid="badge-reviews"
+            onClick={() => {
+              setReviewInitialFilter(reviewAttentionCount > 0 ? "needs_revision" : "all");
+              setShowReviews(true);
+            }}
+            disabled={!activeId}
+            title={`待处理评审 ${reviewAttentionCount} 个（需修改 / 退回 / 过期）`}
+            className="flex items-center gap-1 rounded-md border border-[#1e293b] bg-[#0a0e17]/60 px-2 py-1 text-[11px] text-[#94a3b8] hover:text-white hover:border-[#334155] disabled:opacity-40 transition-colors"
+          >
+            <FileText className="w-3.5 h-3.5 text-[#722ed1]" />
+            <span className="tabular-nums">{reviewAttentionCount}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="badge-issues"
+            onClick={() => setShowIssues(true)}
+            disabled={!activeId}
+            title={`未闭环问题 ${openIssues.length} 个`}
+            className="flex items-center gap-1 rounded-md border border-[#1e293b] bg-[#0a0e17]/60 px-2 py-1 text-[11px] text-[#94a3b8] hover:text-white hover:border-[#334155] disabled:opacity-40 transition-colors"
+          >
+            <Bug className="w-3.5 h-3.5 text-[#faad14]" />
+            <span className="tabular-nums">{openIssues.length}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="badge-compliance"
+            onClick={() => setShowCompliance(true)}
+            disabled={!activeId}
+            title={complianceOk ? "合规状态良好，点击查看详情" : "存在待处理项，点击查看合规详情"}
+            className="flex items-center gap-1 rounded-md border border-[#1e293b] bg-[#0a0e17]/60 px-2 py-1 text-[11px] text-[#94a3b8] hover:text-white hover:border-[#334155] disabled:opacity-40 transition-colors"
+          >
+            <ShieldCheck className={`w-3.5 h-3.5 ${complianceOk ? "text-[#10b981]" : "text-[#faad14]"}`} />
+            合规
+          </button>
+
+          <div className="h-5 w-px bg-[#1e293b] mx-0.5" />
+
+          <SyncStatusChip status={syncStatus} onSync={handleSync} disabled={!activeId || syncing} />
+          <button
+            type="button"
+            onClick={handleSync}
+            disabled={!activeId || syncing}
+            title={syncing ? "同步中…" : "同步云端"}
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-[#1e293b] text-[#94a3b8] hover:text-white hover:border-[#334155] disabled:opacity-40 transition-colors"
+          >
+            {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowPalette(true)}
+            data-testid="palette-trigger"
+            aria-label="命令面板"
+            title="命令面板 (Ctrl+K)"
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-[#1e293b] text-[#94a3b8] hover:text-white hover:border-[#334155] transition-colors"
+          >
+            <Search className="h-3.5 w-3.5" />
+          </button>
+          <GovernanceMenu disabled={!activeId} onSelect={handleGovernanceSelect} />
+          {!running && (
+            <Button
+              size="sm"
+              onClick={() => handleRunPipeline()}
+              disabled={!activeId}
+              className="bg-gradient-to-r from-[#722ed1] to-[#1677ff] text-white h-8 px-3.5 font-medium shadow-lg shadow-[#722ed1]/20 hover:shadow-[#722ed1]/30 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-40 disabled:hover:scale-100 disabled:shadow-none"
+            >
+              <Play className="w-3.5 h-3.5 mr-1 fill-current" />
+              运行流水线
+            </Button>
           )}
         </div>
       </header>
@@ -2239,6 +2383,7 @@ export default function DesktopWorkspacePage() {
         open={showReviews}
         onOpenChange={setShowReviews}
         projectId={activeId}
+        initialStatusFilter={reviewInitialFilter}
       />
 
       {/* ── 用户区 Dialog（与 dashboard 共用） ────────────────────────── */}
