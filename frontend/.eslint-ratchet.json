@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-03T11:17:09.167Z",
+  "generatedAt": "2026-12-03T11:19:32.880Z",
   "files": {
     "__mocks__/next-link.ts": {
       "errors": 1,
@@ -33,10 +33,6 @@
     "src/app/dashboard/projects/[id]/page.tsx": {
       "errors": 0,
       "warnings": 1
-    },
-    "src/app/dashboard/requirements/page.tsx": {
-      "errors": 0,
-      "warnings": 7
     },
     "src/app/dashboard/roles/page.tsx": {
       "errors": 1,
