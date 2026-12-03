@@ -39,6 +39,8 @@ import {
   LogOut,
   LogIn,
   UserRound,
+  LayoutDashboard,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -241,7 +243,12 @@ export default function DesktopWorkspacePage() {
   const historyRef = useRef<{ list: string[]; index: number }>({ list: [], index: -1 });
   const goHistoryRef = useRef<(delta: number) => void>(() => {});
   // 证据缺口收件箱
-  const [showGaps, setShowGaps] = useState(false);
+  const [sidebarTab, setSidebarTab] = useState<"files" | "board" | "gaps">("files");
+  const [reviewInitialFilter, setReviewInitialFilter] = useState<"all" | "unreviewed" | "approved" | "rejected" | "needs_revision">("all");
+  const [lastLogLine, setLastLogLine] = useState("");
+  const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
+  const [complianceGaps, setComplianceGaps] = useState(0);
+  const [gapsRefresh, setGapsRefresh] = useState(0);
   const [openIssues, setOpenIssues] = useState<Array<{
     id: string; title: string; status: string; severity?: string;
   }>>([]);
@@ -870,6 +877,9 @@ export default function DesktopWorkspacePage() {
     setPollProgress(0);
     setPollStage(null);
     loggedLogsRef.current = new Set();
+    setSidebarTab("board");
+    setLastLogLine("");
+    setRunStartedAt(Date.now());
     const resumed = Boolean(resumeFrom);
     setChatMessages((m) => [...m, {
       role: "assistant",
@@ -905,6 +915,7 @@ export default function DesktopWorkspacePage() {
             const fresh = s.logs.filter((line) => line && !seen.has(line)).slice(-3);
             if (fresh.length > 0) {
               fresh.forEach((line) => seen.add(line));
+              setLastLogLine(fresh[fresh.length - 1] || "");
               setChatMessages((m) => [
                 ...m,
                 ...fresh.map((line) => ({
@@ -1059,7 +1070,7 @@ export default function DesktopWorkspacePage() {
     if (action === "run-pipeline") void handleRunPipeline();
     if (action === "cancel-run") void handleCancelPipeline();
     if (action === "sync") handleSync();
-    if (action === "open-gaps") setShowGaps(true);
+    if (action === "open-gaps") setSidebarTab("gaps");
     if (action === "copy-path") void copySelectedPath();
     if (action === "toggle-notifications") {
       setNotificationsOn((v) => {
@@ -1184,7 +1195,81 @@ export default function DesktopWorkspacePage() {
       stale: Array.from(stalePaths),
     };
   }, [artifactFiles, latestReviews, stalePaths]);
-  const gapCount = gapFiles.unreviewed.length + gapFiles.stale.length + openIssues.length;
+  // 证据缺口：过期评审 > 待修订/已拒绝 > 未评审 > 未闭环问题
+  const gapsData = useMemo(() => {
+    const stale = new Set(gapFiles.stale);
+    const revision = artifactFiles.filter((p) => {
+      if (stale.has(p)) return false;
+      const status = latestReviews.get(p)?.status;
+      return status === "needs_revision" || status === "rejected";
+    });
+    return { stale: gapFiles.stale, revision, unreviewed: gapFiles.unreviewed };
+  }, [artifactFiles, latestReviews, gapFiles]);
+  const gapCount = gapsData.unreviewed.length + gapsData.stale.length + gapsData.revision.length + openIssues.length;
+
+  // 从缺口/看板定位产物：切回文件视角 + 套用筛选 + 打开文件（自动展开所属分区）
+  const locateArtifact = (path: string, filter: ReviewFilter = "all") => {
+    setSidebarTab("files");
+    setReviewFilter(filter);
+    void handleSelectFile(path);
+  };
+
+  // 看板视角：五大分区的产物就绪度
+  const boardSections = buildSections(tree).map((sec) => {
+    const all = flattenFiles(sec);
+    const coverage = reviewCoverage(all, reviewTones);
+    return {
+      sec,
+      total: all.length,
+      reviewed: coverage.reviewed,
+      percent: all.length ? Math.round((coverage.reviewed / all.length) * 100) : 0,
+      first: all[0] || null,
+    };
+  });
+
+  // 合规缺口角标：非 pass 的 best practice 数量
+  useEffect(() => {
+    if (!activeId) { setComplianceGaps(0); return; }
+    let alive = true;
+    apiFetch<{ summary: { bp_summary?: { total: number; passed: number } } }>(
+      `/api/v1/desktop/projects/${activeId}/compliance`,
+    )
+      .then((r) => {
+        if (!alive) return;
+        const bp = r.summary?.bp_summary;
+        setComplianceGaps(bp ? Math.max(0, bp.total - bp.passed) : 0);
+      })
+      .catch(() => { if (alive) setComplianceGaps(0); });
+    return () => { alive = false; };
+  }, [activeId, showCompliance, running]);
+
+  // Header 驾驶舱：工程快照（左侧）
+  const headerStats = {
+    lastState: running ? "running" : (activeProject?.last_pipeline_status || "idle"),
+    runs: activeProject?.pipeline_runs ?? runs.length,
+    reviewed: reviewedTotal,
+    total: artifactFiles.length,
+    coverage: artifactFiles.length ? Math.round((reviewedTotal / artifactFiles.length) * 100) : 0,
+  };
+  const headerStateMeta: Record<string, { label: string; cls: string }> = {
+    running: { label: "运行中", cls: "text-[#93c5fd]" },
+    passed: { label: "上次通过", cls: "text-[#34d399]" },
+    failed: { label: "上次失败", cls: "text-[#f87171]" },
+    cancelled: { label: "上次取消", cls: "text-[#fbbf24]" },
+    idle: { label: "未运行", cls: "text-[#64748b]" },
+  };
+  const headerState = headerStateMeta[headerStats.lastState] || { label: headerStats.lastState, cls: "text-[#94a3b8]" };
+
+  // 预计剩余时间：进度 <10% 时不做估计，避免误导
+  const etaText = (() => {
+    if (!running || !runStartedAt || pollProgress < 10) return "";
+    const elapsed = (Date.now() - runStartedAt) / 1000;
+    const remaining = Math.max(0, Math.round((elapsed / pollProgress) * (100 - pollProgress)));
+    if (remaining >= 3600) return `约 ${Math.floor(remaining / 3600)}h${Math.round((remaining % 3600) / 60)}m`;
+    if (remaining >= 60) return `约 ${Math.round(remaining / 60)}m`;
+    return `约 ${remaining}s`;
+  })();
+  const logTail = lastLogLine.length > 90 ? `${lastLogLine.slice(0, 90)}…` : lastLogLine;
 
   // 未闭环问题（closed/rejected 之外都算未闭环）
   useEffect(() => {
@@ -1199,7 +1284,12 @@ export default function DesktopWorkspacePage() {
       })
       .catch(() => { if (alive) setOpenIssues([]); });
     return () => { alive = false; };
-  }, [activeId, showGaps, showIssues]);
+  }, [activeId, sidebarTab, showIssues, gapsRefresh]);
+
+  // 缺口视角激活或手动刷新时，同步最新评审结论
+  useEffect(() => {
+    if (sidebarTab === "gaps") loadReviews();
+  }, [sidebarTab, gapsRefresh, loadReviews]);
 
   // 托盘：最近工程 + 运行状态
   useEffect(() => {
@@ -1346,8 +1436,101 @@ export default function DesktopWorkspacePage() {
             onUpdated={handleProjectUpdated}
             onDeleted={handleProjectDeleted}
           />
+          {/* 驾驶舱 · 工程快照 */}
+          <div
+            data-testid="header-snapshot"
+            className="hidden md:flex items-center gap-3 rounded-md border border-[#1e293b] bg-[#111827] px-2.5 py-1 text-[11px]"
+            title="当前工程的运行与评审概览"
+          >
+            <span className={`flex items-center gap-1 ${headerState.cls}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${running ? "bg-[#60a5fa] animate-pulse" : "bg-current"}`} />
+              {headerState.label}
+            </span>
+            <span className="text-[#64748b]" title={`已评审 ${headerStats.reviewed} / ${headerStats.total} 个产物`}>
+              覆盖率 <span className="tabular-nums text-[#94a3b8]">{headerStats.coverage}%</span>
+            </span>
+            <span className="text-[#64748b]">
+              运行 <span className="tabular-nums text-[#94a3b8]">{headerStats.runs}</span> 次
+            </span>
+          </div>
         </div>
+
+        {/* 驾驶舱 · 运行 Stage 看板 */}
+        <div
+          data-testid="header-stage-board"
+          className="hidden xl:flex min-w-0 flex-1 items-center gap-2 px-4"
+          title={running ? "流水线实时阶段与日志" : "当前没有运行中的流水线"}
+        >
+          {running ? (
+            <>
+              <span className="flex shrink-0 items-center gap-1 rounded border border-[#1677ff]/40 bg-[#1677ff]/10 px-2 py-0.5 text-[11px] text-[#93c5fd]">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {pollStage || "准备中"}
+              </span>
+              <div className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-[#1e293b]">
+                <div
+                  className="h-full bg-gradient-to-r from-[#722ed1] to-[#1677ff] transition-all duration-500"
+                  style={{ width: `${pollProgress}%` }}
+                />
+              </div>
+              <span className="shrink-0 text-[11px] tabular-nums text-[#94a3b8]">{pollProgress}%</span>
+              {etaText && (
+                <span className="flex shrink-0 items-center gap-1 text-[11px] text-[#64748b]">
+                  <Clock className="h-3 w-3" />{etaText}
+                </span>
+              )}
+              {logTail && (
+                <span data-testid="header-log-tail" className="min-w-0 flex-1 truncate font-mono text-[10px] text-[#475569]" title={lastLogLine}>
+                  {logTail}
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="text-[11px] text-[#475569]">
+              空闲 · {activeId ? "点击「运行流水线」开始构建" : "请先选择工程"}
+            </span>
+          )}
+        </div>
+
         <div className="flex items-center gap-2">
+          {/* 驾驶舱 · 治理角标 */}
+          <div className="hidden lg:flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="badge-reviews"
+              onClick={() => { setReviewInitialFilter(stalePaths.size > 0 || gapsData.revision.length > 0 ? "needs_revision" : "all"); setShowReviews(true); }}
+              title="打开评审中心（有待修订/过期时自动预筛）"
+              className="flex items-center gap-1 rounded-full border border-[#1e293b] px-2 py-0.5 text-[11px] text-[#94a3b8] hover:text-white"
+            >
+              <CheckCircle2 className="h-3 w-3" />
+              评审
+              <span className={`tabular-nums ${gapsData.revision.length + stalePaths.size > 0 ? "text-[#fbbf24]" : "text-[#64748b]"}`}>
+                {gapsData.revision.length + stalePaths.size}
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="badge-issues"
+              onClick={() => setShowIssues(true)}
+              title="未闭环问题"
+              className="flex items-center gap-1 rounded-full border border-[#1e293b] px-2 py-0.5 text-[11px] text-[#94a3b8] hover:text-white"
+            >
+              <AlertTriangle className="h-3 w-3" />
+              问题
+              <span className={`tabular-nums ${openIssues.length > 0 ? "text-[#f87171]" : "text-[#64748b]"}`}>{openIssues.length}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="badge-compliance"
+              onClick={() => setShowCompliance(true)}
+              title="合规缺口（未通过的 best practice）"
+              className="flex items-center gap-1 rounded-full border border-[#1e293b] px-2 py-0.5 text-[11px] text-[#94a3b8] hover:text-white"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              合规
+              <span className={`tabular-nums ${complianceGaps > 0 ? "text-[#fbbf24]" : "text-[#64748b]"}`}>{complianceGaps}</span>
+            </button>
+          </div>
           {backendUp === false && (
             <span
               data-testid="backend-offline"
@@ -1463,6 +1646,34 @@ export default function DesktopWorkspacePage() {
       <div className="flex flex-1 overflow-hidden">
         {/* Left: 5-section artifact tree */}
         <aside className="w-64 border-r border-[#1e293b] bg-[#0d111f] overflow-y-auto shrink-0 flex flex-col">
+          {/* 三视角切换：文件 / 看板 / 缺口 */}
+          <div className="flex shrink-0 items-center gap-1 border-b border-[#1e293b] px-2 py-1.5" role="tablist" aria-label="侧边栏视角">
+            {([
+              { key: "files", label: "文件", icon: Folder },
+              { key: "board", label: "看板", icon: LayoutDashboard },
+              { key: "gaps", label: "缺口", icon: Inbox },
+            ] as const).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === tab.key}
+                data-testid={`sidebar-tab-${tab.key}`}
+                onClick={() => setSidebarTab(tab.key)}
+                className={`flex flex-1 items-center justify-center gap-1 rounded px-1.5 py-1 text-[11px] transition-colors ${
+                  sidebarTab === tab.key ? "bg-[#1e293b] text-white" : "text-[#64748b] hover:bg-[#1e293b]/60 hover:text-white"
+                }`}
+              >
+                <tab.icon className="h-3 w-3" />
+                {tab.label}
+                {tab.key === "gaps" && gapCount > 0 && (
+                  <span className="rounded-full bg-[#7c2d12] px-1 text-[10px] tabular-nums text-[#fdba74]">{gapCount}</span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <div className={sidebarTab === "files" ? "contents" : "hidden"}>
           <div className="px-3 py-2 text-xs font-semibold text-[#64748b] uppercase tracking-wider flex items-center justify-between shrink-0">
             <span>产出物分区</span>
             <button onClick={() => activeId && apiFetch<{ tree: TreeNode }>(`/api/v1/desktop/projects/${activeId}/artifacts`).then(d => setTree(d.tree))}
@@ -1536,96 +1747,6 @@ export default function DesktopWorkspacePage() {
                 )}
               </div>
             )}
-            {/* 证据缺口收件箱：未评审 / 过期评审 / 未闭环问题 */}
-            <div className="pt-0.5">
-              <button
-                type="button"
-                data-testid="gap-inbox-toggle"
-                onClick={() => setShowGaps((v) => !v)}
-                className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-[11px] text-[#94a3b8] hover:bg-[#1e293b]"
-                title="聚合未评审、过期评审与未闭环问题"
-              >
-                <Inbox className="h-3 w-3" />
-                证据缺口
-                <span
-                  className={`ml-auto rounded-full px-1.5 text-[10px] tabular-nums ${
-                    gapCount > 0 ? "bg-[#7c2d12] text-[#fdba74]" : "bg-[#1e293b] text-[#64748b]"
-                  }`}
-                >
-                  {gapCount}
-                </span>
-              </button>
-              {showGaps && (
-                <div
-                  data-testid="gap-inbox"
-                  className="mt-1 max-h-56 overflow-y-auto rounded border border-[#1e293b] bg-[#111827] py-1"
-                >
-                  {gapCount === 0 && (
-                    <div className="px-2 py-1.5 text-[10px] text-[#64748b]">暂无缺口，评审与问题均已闭环。</div>
-                  )}
-                  {gapFiles.unreviewed.length > 0 && (
-                    <div className="px-2 py-1 text-[10px] text-[#64748b]">
-                      未评审 <span className="tabular-nums">{gapFiles.unreviewed.length}</span>
-                    </div>
-                  )}
-                  {gapFiles.unreviewed.slice(0, 8).map((p) => (
-                    <button
-                      key={`unrev-${p}`}
-                      type="button"
-                      data-testid={`gap-unreviewed-${p}`}
-                      onClick={() => {
-                        setShowGaps(false);
-                        setReviewFilter("unreviewed");
-                        void handleSelectFile(p);
-                      }}
-                      className="block w-full truncate px-2 py-0.5 text-left font-mono text-[10px] text-[#93c5fd] hover:bg-[#1e293b]/60"
-                      title={p}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                  {gapFiles.stale.length > 0 && (
-                    <div className="px-2 py-1 text-[10px] text-[#f59e0b]">
-                      过期评审 <span className="tabular-nums">{gapFiles.stale.length}</span>
-                    </div>
-                  )}
-                  {gapFiles.stale.slice(0, 8).map((p) => (
-                    <button
-                      key={`stale-${p}`}
-                      type="button"
-                      data-testid={`gap-stale-${p}`}
-                      onClick={() => {
-                        setShowGaps(false);
-                        setReviewFilter("needs_revision");
-                        void handleSelectFile(p);
-                      }}
-                      className="block w-full truncate px-2 py-0.5 text-left font-mono text-[10px] text-[#fbbf24] hover:bg-[#1e293b]/60"
-                      title={p}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                  {openIssues.length > 0 && (
-                    <div className="px-2 py-1 text-[10px] text-[#f87171]">
-                      未闭环问题 <span className="tabular-nums">{openIssues.length}</span>
-                    </div>
-                  )}
-                  {openIssues.slice(0, 6).map((issue) => (
-                    <button
-                      key={`issue-${issue.id}`}
-                      type="button"
-                      data-testid={`gap-issue-${issue.id}`}
-                      onClick={() => { setShowGaps(false); setShowIssues(true); }}
-                      className="block w-full truncate px-2 py-0.5 text-left text-[10px] text-[#fca5a5] hover:bg-[#1e293b]/60"
-                      title={`${issue.title}（${issue.status}）`}
-                    >
-                      {issue.title}
-                      <span className="ml-1 text-[#64748b]">{issue.status}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
             {searchResults.length > 0 && (
               <div
                 data-testid="artifact-search-results"
@@ -1774,6 +1895,165 @@ export default function DesktopWorkspacePage() {
               </ul>
             )}
           </div>
+          </div>
+
+          {/* 看板视角：当前运行 + 分区产物就绪度 */}
+          {sidebarTab === "board" && (
+            <div data-testid="sidebar-board" className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+              <div className="rounded-lg border border-[#1e293b] bg-[#111827] p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-[#94a3b8]">当前运行</span>
+                  <span className={headerState.cls}>{headerState.label}</span>
+                </div>
+                {running ? (
+                  <div className="mt-2 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] text-[#93c5fd]">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      {pollStage || "准备中"}
+                      {etaText && <span className="ml-auto text-[#64748b]">{etaText}</span>}
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[#1e293b]">
+                      <div className="h-full bg-gradient-to-r from-[#722ed1] to-[#1677ff] transition-all duration-500" style={{ width: `${pollProgress}%` }} />
+                    </div>
+                    {logTail && <div className="truncate font-mono text-[10px] text-[#475569]" title={lastLogLine}>{logTail}</div>}
+                    <button
+                      type="button"
+                      onClick={() => void handleCancelPipeline()}
+                      disabled={cancelling || !runJobId}
+                      className="w-full rounded border border-[#7f1d1d] px-2 py-1 text-[11px] text-[#f87171] hover:bg-[#7f1d1d]/30 disabled:opacity-50"
+                    >
+                      {cancelling ? "取消中…" : "取消运行"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-2 space-y-2">
+                    <p className="text-[11px] leading-relaxed text-[#64748b]">
+                      {activeId ? "空闲中。运行后会在这里展示阶段、进度、日志与产物就绪度。" : "请先选择工程。"}
+                    </p>
+                    <Button size="sm" onClick={() => handleRunPipeline()} disabled={!activeId || running}
+                      className="w-full bg-gradient-to-r from-[#722ed1] to-[#1677ff] text-white">
+                      <Play className="w-3.5 h-3.5 mr-1" /> 运行流水线
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">分区产物就绪度</div>
+                <div className="space-y-1">
+                  {boardSections.map(({ sec, total, reviewed, percent, first }) => {
+                    const meta = sectionMeta(sec.name);
+                    const Icon = meta.icon;
+                    return (
+                      <button
+                        key={sec.name}
+                        type="button"
+                        data-testid={`board-section-${sec.name}`}
+                        disabled={!first}
+                        onClick={() => first && locateArtifact(first)}
+                        title={first ? `打开 ${first}` : "该分区暂无产物"}
+                        className="w-full rounded-md border border-[#1e293b] bg-[#111827] px-2 py-1.5 text-left hover:border-[#334155] disabled:opacity-50"
+                      >
+                        <span className="flex items-center gap-1.5 text-[11px] text-[#94a3b8]">
+                          <Icon className="h-3 w-3 shrink-0" />
+                          <span className="flex-1 truncate">{meta.label}</span>
+                          <span className="tabular-nums text-[#64748b]">{total} 个</span>
+                        </span>
+                        <span className="mt-1 flex items-center gap-1.5">
+                          <span className="h-1 flex-1 overflow-hidden rounded-full bg-[#1e293b]">
+                            <span className="block h-full bg-[#10b981]" style={{ width: `${percent}%` }} />
+                          </span>
+                          <span className="text-[10px] tabular-nums text-[#64748b]">{reviewed}/{total} · {percent}%</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {runs.length > 0 && (
+                <div>
+                  <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">最近运行</div>
+                  <ul className="space-y-0.5">
+                    {runs.slice(0, 5).map((r) => (
+                      <li key={r.job_id}>
+                        <button type="button" onClick={() => setRunDetailJob(r.job_id)}
+                          className="flex w-full items-center gap-2 rounded px-1 py-1 text-left text-[11px] text-[#94a3b8] hover:bg-[#1e293b]/60">
+                          {r.status === "passed" ? <CheckCircle2 className="w-3 h-3 text-[#10b981]" />
+                            : r.status === "failed" ? <XCircle className="w-3 h-3 text-[#ef4444]" />
+                            : <Clock className="w-3 h-3 text-[#f59e0b]" />}
+                          <span className="truncate">{r.job_id.slice(0, 10)}</span>
+                          <span className="ml-auto text-[#475569]">{timeAgo(r.completed_at || r.started_at)}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 缺口视角：按优先级分组的证据缺口，点击即定位 */}
+          {sidebarTab === "gaps" && (
+            <div data-testid="sidebar-gaps" className="flex-1 overflow-y-auto px-3 py-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">证据缺口 {gapCount}</span>
+                <button type="button" data-testid="gaps-refresh" onClick={() => setGapsRefresh((v) => v + 1)}
+                  className="text-[#64748b] hover:text-white" title="刷新缺口">
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {gapCount === 0 && (
+                <div className="rounded border border-[#10b981]/30 bg-[#10b981]/5 px-2 py-3 text-center text-[11px] text-[#34d399]">
+                  评审与问题均已闭环
+                </div>
+              )}
+              {([
+                { key: "stale", title: "过期评审", hint: "文件在评审后被修改", items: gapsData.stale, filter: "needs_revision" as ReviewFilter, cls: "text-[#fbbf24]" },
+                { key: "revision", title: "待修订 / 已拒绝", hint: "需要修改后重新评审", items: gapsData.revision, filter: "needs_revision" as ReviewFilter, cls: "text-[#f87171]" },
+                { key: "unreviewed", title: "未评审", hint: "尚无任何评审结论", items: gapsData.unreviewed, filter: "unreviewed" as ReviewFilter, cls: "text-[#93c5fd]" },
+              ]).map((group) => group.items.length > 0 && (
+                <div key={group.key} className="mb-3">
+                  <div className={`px-1 py-1 text-[11px] ${group.cls}`}>
+                    {group.title} <span className="tabular-nums">{group.items.length}</span>
+                    <span className="ml-1 text-[10px] text-[#475569]">{group.hint}</span>
+                  </div>
+                  {group.items.map((p) => (
+                    <button
+                      key={`${group.key}-${p}`}
+                      type="button"
+                      data-testid={`gap-${group.key}-${p}`}
+                      onClick={() => locateArtifact(p, group.filter)}
+                      className="block w-full truncate rounded px-2 py-1 text-left font-mono text-[10px] text-[#94a3b8] hover:bg-[#1e293b]/60 hover:text-white"
+                      title={`${p}（点击定位到文件视角）`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              ))}
+              {openIssues.length > 0 && (
+                <div className="mb-3">
+                  <div className="px-1 py-1 text-[11px] text-[#f87171]">
+                    未闭环问题 <span className="tabular-nums">{openIssues.length}</span>
+                  </div>
+                  {openIssues.map((issue) => (
+                    <button
+                      key={`issue-${issue.id}`}
+                      type="button"
+                      data-testid={`gap-issue-${issue.id}`}
+                      onClick={() => setShowIssues(true)}
+                      className="block w-full truncate rounded px-2 py-1 text-left text-[10px] text-[#fca5a5] hover:bg-[#1e293b]/60"
+                      title={`${issue.title}（${issue.status}）`}
+                    >
+                      {issue.title}
+                      <span className="ml-1 text-[#64748b]">{issue.status}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 用户信息 + 设置（参考 Trae 桌面版左下角） */}
           <div ref={userDockRef} className="relative px-2 py-2 border-t border-[#1e293b] shrink-0">
@@ -2239,6 +2519,7 @@ export default function DesktopWorkspacePage() {
         open={showReviews}
         onOpenChange={setShowReviews}
         projectId={activeId}
+        initialStatusFilter={reviewInitialFilter}
       />
 
       {/* ── 用户区 Dialog（与 dashboard 共用） ────────────────────────── */}
