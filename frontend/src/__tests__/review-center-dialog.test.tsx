@@ -252,4 +252,20 @@ describe("ReviewCenterDialog", () => {
     expect(screen.queryByTestId("review-row-code/main.c")).toBeNull();
     expect(screen.queryByTestId("review-row-tests/test_main.c")).toBeNull();
   });
+
+  it("打开时按 initialStatusFilter 预筛状态", async () => {
+    fetchMock.mockReturnValueOnce(jsonResponse(LIST_BODY));
+    render(
+      <ReviewCenterDialog
+        open
+        onOpenChange={jest.fn()}
+        projectId="p1"
+        initialStatusFilter="unreviewed"
+      />,
+    );
+
+    expect(await screen.findByTestId("review-row-code/util.c")).toBeInTheDocument();
+    expect(screen.queryByTestId("review-row-code/main.c")).toBeNull();
+    expect(screen.queryByTestId("review-row-tests/test_main.c")).toBeNull();
+  });
 });

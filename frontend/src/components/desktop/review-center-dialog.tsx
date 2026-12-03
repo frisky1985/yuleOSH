@@ -58,6 +58,8 @@ interface ReviewCenterDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectId: string | null;
+  /** 打开时预筛的状态（例如从驾驶舱角标跳入「待修订」）。 */
+  initialStatusFilter?: "all" | ReviewRowStatus;
 }
 
 // ─── Metadata ─────────────────────────────────────────────────────────────
@@ -108,7 +110,7 @@ function shortTime(iso: string | null): string {
 // ─── Dialog ───────────────────────────────────────────────────────────────
 
 /** 桌面端评审中心：跨产物评审列表、按分区/glob 批量打标、导出评审报告。 */
-export function ReviewCenterDialog({ open, onOpenChange, projectId }: ReviewCenterDialogProps) {
+export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatusFilter = "all" }: ReviewCenterDialogProps) {
   const [rows, setRows] = useState<ReviewArtifactRow[]>([]);
   const [counts, setCounts] = useState<ReviewCounts>(EMPTY_COUNTS);
   const [sections, setSections] = useState<ReviewSectionStat[]>([]);
@@ -169,7 +171,7 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId }: ReviewCent
   if (openKey !== prevOpenKey) {
     setPrevOpenKey(openKey);
     if (openKey !== null) {
-      setStatusFilter("all");
+      setStatusFilter(initialStatusFilter);
       setSectionFilter("all");
       setSelected(new Set());
       setBulkScope("section");
