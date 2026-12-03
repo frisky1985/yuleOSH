@@ -130,53 +130,68 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId }: ReviewCent
   const [reportPath, setReportPath] = useState("");
   const [reportPreview, setReportPreview] = useState("");
 
-  const load = useCallback(async () => {
+  const fetchReview = useCallback(async () => {
     if (!projectId) return;
+    await apiFetch<{
+      artifacts: ReviewArtifactRow[];
+      counts: ReviewCounts;
+      sections: ReviewSectionStat[];
+    }>(`/api/v1/desktop/projects/${projectId}/review`)
+      .then((data) => {
+        const list = data.artifacts || [];
+        setRows(list);
+        setCounts(data.counts ?? EMPTY_COUNTS);
+        setSections(data.sections || []);
+        setSelected((cur) => {
+          const next = new Set<string>();
+          for (const p of cur) if (list.some((r) => r.artifact === p)) next.add(p);
+          return next;
+        });
+      })
+      .catch((e: unknown) => {
+        setError((e as Error).message || "加载评审列表失败");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [projectId]);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    try {
-      const data = await apiFetch<{
-        artifacts: ReviewArtifactRow[];
-        counts: ReviewCounts;
-        sections: ReviewSectionStat[];
-      }>(`/api/v1/desktop/projects/${projectId}/review`);
-      const list = data.artifacts || [];
-      setRows(list);
-      setCounts(data.counts ?? EMPTY_COUNTS);
-      setSections(data.sections || []);
-      setSelected((cur) => {
-        const next = new Set<string>();
-        for (const p of cur) if (list.some((r) => r.artifact === p)) next.add(p);
-        return next;
-      });
-    } catch (e) {
-      setError((e as Error).message || "加载评审列表失败");
-    } finally {
-      setLoading(false);
+    await fetchReview();
+  }, [fetchReview]);
+
+  // 打开（或切换 projectId）时重置表单与筛选；渲染期按 prop 变化调整 state，
+  // 避免在 effect 中同步 setState。
+  const openKey = open ? projectId ?? "" : null;
+  const [prevOpenKey, setPrevOpenKey] = useState<string | null>(null);
+  if (openKey !== prevOpenKey) {
+    setPrevOpenKey(openKey);
+    if (openKey !== null) {
+      setStatusFilter("all");
+      setSectionFilter("all");
+      setSelected(new Set());
+      setBulkScope("section");
+      setBulkSection("");
+      setPattern("code/**/*.c");
+      setBulkStatus("approved");
+      setBulkComment("");
+      setReportPath("");
+      setReportPreview("");
+      setError("");
+      setNotice("");
+      setLoading(Boolean(projectId));
     }
-  }, [projectId]);
+  }
 
   useEffect(() => {
     if (!open) return;
-    setStatusFilter("all");
-    setSectionFilter("all");
-    setSelected(new Set());
-    setBulkScope("section");
-    setBulkSection("");
-    setPattern("code/**/*.c");
-    setBulkStatus("approved");
-    setBulkComment("");
-    setReportPath("");
-    setReportPreview("");
-    setError("");
-    setNotice("");
-    load();
-  }, [open, projectId, load]);
+    void fetchReview();
+  }, [open, projectId, fetchReview]);
 
-  // 默认分区跟随列表首项，让「按分区」一开始就是可用状态
-  useEffect(() => {
-    if (!bulkSection && sections.length) setBulkSection(sections[0].section);
-  }, [sections, bulkSection]);
+  // 未手动选择时默认跟随列表首项，让「按分区」一开始就是可用状态
+  const effectiveBulkSection = bulkSection || sections[0]?.section || "";
 
   const visibleRows = useMemo(
     () =>
@@ -231,12 +246,12 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId }: ReviewCent
       body.scope = "artifact";
       body.artifacts = Array.from(selected);
     } else if (bulkScope === "section") {
-      if (!bulkSection) {
+      if (!effectiveBulkSection) {
         setError("请选择要批量打标的分区");
         return;
       }
       body.scope = "section";
-      body.section = bulkSection;
+      body.section = effectiveBulkSection;
     } else {
       if (!pattern.trim()) {
         setError("请输入 glob 表达式，例如 code/**/*.c");
@@ -415,7 +430,7 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId }: ReviewCent
             ))}
             {bulkScope === "section" && (
               <select
-                value={bulkSection}
+                value={effectiveBulkSection}
                 onChange={(e) => setBulkSection(e.target.value)}
                 data-testid="review-section-select"
                 className="h-7 rounded-md border border-[#1e293b] bg-[#111827] px-1 text-[11px] text-[#e2e8f0]"

@@ -79,23 +79,31 @@ export default function VModelPage() {
   const [error, setError] = useState<string | null>(null);
 
   const fetchData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [aspiceData, overviewData] = await Promise.all([
-        apiFetch<ASPICEStatusResponse>("/api/v1/dashboard-v2/aspice-status"),
-        apiFetch<OverviewResponse>("/api/v1/dashboard-v2/overview"),
-      ]);
-      setAspice(aspiceData);
-      setOverview(overviewData);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load data");
-    } finally {
-      setLoading(false);
-    }
+    await Promise.all([
+      apiFetch<ASPICEStatusResponse>("/api/v1/dashboard-v2/aspice-status"),
+      apiFetch<OverviewResponse>("/api/v1/dashboard-v2/overview"),
+    ])
+      .then(([aspiceData, overviewData]) => {
+        setAspice(aspiceData);
+        setOverview(overviewData);
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : "Failed to load data");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }, []);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  const reload = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    await fetchData();
+  }, [fetchData]);
+
+  useEffect(() => {
+    void fetchData();
+  }, [fetchData]);
 
   const selectedInfo = selected ? NODE_INFO[selected] : null;
   const selectedStatus = selected && aspice?.families
@@ -113,7 +121,7 @@ export default function VModelPage() {
           </p>
         </div>
         <button
-          onClick={fetchData}
+          onClick={reload}
           className="px-3 py-1.5 text-xs rounded-md border border-[#334155] text-[#94a3b8] hover:text-[#e2e8f0] hover:border-[#722ed1]/50 transition-colors"
         >
           刷新数据

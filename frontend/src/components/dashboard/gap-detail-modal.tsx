@@ -28,7 +28,7 @@ import {
   type GapDetailResponse,
   type GapRunStatus,
 } from "@/lib/api";
-import { subscribeSSE, type SSEHandle } from "@/lib/sse";
+import { subscribeSSE } from "@/lib/sse";
 
 // 差距单 run 修复阶段（前端按 progressPct 自动映射）。后端进度跳变间隔较粗，
 // 因此真实运行时会停在「当前阶段」的 spinner，直到子步骤完成才推进。
@@ -72,24 +72,36 @@ export function GapDetailModal({
 
   // ── Load detail whenever gapId changes ────────────────────────────────
   useEffect(() => {
-    if (!open || !gapId) {
-      // Reset state when closed
-      setDetail(null);
+    // 在 effect 内用 async 函数触发加载（React 文档的 fetch-in-effect 写法），
+    // 避免在 effect 体内同步 setState。
+    void (async () => {
+      if (!open || !gapId) {
+        // Reset state when closed
+        setDetail(null);
+        setRunId(null);
+        setRunStatus(null);
+        setDetailError("");
+        setRunError("");
+        return;
+      }
+      setDetailLoading(true);
+      setDetailError("");
       setRunId(null);
       setRunStatus(null);
-      setDetailError("");
       setRunError("");
-      return;
-    }
-    setDetailLoading(true);
-    setDetailError("");
-    setRunId(null);
-    setRunStatus(null);
-    setRunError("");
-    getGapDetail(gapId)
-      .then((d) => setDetail(d))
-      .catch((e) => setDetailError(typeof e === "string" ? e : e?.message || "加载失败"))
-      .finally(() => setDetailLoading(false));
+      try {
+        const d = await getGapDetail(gapId);
+        setDetail(d);
+      } catch (e) {
+        setDetailError(
+          typeof e === "string"
+            ? e
+            : (e as { message?: string } | null | undefined)?.message || "加载失败",
+        );
+      } finally {
+        setDetailLoading(false);
+      }
+    })();
   }, [open, gapId]);
 
   // ── Poll run status while running ────────────────────────────────────

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -34,27 +34,41 @@ export function AccountInfoDialog({
 }: AccountInfoDialogProps) {
   const [info, setInfo] = useState<AccountInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(open);
 
-  const fetchInfo = async () => {
+  const fetchInfo = useCallback(async () => {
+    await api.v1.me
+      .account()
+      .then((data) => {
+        setInfo(data);
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : "获取账户信息失败");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, []);
+
+  const loadInfo = useCallback(async () => {
     setLoading(true);
     setError(null);
-    try {
-      const data = await api.v1.me.account();
-      setInfo(data);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "获取账户信息失败");
-    } finally {
-      setLoading(false);
+    await fetchInfo();
+  }, [fetchInfo]);
+
+  // 打开时若尚无数据则拉取；渲染期按 prop 变化触发加载态，避免 effect 内同步 setState。
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open && !info) {
+      setLoading(true);
+      setError(null);
     }
-  };
+  }
 
   useEffect(() => {
-    if (open && !info) {
-      void fetchInfo();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    if (open && !info) void fetchInfo();
+  }, [open, info, fetchInfo]);
 
   const role = info?.user.role ?? "—";
   const email = info?.user.email ?? fallbackEmail ?? "—";
@@ -89,7 +103,7 @@ export function AccountInfoDialog({
                 variant="ghost"
                 size="xs"
                 className="mt-2 text-xs"
-                onClick={() => void fetchInfo()}
+                onClick={() => void loadInfo()}
               >
                 <RefreshCw className="w-3 h-3" />
                 重试

@@ -37,7 +37,47 @@ import {
   type ReactNode,
 } from "react";
 import { useRealtimeFeed, type RealtimeFrame } from "./use-realtime-feed";
-import { api } from "./api";
+import { api, type PipelineSession } from "./api";
+
+/** GET /api/v1/pipeline/steps 的响应；步骤类型直接复用 api 模块的返回值推导。 */
+type PipelineStepsResponse = Awaited<ReturnType<typeof api.v1.pipeline.steps>>;
+type PipelineStepDef = PipelineStepsResponse["steps"][number];
+
+/** GET /api/v1/pipeline/status 的轮询快照；session 条目补齐 session.json
+ * 实际返回、但 api 模块未声明的字段。 */
+type PipelinePollSession = PipelineSession & {
+  run_id?: string;
+  current_step?: number;
+  current_step_title?: string;
+};
+type PipelineStatusSnapshot = {
+  sessions?: PipelinePollSession[];
+  projects?: ProjectIndexEntry[];
+  count?: number;
+};
+
+/** SSE pipeline topic 的事件 payload（字段随 kind 变化，全部可选）。 */
+type PipelineEventPayload = {
+  kind?: string;
+  run_id?: string;
+  project_dir?: string;
+  step_index?: number;
+  step_key?: string;
+  step_title?: string;
+  agent?: string;
+  status?: string;
+  duration_ms?: number;
+  file_path?: string;
+  category?: string;
+  size_bytes?: number;
+  summary?: Record<string, unknown>;
+  progress_pct?: number;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  cost_usd?: number;
+  model?: string;
+  provider?: string;
+};
 
 export interface ActiveRun {
   run_id: string;
@@ -92,8 +132,8 @@ export interface ProjectIndexEntry {
   active: boolean;
   runs_count: number;
   statuses: string[];
-  /** 最新一份会话的完整 session dict */
-  latest: Record<string, any>;
+  /** 最新一份会话的完整 session dict（仅声明前端实际读取的字段） */
+  latest: Record<string, unknown> & { artifacts?: unknown[] };
 }
 
 interface State {
@@ -420,8 +460,6 @@ export function RealtimeProvider({
   children,
 }: RealtimeProviderProps) {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const dispatchRef = useRef(dispatch);
-  dispatchRef.current = dispatch;
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // ── 1s 轮询「正在运行」的 pipeline (2026-09-13) ─────────────────────────
@@ -429,7 +467,7 @@ export function RealtimeProvider({
   // 事件。这里每 1s 拉一次 GET /api/v1/pipeline/status(后端扫 session.json),
   // 把 running 会话回填 activeRuns, 让「阶段看板 / 活跃项目卡 / 实时同步条」
   // 真正活起来。SSE 的 llm_call/file_produced 等增量字段在 reducer 合并时保留。
-  const stepDefsRef = useRef<any>(null);
+  const stepDefsRef = useRef<PipelineStepsResponse | null>(null);
   const prevPollIdsRef = useRef<Set<string>>(new Set());
   const firstSeenRef = useRef<Map<string, number>>(new Map());
   // 自适应轮询: 跟踪 activeRuns 数量, 有活跃 run 时 1s, 无活跃时 5s
@@ -445,11 +483,11 @@ export function RealtimeProvider({
   // 接 SSE 后每隔 N 秒 ping 一次心跳；用 onError 标记 connected 状态。
   const onEvent = useCallback((frame: RealtimeFrame) => {
     const t = frame.topic;
-    const p = frame.payload as Record<string, any>;
+    const p = frame.payload as PipelineEventPayload;
     if (t === "pipeline") {
-      const kind = p.kind as string;
+      const kind = p.kind;
       if (kind === "stage_start") {
-        dispatchRef.current({
+        dispatch({
           type: "pipeline_stage_start",
           payload: {
             run_id: p.run_id || "",
@@ -461,7 +499,7 @@ export function RealtimeProvider({
           },
         });
       } else if (kind === "stage_end") {
-        dispatchRef.current({
+        dispatch({
           type: "pipeline_stage_end",
           payload: {
             run_id: p.run_id || "",
@@ -474,7 +512,7 @@ export function RealtimeProvider({
           },
         });
       } else if (kind === "file_produced") {
-        dispatchRef.current({
+        dispatch({
           type: "pipeline_file_produced",
           payload: {
             run_id: p.run_id || "",
@@ -485,7 +523,7 @@ export function RealtimeProvider({
           },
         });
       } else if (kind === "run_done") {
-        dispatchRef.current({
+        dispatch({
           type: "pipeline_run_done",
           payload: {
             run_id: p.run_id || "",
@@ -495,7 +533,7 @@ export function RealtimeProvider({
           },
         });
       } else if (kind === "checkpoint") {
-        dispatchRef.current({
+        dispatch({
           type: "pipeline_checkpoint",
           payload: {
             run_id: p.run_id || "",
@@ -505,7 +543,7 @@ export function RealtimeProvider({
           },
         });
       } else if (kind === "llm_call") {
-        dispatchRef.current({
+        dispatch({
           type: "pipeline_llm_call",
           payload: {
             run_id: p.run_id || "",
@@ -526,10 +564,10 @@ export function RealtimeProvider({
     topics,
     onEvent,
     onConnect: () => {
-      dispatchRef.current({ type: "set_connected", connected: true });
+      dispatch({ type: "set_connected", connected: true });
     },
     onDisconnect: () => {
-      dispatchRef.current({ type: "set_connected", connected: false });
+      dispatch({ type: "set_connected", connected: false });
     },
     onError: () => {
       // onError 在重连期间会触发, 但不一定代表永久断开; onDisconnect 更准确
@@ -548,9 +586,9 @@ export function RealtimeProvider({
       if (cancelled || inFlight) return;
       inFlight = true;
       try {
-        const status = (await api.v1.pipeline.status()) as any;
+        const status = (await api.v1.pipeline.status()) as PipelineStatusSnapshot;
         if (cancelled) return;
-        const sessions: any[] = (status && status.sessions) || [];
+        const sessions = status.sessions || [];
         if (!stepDefsRef.current) {
           try {
             stepDefsRef.current = await api.v1.pipeline.steps();
@@ -558,11 +596,11 @@ export function RealtimeProvider({
             /* 步骤定义拉不到也不阻塞轮询 */
           }
         }
-        const defs: any[] = (stepDefsRef.current && stepDefsRef.current.steps) || [];
+        const defs = stepDefsRef.current?.steps || [];
         // 注意: session.json 的 current_step 是 0-based(对应 self.steps[idx]),
         // 而 /pipeline/steps 接口返回的 index 是 1-based(start=1)。统一成 0-based
         // 建索引, 这样 defMap.get(current_step) 直接命中正确步骤的标题/agent。
-        const defMap = new Map<number, any>();
+        const defMap = new Map<number, PipelineStepDef>();
         for (const d of defs) defMap.set(Number(d.index) - 1, d);
         const now = Date.now();
         const incoming: ActiveRun[] = [];
@@ -573,7 +611,7 @@ export function RealtimeProvider({
             continue;
           }
           const stepIdx = typeof s.current_step === "number" ? s.current_step : -1;
-          const def = defMap.get(stepIdx) || {};
+          const def: Partial<PipelineStepDef> = defMap.get(stepIdx) || {};
           const runId = s.run_id || s.name || "";
           if (!runId) continue;
           if (!firstSeenRef.current.has(runId)) firstSeenRef.current.set(runId, now);
@@ -605,7 +643,7 @@ export function RealtimeProvider({
         // 上一拍在跑、这一拍不在了 → 清掉(终态或目录消失)
         for (const id of prevPollIdsRef.current) {
           if (!incomingIds.has(id)) {
-            dispatchRef.current({
+            dispatch({
               type: "pipeline_run_done",
               payload: { run_id: id, project_dir: "", status: "completed" },
             });
@@ -615,12 +653,12 @@ export function RealtimeProvider({
         prevPollIdsRef.current = incomingIds;
         // 按项目聚合（最新优先）索引：后台跑 / UI 触发跑都汇入此处。
         // 即使没有正在跑的会话也照常回填（含已完成会话的最新结果关联）。
-        const projList: ProjectIndexEntry[] = (status && status.projects) || [];
-        dispatchRef.current({
+        const projList: ProjectIndexEntry[] = status.projects || [];
+        dispatch({
           type: "pipeline_projects_snapshot",
           payload: { projects: projList, last_poll_at: now },
         });
-        dispatchRef.current({
+        dispatch({
           type: "pipeline_poll_snapshot",
           payload: { runs: incoming, last_poll_at: now },
         });
@@ -644,7 +682,6 @@ export function RealtimeProvider({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 自适应轮询: 同步 activeRuns 数量到 ref (供 polling interval 读取)
@@ -673,7 +710,7 @@ export function RealtimeProvider({
       if (loadedRef.current.has(cacheKey)) continue;
       if (inFlightRef.current.has(cacheKey)) continue;
       inFlightRef.current.add(cacheKey);
-      dispatchRef.current({
+      dispatch({
         type: "set_project_stats_state",
         payload: { project_dir: dir, load_state: "loading" },
       });
@@ -681,7 +718,7 @@ export function RealtimeProvider({
         try {
           const stats = await api.v1.projectsStats.get(name);
           loadedRef.current.add(cacheKey);
-          dispatchRef.current({
+          dispatch({
             type: "set_project_stats",
             payload: {
               project_dir: dir,
@@ -690,8 +727,8 @@ export function RealtimeProvider({
               evidence_count: stats.evidence_count,
             },
           });
-        } catch (_e) {
-          dispatchRef.current({
+        } catch {
+          dispatch({
             type: "set_project_stats_state",
             payload: { project_dir: dir, load_state: "error" },
           });
@@ -720,7 +757,7 @@ export function RealtimeProvider({
 
   // 初次订阅: 立即认为 connected (EventSource 进 useEffect 即开)
   useEffect(() => {
-    dispatchRef.current({ type: "set_connected", connected: true });
+    dispatch({ type: "set_connected", connected: true });
   }, []);
 
   return createElement(

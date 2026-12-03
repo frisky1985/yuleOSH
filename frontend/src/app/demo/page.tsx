@@ -1,6 +1,6 @@
 'use client';
 
-import { useReducer, useEffect, useCallback, useState } from 'react';
+import { useReducer, useEffect, useCallback } from 'react';
 
 /* ─── Types ─── */
 
@@ -176,9 +176,7 @@ function reducer(state: State, action: Action): State {
 
 export default function DemoPage() {
   const [state, dispatch] = useReducer(reducer, undefined, initState);
-  const [error, setError] = useState<string | null>(null);
   const { phase, steps } = state;
-  const stepDefs = state.stepDefs;
 
   /* ── Fetch pipeline steps from backend ── */
   useEffect(() => {
@@ -231,6 +229,9 @@ export default function DemoPage() {
       clearTimeout(runningTimer);
       clearTimeout(gapTimer);
     };
+    // 有意仅依赖 steps.length：steps 每次 dispatch 都会生成新数组，纳入依赖会
+    // 立即清理进行中的计时器并从第 0 步重排，破坏动画节奏；此处以长度作为「启动一次」的信号。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, steps.length]);
 
   const handleStart = useCallback(() => {

@@ -56,6 +56,7 @@ export function YuleASRStatus() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载即拉取并每 30s 轮询，保持既有首屏加载行为；改为渲染期派生需引入异步数据层。
     load();
     const t = setInterval(load, 30000);
     return () => clearInterval(t);

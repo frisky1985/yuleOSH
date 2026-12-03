@@ -155,6 +155,7 @@ export function ComplianceDialog({ open, onOpenChange, projectId }: ComplianceDi
     }
   }, [projectId]);
 
+  /* eslint-disable react-hooks/set-state-in-effect -- 打开弹窗时重置结果/文档并立即加载，属「打开动作触发的状态归零」；改为渲染期归零需由父级按 open 重新挂载组件，属结构改动。 */
   useEffect(() => {
     if (!open) return;
     setSummary(null);
@@ -164,6 +165,7 @@ export function ComplianceDialog({ open, onOpenChange, projectId }: ComplianceDi
     loadSummary();
     loadDocuments();
   }, [open, projectId, loadSummary, loadDocuments]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const runAudit = async () => {
     if (!projectId || running) return;

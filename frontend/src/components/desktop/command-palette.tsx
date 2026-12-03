@@ -48,8 +48,10 @@ interface CommandPaletteProps {
   canCancel?: boolean;
   /** 当前是否有选中的文件（决定是否展示「复制路径」）。 */
   hasSelection?: boolean;
-  /** 桌面通知开关状态。 */
+  /** 通知开关状态。 */
   notificationsOn?: boolean;
+  /** 通知渠道文案：桌面端「桌面」，Web 端「浏览器」。 */
+  notificationChannel?: string;
   onSelectProject: (id: string) => void;
   onOpenFile?: (path: string) => void;
   onGovernance: (key: GovernanceKey) => void;
@@ -71,8 +73,12 @@ interface PaletteItem {
  * 桌面端命令面板（Ctrl/Cmd+K）：头部「治理工具」收进下拉后，
  * 用可搜索的键盘入口统一承载工程切换、治理面板与常用操作。
  */
-export function CommandPalette({
-  open,
+export function CommandPalette(props: CommandPaletteProps) {
+  if (!props.open) return null;
+  return <CommandPalettePanel {...props} />;
+}
+
+function CommandPalettePanel({
   onClose,
   projects,
   activeId,
@@ -81,6 +87,7 @@ export function CommandPalette({
   canCancel = false,
   hasSelection = false,
   notificationsOn = true,
+  notificationChannel = "桌面",
   onSelectProject,
   onOpenFile,
   onGovernance,
@@ -149,7 +156,9 @@ export function CommandPalette({
     }
     actions.push({
       id: "action-toggle-notifications",
-      label: notificationsOn ? "关闭桌面通知" : "开启桌面通知",
+      label: notificationsOn
+        ? `关闭${notificationChannel}通知`
+        : `开启${notificationChannel}通知`,
       hint: "流水线完成/失败时是否弹出系统通知",
       group: "操作",
       icon: notificationsOn ? BellOff : Bell,
@@ -207,6 +216,7 @@ export function CommandPalette({
     canCancel,
     hasSelection,
     notificationsOn,
+    notificationChannel,
     onAction,
     onSelectProject,
     onOpenFile,
@@ -222,18 +232,12 @@ export function CommandPalette({
     );
   }, [items, query]);
 
-  // 每次打开重置查询与光标
+  // 面板只在打开时挂载（见 CommandPalette 包装），查询/光标状态天然重置；
+  // 这里只负责把焦点移入输入框。
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setCursor(0);
     const t = window.setTimeout(() => inputRef.current?.focus(), 0);
     return () => window.clearTimeout(t);
-  }, [open]);
-
-  useEffect(() => {
-    setCursor(0);
-  }, [query]);
+  }, []);
 
   // 保持选中项可见
   useEffect(() => {
@@ -242,8 +246,6 @@ export function CommandPalette({
     );
     el?.scrollIntoView?.({ block: "nearest" });
   }, [cursor, filtered]);
-
-  if (!open) return null;
 
   const execute = (item: PaletteItem | undefined) => {
     if (!item) return;
@@ -297,7 +299,10 @@ export function CommandPalette({
             ref={inputRef}
             data-testid="cmd-input"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setCursor(0);
+            }}
             onKeyDown={onKeyDown}
             placeholder="搜索产物文件、工程、治理工具或操作…"
             className="w-full bg-transparent text-sm text-[#e2e8f0] placeholder:text-[#475569] focus:outline-none"

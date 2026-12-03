@@ -134,7 +134,7 @@ describe("api.auth.signin", () => {
 describe("401 → silent refresh → replay (T1.5)", () => {
   it("replays the original request once after a successful refresh", async () => {
     let calls = 0;
-    global.fetch = jest.fn().mockImplementation((url: string, opts?: RequestInit) => {
+    global.fetch = jest.fn().mockImplementation((url: string) => {
       if (url === "/api/auth/refresh") {
         return Promise.resolve(jsonResponse(200, { ok: true }));
       }
@@ -163,7 +163,7 @@ describe("401 → silent refresh → replay (T1.5)", () => {
 
   it("single-flights concurrent 401s into one refresh", async () => {
     let refreshCount = 0;
-    global.fetch = jest.fn().mockImplementation((url: string, opts?: RequestInit) => {
+    global.fetch = jest.fn().mockImplementation((url: string) => {
       if (url === "/api/auth/refresh") {
         refreshCount += 1;
         return new Promise((resolve) =>

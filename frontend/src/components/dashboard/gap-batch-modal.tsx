@@ -11,7 +11,6 @@ import {
   Play,
   X,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -26,11 +25,7 @@ import {
   type GapDetailResponse,
 } from "@/lib/api";
 import { subscribeSSE, type SSEHandle } from "@/lib/sse";
-import {
-  recordGapRun,
-  updateGapRun,
-  type GapRunStatus,
-} from "@/lib/gap-run-history";
+import { recordGapRun, updateGapRun } from "@/lib/gap-run-history";
 
 const SEVERITY_META: Record<
   string,
@@ -78,12 +73,12 @@ export function GapBatchModal({
 
   const pollRef = useRef<SSEHandle | null>(null);
   const onCompleteRef = useRef(onComplete);
-  onCompleteRef.current = onComplete;
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
 
   // 运行历史（头脑风暴项④）：当前运行记录的 id，用于进度回流时更新同一条。
   const runIdRef = useRef<string | null>(null);
-
-  const idsKey = gapIds.join(",");
 
   // 把裸后端错误翻成可读中文（后端 *兜底* 文案太裸，对运营用户意义不大）。
   const humanizeError = (e: unknown, fallback: string) => {
@@ -102,18 +97,12 @@ export function GapBatchModal({
 
   // ── Analyze mode: fetch all selected gap details in parallel ────────
   useEffect(() => {
-    if (!open) {
-      setDetails([]);
-      setAnalyzeLoading(false);
+    if (!open || mode !== "analyze" || !gapIds.length) return;
+    const load = async () => {
+      setAnalyzeLoading(true);
       setAnalyzeError("");
-      return;
-    }
-    if (mode !== "analyze") return;
-    if (!gapIds.length) return;
-    setAnalyzeLoading(true);
-    setAnalyzeError("");
-    Promise.all(gapIds.map((id) => getGapDetail(id)))
-      .then((ds) => {
+      try {
+        const ds = await Promise.all(gapIds.map((id) => getGapDetail(id)));
         setDetails(ds);
         // 运行历史（头脑风暴项④）：分析为即时读取，完成即记一条已完成记录。
         if (!runIdRef.current && projectId) {
@@ -124,21 +113,20 @@ export function GapBatchModal({
             status: "completed",
           });
         }
-      })
-      .catch((e) =>
-        setAnalyzeError(humanizeError(e, "批量分析失败"))
-      )
-      .finally(() => setAnalyzeLoading(false));
-  }, [open, mode, idsKey, projectId]);
+      } catch (e) {
+        setAnalyzeError(humanizeError(e, "批量分析失败"));
+      } finally {
+        setAnalyzeLoading(false);
+      }
+    };
+    void load();
+  }, [open, mode, gapIds, projectId]);
 
   // ── Remediate mode: start batch + poll progress ─────────────────────
   useEffect(() => {
     if (!open || mode !== "remediate") return;
     if (!gapIds.length) return;
     let cancelled = false;
-    setBatchError("");
-    setBatch(null);
-    setRunning(true);
 
     const stopPoll = () => {
       pollRef.current?.stop();
@@ -167,8 +155,12 @@ export function GapBatchModal({
       return false;
     };
 
-    batchRunGap(gapIds)
-      .then((r) => {
+    const start = async () => {
+      setBatchError("");
+      setBatch(null);
+      setRunning(true);
+      try {
+        const r = await batchRunGap(gapIds);
         if (cancelled) return;
         const bid = r.batch_id;
         // 运行历史（头脑风暴项④）：启动即记一条 running 记录，回流时更新同一条。
@@ -188,30 +180,33 @@ export function GapBatchModal({
           fallbackPoll: async () => applyBatchStatus(await getGapBatchStatus(bid)),
           onError: (e) => setBatchError(humanizeError(e, "获取批量进度失败")),
         });
-      })
-      .catch((e) => {
+      } catch (e) {
         if (!cancelled) {
           setRunning(false);
           if (runIdRef.current && projectId)
             updateGapRun(projectId, runIdRef.current, { status: "failed" });
           setBatchError(humanizeError(e, "批量修复启动失败"));
         }
-      });
+      }
+    };
+    void start();
 
     return () => {
       cancelled = true;
       stopPoll();
     };
-  }, [open, mode, idsKey, projectId]);
+  }, [open, mode, gapIds, projectId]);
 
-  // 弹窗关闭（open=false）时解除锁定，避免下次以 analyze 模式打开时残留；
-  // 同时清 runIdRef，使下次打开可重新记一条历史。
-  useEffect(() => {
-    if (!open) {
-      setRunning(false);
-      runIdRef.current = null;
-    }
-  }, [open]);
+  // 关闭弹窗时清理本次会话状态：清空分析结果、解除锁定，并清 runIdRef，
+  // 使下次打开可重新记一条历史。
+  const handleClose = () => {
+    setDetails([]);
+    setAnalyzeLoading(false);
+    setAnalyzeError("");
+    setRunning(false);
+    runIdRef.current = null;
+    onClose();
+  };
 
   if (!open) return null;
 
@@ -225,7 +220,7 @@ export function GapBatchModal({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
       onClick={() => {
-        if (!isLocked) onClose();
+        if (!isLocked) handleClose();
       }}
     >
       <Card
@@ -259,7 +254,7 @@ export function GapBatchModal({
               </p>
             </div>
             <button
-              onClick={onClose}
+              onClick={handleClose}
               disabled={isLocked}
               title={isLocked ? "执行中，暂不可关闭" : undefined}
               className="text-[#64748b] hover:text-white text-lg leading-none disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:text-[#64748b]"

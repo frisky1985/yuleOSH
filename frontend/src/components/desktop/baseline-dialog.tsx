@@ -113,6 +113,7 @@ export function BaselineDialog({ open, onOpenChange, projectId }: BaselineDialog
     }
   }, [projectId]);
 
+  /* eslint-disable react-hooks/set-state-in-effect -- 打开弹窗时重置本地表单/列表状态并立即加载，属「打开动作触发的状态归零」；改为渲染期归零需由父级按 open 重新挂载组件，属结构改动。 */
   useEffect(() => {
     if (!open) return;
     setBaselines([]);
@@ -128,6 +129,7 @@ export function BaselineDialog({ open, onOpenChange, projectId }: BaselineDialog
     setTo("");
     load();
   }, [open, projectId, load]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const create = async () => {
     if (!projectId || creating) return;

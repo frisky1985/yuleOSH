@@ -13,7 +13,6 @@ import {
   FileText,
   ChevronDown,
   ChevronUp,
-  ChevronRight,
   BarChart3,
   Target,
   Settings,
@@ -21,9 +20,6 @@ import {
   FileDown,
   Info,
   Search,
-  ExternalLink,
-  X,
-  BookMarked,
   Hash,
   ShieldCheck,
   Activity,
@@ -46,7 +42,6 @@ import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -55,31 +50,17 @@ import {
   getDashboardProjects,
   getSWEStatus,
   getGapAnalysis,
-  getGapDetail,
-  runGap,
   generateEvidence,
   getEvidenceStatus,
   getCoverage,
   type DashboardProject,
-  type SWEStatus,
   type SWEStatusResponse,
   type GapItem,
-  type GapSummary,
   type GapAnalysisResponse,
   type EvidenceTask,
   type CoverageResponse,
-  type KbArticle,
-  type KbArticlesResponse,
-  type FmeaEntry,
-  type FmeaResponse,
-  type MisraTrendPoint,
-  type MisraDistribution,
-  type MisraViolationItem,
-  type MisraTrendResponse,
 } from "@/lib/api";
 import type { UserInfo } from "@/lib/api";
-import { api } from "@/lib/api";
-import { simpleMarkdown } from "@/lib/markdown";
 import { subscribeSSE, type SSEHandle } from "@/lib/sse";
 import { loadGapSelection, saveGapSelection } from "@/lib/gap-selection";
 import {
@@ -116,8 +97,6 @@ import { useRealtimeStore } from "@/lib/realtime-store";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type Tab = "overview" | "gap-analysis" | "knowledge-base" | "misra-trends";
-
 // ─── Dashboard v2 (五维合规总览) types ─────────────────────────────────────
 
 interface ComplianceDimension {
@@ -146,6 +125,16 @@ interface DashboardV2OverviewResponse {
   ok: boolean;
   data: DashboardV2Overview;
   error?: string;
+}
+
+// v9: per-user usage panel (我的用量) 展示字段
+interface MyUsage {
+  pipeline_runs?: number;
+  llm_calls?: number;
+  tokens_in?: number;
+  tokens_out?: number;
+  current_model?: string | null;
+  cost?: number | string | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -189,32 +178,6 @@ function severityLabel(sev: string): string {
       return "🟢 Minor";
     default:
       return sev;
-  }
-}
-
-function statusLabel(status: string): string {
-  switch (status) {
-    case "completed":
-      return "✅ 完成";
-    case "partial":
-      return "⚠️ 部分";
-    case "not_started":
-      return "❌ 未开始";
-    default:
-      return status;
-  }
-}
-
-function statusColor(status: string): string {
-  switch (status) {
-    case "completed":
-      return "#10b981";
-    case "partial":
-      return "#faad14";
-    case "not_started":
-      return "#ff4d4f";
-    default:
-      return "#64748b";
   }
 }
 
@@ -442,7 +405,7 @@ function ActiveProjectsCard() {
   const realtime = useRealtimeStore();
   const router = useRouter();
   // 阶段耗时倒计时: 每 5s 强制重渲染一次, 让 elapsed 显示更新
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(t);
@@ -782,7 +745,7 @@ export default function DashboardPage() {
   const [datanote, setDatanote] = useState<string | null>(null);
 
   // v9: per-user usage panel (我的用量) + org LLM model config
-  const [myUsage, setMyUsage] = useState<any>(null);
+  const [myUsage, setMyUsage] = useState<MyUsage | null>(null);
   const [usageLoading, setUsageLoading] = useState(true);
   const [showLLMSettings, setShowLLMSettings] = useState(false);
   const [llmCfg, setLlmCfg] = useState<{ provider?: string | null; model?: string | null }>({
@@ -802,7 +765,7 @@ export default function DashboardPage() {
         }
       }
       if (res.note) setDatanote(res.note);
-    } catch (err: any) {
+    } catch (err) {
       // Projects not critical — use empty
       console.warn("Failed to load projects:", err);
     }
@@ -816,8 +779,8 @@ export default function DashboardPage() {
         const uart = res.projects.find((p) => p.slug === "uart-demo");
         if (uart) setSelectedProject(uart.id);
       }
-    } catch (e: any) {
-      console.error("refresh projects after seed failed:", e?.message || e);
+    } catch (e) {
+      console.error("refresh projects after seed failed:", e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -833,8 +796,8 @@ export default function DashboardPage() {
         const match = res.projects.find((p) => p.name === proj.name);
         if (match) setSelectedProject(match.id);
       }
-    } catch (e: any) {
-      console.error("refresh projects failed:", e?.message || e);
+    } catch (e) {
+      console.error("refresh projects failed:", e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -844,8 +807,8 @@ export default function DashboardPage() {
       const res = await getSWEStatus(projectId);
       setSweData(res);
       if (res.note) setDatanote(res.note);
-    } catch (err: any) {
-      setError(err.message || "加载合规状态失败");
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)) || "加载合规状态失败");
     } finally {
       setSweLoading(false);
     }
@@ -857,7 +820,7 @@ export default function DashboardPage() {
       const res = await getCoverage(projectId);
       setCoverage(res);
       if (res.note) setDatanote(res.note);
-    } catch (err: any) {
+    } catch (err) {
       console.warn("Failed to load coverage:", err);
     } finally {
       setCoverageLoading(false);
@@ -873,7 +836,7 @@ export default function DashboardPage() {
       const body: LayersResponse & { ok?: boolean; data?: LayersResponse } = await resp.json();
       const payload = body.data ?? body;
       setTestLayers(payload.layers || []);
-    } catch (err: any) {
+    } catch (err) {
       console.warn("Failed to load test layers:", err);
       setTestLayers([]);
     } finally {
@@ -895,7 +858,7 @@ export default function DashboardPage() {
         throw new Error(body?.error || "加载合规总览失败");
       }
       setV2Overview(body.data ?? null);
-    } catch (err: any) {
+    } catch (err) {
       console.warn("Failed to load dashboard-v2 overview:", err);
       setV2Overview(null);
     } finally {
@@ -912,9 +875,9 @@ export default function DashboardPage() {
         api.v1.me.usage(),
         api.v1.org.llmConfig().catch(() => null),
       ]);
-      if (usage && usage.ok !== false) setMyUsage(usage.data ?? usage);
+      if (usage && usage.ok !== false) setMyUsage((usage.data ?? usage) as MyUsage);
       if (cfg && cfg.ok !== false) setLlmCfg(cfg.data ?? cfg);
-    } catch (err: any) {
+    } catch (err) {
       console.warn("Failed to load my usage:", err);
     } finally {
       setUsageLoading(false);
@@ -953,7 +916,7 @@ export default function DashboardPage() {
           skipSaveRef.current = false;
           setSelectedGapIds(valid);
         }
-      } catch (err: any) {
+      } catch (err) {
         console.warn("Failed to load gap analysis:", err);
       } finally {
         setGapLoading(false);
@@ -997,6 +960,7 @@ export default function DashboardPage() {
       setPageLoading(false);
     }
     boot();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // When selected project or tab changes, load relevant data
@@ -1004,6 +968,8 @@ export default function DashboardPage() {
     if (!selectedProject) return;
 
     if (activeTab === "overview") {
+      // 加载函数内部同步置 loading 状态；保持原有即时加载行为。
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       loadSWE(selectedProject);
       loadCoverage(selectedProject);
       loadV2Overview();
@@ -1019,6 +985,7 @@ export default function DashboardPage() {
     setGapRuns(listGapRuns(selectedProject));
     // 证据历史（项⑨）：项目切换时按项目从 localStorage 载入本地记录。
     setEvidenceHistory(listEvidenceHistory(selectedProject));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProject, activeTab]);
 
   // ─── Project selector ─────────────────────────────────────────────────────
@@ -1099,8 +1066,8 @@ export default function DashboardPage() {
           applyEvidenceStatus(await getEvidenceStatus(taskId)),
         onError: () => setEvGenerating(false),
       });
-    } catch (err: any) {
-      setError(err.message || "证据包生成失败");
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)) || "证据包生成失败");
       setEvGenerating(false);
     }
   };
@@ -2568,7 +2535,7 @@ export default function DashboardPage() {
         onSaved={(cfg) => {
           setLlmCfg(cfg);
           // 刷新当前模型显示
-          setMyUsage((prev: any) => (prev ? { ...prev, current_model: cfg.model || cfg.provider || prev.current_model } : prev));
+          setMyUsage((prev) => (prev ? { ...prev, current_model: cfg.model || cfg.provider || prev.current_model } : prev));
         }}
       />
 

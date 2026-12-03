@@ -39,6 +39,12 @@ runs:
         cd frontend
         npm ci
 
+    - name: Lint ratchet (no new warnings)
+      shell: bash
+      run: |
+        cd frontend
+        npm run lint:ratchet
+
     - name: Build frontend (static export)
       shell: bash
       run: |

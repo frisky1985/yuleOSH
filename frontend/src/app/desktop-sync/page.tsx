@@ -39,36 +39,48 @@ export default function DesktopSyncPage() {
   const [fileContent, setFileContent] = useState<string>("");
   const [loading, setLoading] = useState(true);
 
-  const loadProjects = useCallback(async () => {
-    setLoading(true);
+  const selectFile = async (projectId: string, relPath: string) => {
+    setSelectedFile(relPath);
     try {
-      const data = await apiFetch<{ projects: SyncedProject[] }>("/api/v1/desktop-sync");
-      const list = (data.projects || []).sort(
-        (a, b) => (b.synced_at || "").localeCompare(a.synced_at || ""),
+      const res = await apiFetch<{ content: string | null; binary: boolean; message?: string }>(
+        `/api/v1/desktop-sync/${projectId}/files/${relPath}`,
       );
-      setProjects(list);
+      setFileContent(res.binary ? res.message || "(二进制文件)" : res.content || "");
     } catch (e) {
-      console.error("Failed to load synced projects", e);
-    } finally {
-      setLoading(false);
+      setFileContent(`读取失败: ${(e as Error).message}`);
     }
+  };
+
+  const fetchProjects = useCallback(async () => {
+    await apiFetch<{ projects: SyncedProject[] }>("/api/v1/desktop-sync")
+      .then((data) => {
+        const list = (data.projects || []).sort(
+          (a, b) => (b.synced_at || "").localeCompare(a.synced_at || ""),
+        );
+        setProjects(list);
+        // Auto-select the first project so the page shows real content on load.
+        setActiveId((prev) => prev ?? list[0]?.id ?? null);
+      })
+      .catch((e: unknown) => {
+        console.error("Failed to load synced projects", e);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }, []);
 
-  useEffect(() => {
-    loadProjects();
-  }, [loadProjects]);
+  const loadProjects = useCallback(async () => {
+    setLoading(true);
+    await fetchProjects();
+  }, [fetchProjects]);
 
-  // Auto-select the first project so the page shows real content on load.
   useEffect(() => {
-    if (!activeId && projects.length > 0) setActiveId(projects[0].id);
-  }, [projects, activeId]);
+    void fetchProjects();
+  }, [fetchProjects]);
 
   useEffect(() => {
     if (!activeId) return;
     let cancelled = false;
-    setTree(null);
-    setSelectedFile(null);
-    setFileContent("");
     (async () => {
       try {
         const data = await apiFetch<{ artifacts: TreeNode }>(
@@ -88,20 +100,10 @@ export default function DesktopSyncPage() {
     return () => {
       cancelled = true;
     };
+    // 仅以 activeId 触发重新拉取；projects（用于项目改名）与 selectFile（每次渲染重建）
+    // 若纳入依赖会在数据刷新或每次渲染时重复请求，故有意排除。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId]);
-
-  const selectFile = async (projectId: string, relPath: string) => {
-    setSelectedFile(relPath);
-    try {
-      const res = await apiFetch<{ content: string | null; binary: boolean; message?: string }>(
-        `/api/v1/desktop-sync/${projectId}/files/${relPath}`,
-      );
-      setFileContent(res.binary ? res.message || "(二进制文件)" : res.content || "");
-    } catch (e) {
-      setFileContent(`读取失败: ${(e as Error).message}`);
-    }
-  };
 
   const handleSelectFile = async (relPath: string) => {
     if (!activeId) return;
@@ -143,7 +145,13 @@ export default function DesktopSyncPage() {
               {projects.map((p) => (
                 <li key={p.id}>
                   <button
-                    onClick={() => setActiveId(p.id)}
+                    onClick={() => {
+                      if (p.id === activeId) return;
+                      setActiveId(p.id);
+                      setTree(null);
+                      setSelectedFile(null);
+                      setFileContent("");
+                    }}
                     className={`w-full text-left px-3 py-2 rounded-md text-sm transition-colors ${
                       activeId === p.id ? "bg-[#1e293b] text-white" : "text-[#94a3b8] hover:bg-[#1e293b]/50"
                     }`}

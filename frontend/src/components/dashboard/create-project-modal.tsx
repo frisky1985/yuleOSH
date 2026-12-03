@@ -28,7 +28,13 @@ export function CreateProjectModal({ open, onClose, onCreated }: CreateProjectMo
     setLoading(true);
     setError("");
     try {
-      const proj = (await api.v1.projects.create(trimmed, description.trim())) as any;
+      // v1 创建接口解包后是 ProjectDetail（id 为 number），异常时可能返回 `{ error }`；
+      // 组件对外回调（历史契约）把 id 记为 string，父级仅消费 name，这里保持原值透传。
+      const proj = (await api.v1.projects.create(trimmed, description.trim())) as unknown as {
+        id?: string;
+        slug?: string;
+        error?: string;
+      };
       if (proj && proj.error) {
         setError(proj.error);
         return;
@@ -37,8 +43,12 @@ export function CreateProjectModal({ open, onClose, onCreated }: CreateProjectMo
       setName("");
       setDescription("");
       onClose();
-    } catch (e: any) {
-      setError(e?.message || "创建项目失败");
+    } catch (e) {
+      const msg =
+        typeof e === "string"
+          ? e
+          : (e as { message?: string } | null | undefined)?.message || "创建项目失败";
+      setError(msg);
     } finally {
       setLoading(false);
     }
