@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-03T11:05:56.254Z",
+  "generatedAt": "2026-12-03T11:14:22.425Z",
   "files": {
     "__mocks__/next-link.ts": {
       "errors": 1,
@@ -117,10 +117,6 @@
     "src/components/dashboard/evidence-preview-dialog.tsx": {
       "errors": 2,
       "warnings": 0
-    },
-    "src/components/dashboard/gap-batch-modal.tsx": {
-      "errors": 4,
-      "warnings": 4
     },
     "src/components/dashboard/gap-detail-modal.tsx": {
       "errors": 1,
