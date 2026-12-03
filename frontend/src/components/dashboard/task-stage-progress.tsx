@@ -85,7 +85,6 @@ export function TaskStageProgress({
           {stages.map((label, i) => {
             const state = stageState(i);
             const isLast = i === stages.length - 1;
-            const nextState = !isLast ? stageState(i + 1) : "pending";
 
             const dotCls =
               state === "done"

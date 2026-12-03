@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, FormEvent, useEffect, Suspense } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useState, FormEvent, Suspense } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   Mail, ArrowRight, Lock, Loader2, Eye, EyeOff, User, Building2, Sparkles,
@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import { api } from "@/lib/api";  // T1 (v3.9.0): token 由服务端 Set-Cookie
 
 export default function RegisterPage() {
@@ -28,7 +27,6 @@ export default function RegisterPage() {
 
 function RegisterForm() {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -38,8 +36,6 @@ function RegisterForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [orgName, setOrgName] = useState("");
-
-  const plan = searchParams?.get("plan") || "pro";
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -104,8 +100,8 @@ function RegisterForm() {
       }
 
       setError("注册失败，请重试");
-    } catch (err: any) {
-      setError(err.message || "请求失败，请检查网络连接");
+    } catch (err: unknown) {
+      setError(err instanceof Error && err.message ? err.message : "请求失败，请检查网络连接");
     } finally {
       setLoading(false);
     }

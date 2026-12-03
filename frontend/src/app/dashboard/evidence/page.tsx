@@ -10,7 +10,6 @@ import {
   Download,
   FileText,
   FolderOpen,
-  History,
   Loader2,
   RefreshCw,
   CheckCircle2,
@@ -78,6 +77,11 @@ function fmtTime(t: number): string {
   } catch {
     return "—";
   }
+}
+
+/** 从 unknown 异常中收窄出可展示的错误信息。 */
+function errMessage(e: unknown): string {
+  return e instanceof Error ? e.message : "";
 }
 
 // 证据文件默认只展示前 N 条（审计时通常只关心最近几份），其余折叠，
@@ -184,38 +188,45 @@ export default function EvidencePage() {
   })();
 
   /** 返回本次加载到的文件数（供生成后计算真实增量，闭包里的 files 是旧值）。 */
-  const load = useCallback(async (): Promise<number> => {
-    setLoading(true);
-    setError("");
+  const fetchEvidence = useCallback(async (): Promise<number> => {
     let count = 0;
-    try {
-      const data = await apiFetch<{ files: EvidenceFile[]; count: number }>(
-        "/api/v1/evidence/files",
-      );
-      setFiles(data.files || []);
-      count = (data.files || []).length;
-      // 历史版本（生成时快照存档）——失败不影响主列表展示
-      try {
-        const h = await apiFetch<{
+    await apiFetch<{ files: EvidenceFile[]; count: number }>(
+      "/api/v1/evidence/files",
+    )
+      .then((data) => {
+        setFiles(data.files || []);
+        count = (data.files || []).length;
+        // 历史版本（生成时快照存档）——失败不影响主列表展示
+        return apiFetch<{
           versions: HistoryVersion[];
           count: number;
           has_latest: boolean;
-        }>("/api/v1/evidence/history");
-        setHistory(h.versions || []);
-      } catch {
-        /* history 可选，忽略 */
-      }
-    } catch (e: any) {
-      setError(e?.message || "加载证据文件失败");
-    } finally {
-      setLoading(false);
-    }
+        }>("/api/v1/evidence/history")
+          .then((h) => {
+            setHistory(h.versions || []);
+          })
+          .catch(() => {
+            /* history 可选，忽略 */
+          });
+      })
+      .catch((e: unknown) => {
+        setError(errMessage(e) || "加载证据文件失败");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
     return count;
   }, []);
 
+  const load = useCallback(async (): Promise<number> => {
+    setLoading(true);
+    setError("");
+    return fetchEvidence();
+  }, [fetchEvidence]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    void fetchEvidence();
+  }, [fetchEvidence]);
 
   const handleGenerate = async () => {
     const before = files.length;
@@ -260,8 +271,8 @@ export default function EvidencePage() {
         total: after,
         elapsed_ms: Date.now() - started,
       });
-    } catch (e: any) {
-      setError(e?.message || "生成证据包失败");
+    } catch (e: unknown) {
+      setError(errMessage(e) || "生成证据包失败");
       setIncRunning(false);
     } finally {
       setGenerating(false);
@@ -280,8 +291,8 @@ export default function EvidencePage() {
         body: JSON.stringify({ confirm: true }),
       });
       // poll 会持续拉取状态
-    } catch (e: any) {
-      setError(e?.message || "推进阶段失败");
+    } catch (e: unknown) {
+      setError(errMessage(e) || "推进阶段失败");
     }
   };
 
@@ -292,8 +303,8 @@ export default function EvidencePage() {
       setIncStatus(null);
       setWaitingConfirm(false);
       setError("");
-    } catch (e: any) {
-      setError(e?.message || "重置失败");
+    } catch (e: unknown) {
+      setError(errMessage(e) || "重置失败");
     }
   };
 

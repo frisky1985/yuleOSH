@@ -4,10 +4,9 @@ const Link = ({
   href,
   children,
   ...props
-}: {
+}: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   href: string;
   children: React.ReactNode;
-  [key: string]: any;
 }) => {
   return React.createElement("a", { href, ...props }, children);
 };

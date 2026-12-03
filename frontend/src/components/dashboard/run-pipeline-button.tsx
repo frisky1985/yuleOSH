@@ -138,6 +138,7 @@ export function RunPipelineButton({
   // 选中项目后预载可运行列表（仅一次），让主按钮首次点击即可直接触发当前项目，
   // 不必先弹下拉等待加载。
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 选中项目后预载列表会同步置 loading，保持「首次点主按钮即可直接触发」的既有交互；改为渲染期派生需引入异步数据层。
     if (project && list.length === 0 && !loading) void load();
   }, [project, list.length, loading, load]);
 

@@ -45,6 +45,7 @@ export function LogoutConfirmDialog({
     resetSessionCache();
     // 跳登录页（与 layout.handleLogout 行为一致）
     if (typeof window !== "undefined") {
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- 登出后必须整页跳转：客户端路由不会重载页面，模块级会话缓存无法彻底重置。
       window.location.assign("/login");
     } else {
       setBusy(false);

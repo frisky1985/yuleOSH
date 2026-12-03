@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -22,24 +21,30 @@ export function MisraTrendsTab() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
+  const fetchTrend = useCallback(async (isRefresh: boolean) => {
+    await getMISRATrend()
+      .then((res) => {
+        setTrendData(res);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error && err.message ? err.message : "加载 MISRA 趋势失败");
+      })
+      .finally(() => {
+        if (isRefresh) setRefreshing(false);
+        else setLoading(false);
+      });
+  }, []);
+
   const load = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError("");
-    try {
-      const res = await getMISRATrend();
-      setTrendData(res);
-    } catch (err: any) {
-      setError(err.message || "加载 MISRA 趋势失败");
-    } finally {
-      if (isRefresh) setRefreshing(false);
-      else setLoading(false);
-    }
-  }, []);
+    await fetchTrend(isRefresh);
+  }, [fetchTrend]);
 
   useEffect(() => {
-    void load(false);
-  }, [load]);
+    void fetchTrend(false);
+  }, [fetchTrend]);
 
   if (loading) {
     return (
@@ -117,7 +122,6 @@ export function MisraTrendsTab() {
             {/* Bar chart */}
             <div className="flex items-end gap-3 h-48 px-2">
               {weekly_trend.map((point, i) => {
-                const h = Math.max((point.violations / maxViolations) * 100, 4);
                 return (
                   <div key={point.week} className="flex-1 flex flex-col items-center gap-1 h-full">
                     {/* Bar stack */}

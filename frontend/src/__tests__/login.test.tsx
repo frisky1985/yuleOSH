@@ -46,7 +46,6 @@ import LoginPage from "@/app/login/page";
 // ---------------------------------------------------------------------------
 
 const mockedSignin = api.auth.signin as jest.Mock;
-const mockedCreateOrg = api.auth.createOrg as jest.Mock;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -128,9 +127,14 @@ describe("LoginPage validation", () => {
 describe("LoginPage submit flow", () => {
   it("calls signin and redirects on successful login", async () => {
     const mockPush = jest.fn();
-    jest.spyOn(require("next/navigation"), "useRouter").mockReturnValue({
-      push: mockPush,
-    });
+    jest
+      .spyOn(
+        jest.requireMock<{ useRouter: () => { push: jest.Mock } }>("next/navigation"),
+        "useRouter",
+      )
+      .mockReturnValue({
+        push: mockPush,
+      });
 
     mockedSignin.mockResolvedValue({
       token: "test-token",

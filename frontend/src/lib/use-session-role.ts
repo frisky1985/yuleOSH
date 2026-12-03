@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type UserInfo } from "@/lib/api";
-import { type AppRole, isEngineerRole } from "@/lib/role-view";
+import { type AppRole } from "@/lib/role-view";
 // 角色 → 视图判定集中到 @/lib/role-view（单一事实来源），本模块 re-export
 // 以兼容既有引用（layout.tsx、role-view.test.ts 等）。
 export { isEngineerRole, type AppRole } from "@/lib/role-view";

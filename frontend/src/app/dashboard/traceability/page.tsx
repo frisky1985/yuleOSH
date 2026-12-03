@@ -3,7 +3,6 @@
 import { apiFetch } from "@/lib/api-fetch";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
   AlertCircle,
   CheckCircle2,
@@ -12,7 +11,6 @@ import {
   Download,
   FileCode,
   FlaskConical,
-  FolderOpen,
   History,
   Info,
   ListChecks,
@@ -225,11 +223,6 @@ export default function TraceabilityPage() {
     setSidebarExtras({ traceabilityGapCount: gapCount });
   }, [gapCount, setSidebarExtras]);
 
-  // ── 切项目时清空选择 (避免上一项目的选中态串到新项目) ────────────────────
-  useEffect(() => {
-    setSelectedReqIds(new Set());
-  }, [selectedProject]);
-
   // ── 批量操作: 写一条审计 + 视觉反馈 (前端无真正后端 mutation,
   //     仅记录到 localStorage 审计链) ─────────────────────────────────────
   const recordBatchOp = useCallback(
@@ -285,49 +278,57 @@ export default function TraceabilityPage() {
   }, [matrix, selectedReqIds, selectedProject, recordBatchOp]);
 
   // ── Load project list ────────────────────────────────────────────────────
-  const loadProjects = useCallback(async () => {
-    setProjectsLoading(true);
-    setProjectsError("");
-    try {
-      const res = await apiFetch<ProjectsResponse>("/api/v1/project");
-      const list = res.projects || [];
-      setProjects(list);
-      setSelectedProject((prev) => (prev && list.some((p) => p.name === prev) ? prev : list[0]?.name || ""));
-    } catch (err) {
-      setProjectsError(errMessage(err));
-      setProjects([]);
-    } finally {
-      setProjectsLoading(false);
-    }
+  const fetchProjects = useCallback(async () => {
+    await apiFetch<ProjectsResponse>("/api/v1/project")
+      .then((res) => {
+        const list = res.projects || [];
+        setProjects(list);
+        setSelectedProject((prev) =>
+          prev && list.some((p) => p.name === prev) ? prev : list[0]?.name || "",
+        );
+      })
+      .catch((err: unknown) => {
+        setProjectsError(errMessage(err));
+        setProjects([]);
+      })
+      .finally(() => {
+        setProjectsLoading(false);
+      });
   }, []);
 
   // ── Load traceability matrix for the selected project ───────────────────
+  const fetchMatrix = useCallback(async () => {
+    if (!selectedProject) return;
+    await apiFetch<MatrixResponse>(
+      `/api/v1/matrix?project=${encodeURIComponent(selectedProject)}`
+    )
+      .then((res) => {
+        setMatrix(res);
+        setExpanded({});
+      })
+      .catch((err: unknown) => {
+        setError(errMessage(err));
+        setMatrix(null);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [selectedProject]);
+
   const loadMatrix = useCallback(async () => {
     if (!selectedProject) return;
     setLoading(true);
     setError("");
-    try {
-      const res = await apiFetch<MatrixResponse>(
-        `/api/v1/matrix?project=${encodeURIComponent(selectedProject)}`
-      );
-      setMatrix(res);
-      setExpanded({});
-    } catch (err) {
-      setError(errMessage(err));
-      setMatrix(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedProject]);
+    await fetchMatrix();
+  }, [selectedProject, fetchMatrix]);
 
   useEffect(() => {
-    void loadProjects();
-  }, [loadProjects]);
+    void fetchProjects();
+  }, [fetchProjects]);
 
   useEffect(() => {
-    if (!selectedProject) return;
-    void loadMatrix();
-  }, [selectedProject, loadMatrix]);
+    void fetchMatrix();
+  }, [fetchMatrix]);
 
   const toggleExpand = useCallback((reqId: string) => {
     setExpanded((prev) => ({ ...prev, [reqId]: !prev[reqId] }));
@@ -362,7 +363,13 @@ export default function TraceabilityPage() {
                   加载中…
                 </span>
               ) : (
-                <Select value={selectedProject} onValueChange={(v) => setSelectedProject(v ?? "")}>
+                <Select
+                  value={selectedProject}
+                  onValueChange={(v) => {
+                    setSelectedProject(v ?? "");
+                    setSelectedReqIds(new Set());
+                  }}
+                >
                   <SelectTrigger size="sm" className="w-44">
                     <SelectValue placeholder="选择项目" />
                   </SelectTrigger>

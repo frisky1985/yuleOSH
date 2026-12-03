@@ -116,7 +116,6 @@ export function VModelDiagram({
     const map: Record<string, { status: string; coverage: number }> = {};
     for (const [family, info] of Object.entries(data.families)) {
       for (const [dimKey, dimVal] of Object.entries(info.dimensions || {})) {
-        const prefix = dimKey.split(".")[0] + "." + dimKey.split(".")[1]?.split(" ")[0];
         map[dimKey] = {
           status: info.status || "unknown",
           coverage: dimVal.coverage_pct ?? 0,

@@ -5,8 +5,19 @@ import path from "path";
 
 // 契约单一事实来源（仓库根 role_contract.json），Phase 0/1 CI 双向断言防回归：
 // 后端 test_role_contract.py 校验 rbac 与生成物，本文件校验前端视图分流与生成物。
+interface ContractRoleSpec {
+  ui_view: string;
+  permission_tier: string;
+}
+
+interface RoleContract {
+  roles: Record<string, ContractRoleSpec>;
+}
+
 const contractPath = path.join(__dirname, "../../../role_contract.json");
-const contract = JSON.parse(fs.readFileSync(contractPath, "utf8"));
+const contract = JSON.parse(
+  fs.readFileSync(contractPath, "utf8"),
+) as RoleContract;
 
 // 角色 → 视图分流（与 dashboard/layout.tsx:86 的渲染判断、user-menu.tsx 的
 // viewOf 保持一致，且必须对齐后端 rbac/model.py::get_role_from_user_info 的权限映射）。
@@ -63,13 +74,13 @@ describe("role_contract.json 契约双向一致性（Phase 0 防回归）", () =
   });
 
   it("viewOf 的 ui_view 与契约一致", () => {
-    for (const [role, spec] of Object.entries<any>(contract.roles)) {
+    for (const [role, spec] of Object.entries(contract.roles)) {
       expect(viewOf(role).tone).toBe(spec.ui_view);
     }
   });
 
   it("isEngineerRole 与契约 ui_view 一致（engineer<->true）", () => {
-    for (const [role, spec] of Object.entries<any>(contract.roles)) {
+    for (const [role, spec] of Object.entries(contract.roles)) {
       expect(isEngineerRole(role)).toBe(spec.ui_view === "engineer");
     }
   });
@@ -77,13 +88,13 @@ describe("role_contract.json 契约双向一致性（Phase 0 防回归）", () =
 
 describe("role-contract.generated.ts 与契约 JSON 一致（codegen 防漂移）", () => {
   it("生成物 ROLE_UI_VIEW 与契约 ui_view 完全对齐", () => {
-    for (const [role, spec] of Object.entries<any>(contract.roles)) {
+    for (const [role, spec] of Object.entries(contract.roles)) {
       expect(ROLE_UI_VIEW[role]).toBe(spec.ui_view);
     }
   });
 
   it("生成物 ROLE_TIER 与契约 permission_tier 完全对齐", () => {
-    for (const [role, spec] of Object.entries<any>(contract.roles)) {
+    for (const [role, spec] of Object.entries(contract.roles)) {
       expect(ROLE_TIER[role as keyof typeof ROLE_TIER]).toBe(spec.permission_tier);
     }
   });

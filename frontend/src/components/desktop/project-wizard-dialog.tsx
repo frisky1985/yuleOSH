@@ -54,7 +54,7 @@ export function ProjectWizardDialog({ open, onOpenChange, onCreated }: ProjectWi
   const [description, setDescription] = useState("");
   const [templateId, setTemplateId] = useState("blank");
   const [templates, setTemplates] = useState<ProjectTemplateMeta[]>([]);
-  const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [loadingTemplates, setLoadingTemplates] = useState(open);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,20 +63,24 @@ export function ProjectWizardDialog({ open, onOpenChange, onCreated }: ProjectWi
     onOpenChange(false);
   }, [onOpenChange, submitting]);
 
-  // Reset the wizard each time it is reopened.
-  useEffect(() => {
-    if (!open) return;
-    setStep(1);
-    setName("");
-    setDescription("");
-    setTemplateId("blank");
-    setError(null);
-  }, [open]);
+  // Reset the wizard each time it is reopened. 渲染期按 prop 变化调整 state，
+  // 避免在 effect 中同步 setState。
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setStep(1);
+      setName("");
+      setDescription("");
+      setTemplateId("blank");
+      setError(null);
+      if (!templates.length) setLoadingTemplates(true);
+    }
+  }
 
   useEffect(() => {
     if (!open || templates.length) return;
     let alive = true;
-    setLoadingTemplates(true);
     apiFetch<{ templates: ProjectTemplateMeta[] }>("/api/v1/desktop/project-templates")
       .then((d) => {
         if (!alive) return;

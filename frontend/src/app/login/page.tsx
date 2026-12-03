@@ -219,8 +219,10 @@ export default function LoginPage() {
         }
         setError("注册失败，请重试");
       }
-    } catch (err: any) {
-      setError(err.message || "请求失败，请检查网络连接");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message || "请求失败，请检查网络连接" : "请求失败，请检查网络连接",
+      );
     } finally {
       setLoading(false);
     }

@@ -22,7 +22,7 @@ export function escapeHtml(input: string): string {
 
 export function simpleMarkdown(content: string): string {
   // Escape raw HTML FIRST — this is the XSS boundary (X-01).
-  let html = escapeHtml(content)
+  const html = escapeHtml(content)
     // Code blocks
     .replace(/```(\w*)\n([\s\S]*?)```/g, '<pre class="bg-[#1e293b] rounded-lg p-3 my-2 overflow-x-auto text-xs text-[#e2e8f0] font-mono"><code>$2</code></pre>')
     // Inline code

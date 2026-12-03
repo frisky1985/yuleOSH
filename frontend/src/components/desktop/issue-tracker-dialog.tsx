@@ -181,49 +181,63 @@ export function IssueTrackerDialog({ open, onOpenChange, projectId }: IssueTrack
   // Creation already returns the full issue — skip the redundant detail fetch.
   const skipDetailRef = useRef<string | null>(null);
 
-  const load = useCallback(async () => {
+  const fetchIssues = useCallback(async () => {
     if (!projectId) return;
+    await apiFetch<{ issues: IssueRow[] }>(
+      `/api/v1/desktop/projects/${projectId}/issues`,
+    )
+      .then((data) => {
+        const list = data.issues || [];
+        setItems(list);
+        setSelectedId((cur) => (list.some((i) => i.id === cur) ? cur : list[0]?.id ?? null));
+      })
+      .catch((e: unknown) => {
+        setError((e as Error).message || "加载问题列表失败");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [projectId]);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    try {
-      const data = await apiFetch<{ issues: IssueRow[] }>(
-        `/api/v1/desktop/projects/${projectId}/issues`,
-      );
-      const list = data.issues || [];
-      setItems(list);
-      setSelectedId((cur) => (list.some((i) => i.id === cur) ? cur : list[0]?.id ?? null));
-    } catch (e) {
-      setError((e as Error).message || "加载问题列表失败");
-    } finally {
-      setLoading(false);
+    await fetchIssues();
+  }, [fetchIssues]);
+
+  // 打开（或切换 projectId）时重置表单与列表。用渲染期按 prop 变化调整 state，
+  // 避免在 effect 中同步 setState 造成额外渲染。
+  const openKey = open ? projectId ?? "" : null;
+  const [prevOpenKey, setPrevOpenKey] = useState<string | null>(null);
+  if (openKey !== prevOpenKey) {
+    setPrevOpenKey(openKey);
+    if (openKey !== null) {
+      setItems([]);
+      setSelectedId(null);
+      setDetail(null);
+      setTitle("");
+      setDescription("");
+      setSeverity("medium");
+      setOwner("");
+      setNote("");
+      setSeverityFilter("all");
+      setStatusFilter("all");
+      setError("");
+      setNotice("");
+      setLoading(Boolean(projectId));
     }
-  }, [projectId]);
+  }
 
   useEffect(() => {
     if (!open) return;
-    setItems([]);
-    setSelectedId(null);
-    setDetail(null);
     skipDetailRef.current = null;
-    setTitle("");
-    setDescription("");
-    setSeverity("medium");
-    setOwner("");
-    setNote("");
-    setSeverityFilter("all");
-    setStatusFilter("all");
-    setError("");
-    setNotice("");
-    load();
-  }, [open, projectId, load]);
+    void fetchIssues();
+  }, [open, projectId, fetchIssues]);
 
   // Detail carries the root-cause / resolution / verification fields, which the
   // list endpoint intentionally omits.
   useEffect(() => {
-    if (!open || !projectId || !selectedId) {
-      setDetail(null);
-      return;
-    }
+    if (!open || !projectId || !selectedId) return;
     if (skipDetailRef.current === selectedId) {
       skipDetailRef.current = null;
       return;

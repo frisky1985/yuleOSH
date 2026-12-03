@@ -43,13 +43,17 @@ export function useRealtimeFeed(opts: UseRealtimeFeedOptions): void {
   const { topics, onEvent, onError, onConnect, onDisconnect, enabled = true, basePath = "/api/v1" } = opts;
   // 用 ref 让回调读到最新函数（避免 effect 频繁重启 EventSource）
   const onEventRef = useRef(onEvent);
-  onEventRef.current = onEvent;
   const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
   const onConnectRef = useRef(onConnect);
-  onConnectRef.current = onConnect;
   const onDisconnectRef = useRef(onDisconnect);
-  onDisconnectRef.current = onDisconnect;
+
+  // 在 effect 内同步最新回调：render 期间读写 ref 会破坏并发渲染的可预测性。
+  useEffect(() => {
+    onEventRef.current = onEvent;
+    onErrorRef.current = onError;
+    onConnectRef.current = onConnect;
+    onDisconnectRef.current = onDisconnect;
+  });
 
   // since_id 在组件生命周期内单调累积（用 ref，避免渲染期间变化）
   const sinceIdRef = useRef<number>(0);

@@ -185,53 +185,74 @@ export function ProjectMgmtDialog({ open, onOpenChange, projectId }: ProjectMgmt
 
   const skipDetailRef = useRef<string | null>(null);
 
-  const load = useCallback(async () => {
+  const fetchData = useCallback(async () => {
     if (!projectId) return;
+    await Promise.all([
+      apiFetch<{ risks: RiskRow[] }>(`/api/v1/desktop/projects/${projectId}/risks`),
+      apiFetch<{ milestones: Milestone[] }>(`/api/v1/desktop/projects/${projectId}/milestones`),
+    ])
+      .then(([riskData, msData]) => {
+        const list = riskData.risks || [];
+        setRisks(list);
+        setMilestones(msData.milestones || []);
+        setSelectedRiskId((cur) => (list.some((r) => r.id === cur) ? cur : list[0]?.id ?? null));
+      })
+      .catch((e: unknown) => {
+        setError((e as Error).message || "加载风险与里程碑失败");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [projectId]);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    try {
-      const [riskData, msData] = await Promise.all([
-        apiFetch<{ risks: RiskRow[] }>(`/api/v1/desktop/projects/${projectId}/risks`),
-        apiFetch<{ milestones: Milestone[] }>(`/api/v1/desktop/projects/${projectId}/milestones`),
-      ]);
-      const list = riskData.risks || [];
-      setRisks(list);
-      setMilestones(msData.milestones || []);
-      setSelectedRiskId((cur) => (list.some((r) => r.id === cur) ? cur : list[0]?.id ?? null));
-    } catch (e) {
-      setError((e as Error).message || "加载风险与里程碑失败");
-    } finally {
-      setLoading(false);
+    await fetchData();
+  }, [fetchData]);
+
+  // 打开（或切换 projectId）时重置表单与列表；渲染期按 prop 变化调整 state，
+  // 避免在 effect 中同步 setState。
+  const openKey = open ? projectId ?? "" : null;
+  const [prevOpenKey, setPrevOpenKey] = useState<string | null>(null);
+  if (openKey !== prevOpenKey) {
+    setPrevOpenKey(openKey);
+    if (openKey !== null) {
+      setTab("risks");
+      setRisks([]);
+      setMilestones([]);
+      setSelectedRiskId(null);
+      setRiskDetail(null);
+      setRiskDesc("");
+      setLikelihood("medium");
+      setImpact("medium");
+      setRiskOwner("");
+      setRiskNote("");
+      setMsTitle("");
+      setMsDate("");
+      setMsDeliverable("");
+      setError("");
+      setNotice("");
+      setLoading(Boolean(projectId));
     }
-  }, [projectId]);
+  }
+
+  // 离开风险页签时清空详情，与列表选中状态保持一致。
+  const [prevTab, setPrevTab] = useState(tab);
+  if (tab !== prevTab) {
+    setPrevTab(tab);
+    if (tab !== "risks") setRiskDetail(null);
+  }
 
   useEffect(() => {
     if (!open) return;
-    setTab("risks");
-    setRisks([]);
-    setMilestones([]);
-    setSelectedRiskId(null);
-    setRiskDetail(null);
     skipDetailRef.current = null;
-    setRiskDesc("");
-    setLikelihood("medium");
-    setImpact("medium");
-    setRiskOwner("");
-    setRiskNote("");
-    setMsTitle("");
-    setMsDate("");
-    setMsDeliverable("");
-    setError("");
-    setNotice("");
-    load();
-  }, [open, projectId, load]);
+    void fetchData();
+  }, [open, projectId, fetchData]);
 
   // The list endpoint omits mitigation / acceptance — fetch them on selection.
   useEffect(() => {
-    if (!open || !projectId || !selectedRiskId || tab !== "risks") {
-      setRiskDetail(null);
-      return;
-    }
+    if (!open || !projectId || !selectedRiskId || tab !== "risks") return;
     if (skipDetailRef.current === selectedRiskId) {
       skipDetailRef.current = null;
       return;

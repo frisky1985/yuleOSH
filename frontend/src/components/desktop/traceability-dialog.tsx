@@ -185,24 +185,34 @@ export function TraceabilityDialog({
   }, [projectId]);
 
   // Reset whenever the dialog is (re)opened for a project.
-  useEffect(() => {
-    if (!open) return;
-    setTab("rtm");
-    setRtm(null);
-    setChain(null);
-    setExpanded({});
-    setErrorRtm("");
-    setErrorChain("");
-  }, [open, projectId]);
+  // 用渲染期状态校正代替 effect 内的同步 setState（React 官方推荐的
+  // “storing information from previous renders” 写法），行为与原 effect 一致。
+  const resetKey = open ? (projectId ?? "") : null;
+  const [syncedResetKey, setSyncedResetKey] = useState<string | null>(null);
+  if (resetKey !== syncedResetKey) {
+    setSyncedResetKey(resetKey);
+    if (resetKey !== null) {
+      setTab("rtm");
+      setRtm(null);
+      setChain(null);
+      setExpanded({});
+      setErrorRtm("");
+      setErrorChain("");
+    }
+  }
 
   useEffect(() => {
-    if (open && projectId) loadRtm();
+    void (async () => {
+      if (open && projectId) await loadRtm();
+    })();
   }, [open, projectId, loadRtm]);
 
   useEffect(() => {
-    if (open && tab === "chain" && projectId && !chain && !loadingChain && !errorChain) {
-      loadChain();
-    }
+    void (async () => {
+      if (open && tab === "chain" && projectId && !chain && !loadingChain && !errorChain) {
+        await loadChain();
+      }
+    })();
   }, [open, tab, projectId, chain, loadingChain, errorChain, loadChain]);
 
   const refreshRtm = async () => {

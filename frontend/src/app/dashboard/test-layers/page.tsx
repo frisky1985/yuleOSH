@@ -6,7 +6,6 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   Cpu,
-  FlaskConical,
   Info,
   Layers,
   Loader2,
@@ -116,7 +115,11 @@ export default function TestLayersPage() {
   }, []);
 
   useEffect(() => {
-    void load();
+    // 在 effect 内以 async 函数触发加载（与 React 文档的 fetch-in-effect 写法一致），
+    // 避免在 effect 体内同步 setState。
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   return (

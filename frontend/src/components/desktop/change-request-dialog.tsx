@@ -146,6 +146,7 @@ export function ChangeRequestDialog({ open, onOpenChange, projectId }: ChangeReq
     }
   }, [projectId]);
 
+  /* eslint-disable react-hooks/set-state-in-effect -- 打开弹窗时重置表单/选中项并立即加载，属「打开动作触发的状态归零」；改为渲染期归零需由父级按 open 重新挂载组件，属结构改动。 */
   useEffect(() => {
     if (!open) return;
     setItems([]);
@@ -158,6 +159,7 @@ export function ChangeRequestDialog({ open, onOpenChange, projectId }: ChangeReq
     setNotice("");
     load();
   }, [open, projectId, load]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const selected = useMemo(
     () => items.find((c) => c.id === selectedId) ?? null,
