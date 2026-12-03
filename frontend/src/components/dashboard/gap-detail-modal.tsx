@@ -1,39 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
-  ChevronRight,
   Clock,
   FileText,
   Link2,
   ListChecks,
   Loader2,
-  Play,
   Target,
   X,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { TaskStageProgress } from "@/components/dashboard/task-stage-progress";
 import {
   getGapDetail,
-  getGapRunStatus,
-  runGap,
   type GapDetailResponse,
-  type GapRunStatus,
 } from "@/lib/api";
-import { subscribeSSE, type SSEHandle } from "@/lib/sse";
-
-// 差距单 run 修复阶段（前端按 progressPct 自动映射）。后端进度跳变间隔较粗，
-// 因此真实运行时会停在「当前阶段」的 spinner，直到子步骤完成才推进。
-const RUN_STAGES = ["排队", "分析差距", "生成 patch", "应用修复", "提交"];
-const RUN_BREAKPOINTS = [0, 5, 25, 55, 90, 100];
 
 const SEVERITY_META: Record<
   string,
@@ -55,117 +42,35 @@ export function GapDetailModal({
   open,
   gapId,
   onClose,
-  onRunComplete,
 }: {
   open: boolean;
   gapId: string | null;
   onClose: () => void;
-  onRunComplete?: () => void;
 }) {
   const [detail, setDetail] = useState<GapDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
 
-  const [runId, setRunId] = useState<string | null>(null);
-  const [runStatus, setRunStatus] = useState<GapRunStatus | null>(null);
-  const [runError, setRunError] = useState("");
-
   // ── Load detail whenever gapId changes ────────────────────────────────
   useEffect(() => {
     if (!open || !gapId) {
-      // Reset state when closed
       setDetail(null);
-      setRunId(null);
-      setRunStatus(null);
       setDetailError("");
-      setRunError("");
       return;
     }
     setDetailLoading(true);
     setDetailError("");
-    setRunId(null);
-    setRunStatus(null);
-    setRunError("");
     getGapDetail(gapId)
       .then((d) => setDetail(d))
       .catch((e) => setDetailError(typeof e === "string" ? e : e?.message || "加载失败"))
       .finally(() => setDetailLoading(false));
   }, [open, gapId]);
 
-  // ── Poll run status while running ────────────────────────────────────
-  useEffect(() => {
-    if (!runId || !gapId) return;
-    let cancelled = false;
-    // 项⑩：优先 SSE 推送单条修复进度（event: run），连接失败/不支持时
-    // 自动退回 getGapRunStatus 指数退避轮询。
-    const handle = subscribeSSE<GapRunStatus>({
-      url: `/api/v1/dashboard/gap-analysis/${encodeURIComponent(gapId)}/status/stream?run_id=${encodeURIComponent(runId)}`,
-      eventName: "run",
-      onStatus: (s) => {
-        if (cancelled) return true;
-        setRunStatus(s);
-        if (s.status === "completed") {
-          onRunComplete?.();
-          return true;
-        }
-        return false;
-      },
-      fallbackPoll: async () => {
-        if (cancelled) return true;
-        try {
-          const s = await getGapRunStatus(gapId, runId);
-          if (cancelled) return true;
-          setRunStatus(s);
-          if (s.status === "completed") {
-            onRunComplete?.();
-            return true;
-          }
-          return false;
-        } catch (e) {
-          if (cancelled) return true;
-          setRunError(e instanceof Error ? e.message : typeof e === "string" ? e : "获取进度失败");
-          return false;
-        }
-      },
-      onError: (e) =>
-        setRunError(e instanceof Error ? e.message : typeof e === "string" ? e : "获取进度失败"),
-    });
-    return () => {
-      cancelled = true;
-      handle.stop();
-    };
-  }, [runId, gapId, onRunComplete]);
-
-  const handleRun = useCallback(async () => {
-    if (!gapId) return;
-    setRunError("");
-    try {
-      const r = await runGap(gapId);
-      setRunId(r.run_id);
-      setRunStatus({
-        run_id: r.run_id,
-        gap_id: r.gap_id,
-        status: r.status,
-        progress_pct: 0,
-        started_at: new Date().toISOString(),
-        finished_at: null,
-        log: [],
-      });
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "运行失败";
-      setRunError(msg);
-    }
-  }, [gapId]);
-
   if (!open) return null;
 
   const item = detail?.item;
   const sev = item ? SEVERITY_META[item.severity] || SEVERITY_META.minor : null;
   const status = item ? STATUS_META[item.status] || STATUS_META.open : null;
-  const isRunning = runStatus?.status === "running" || runStatus?.status === "queued";
-  const isCompleted = runStatus?.status === "completed";
-  const isFailed = runStatus?.status === "failed";
-  const progress = runStatus?.progress_pct ?? 0;
 
   return (
     <div
@@ -305,62 +210,12 @@ export function GapDetailModal({
                 </div>
               )}
 
-              {/* Run section */}
-              <div>
-                <div className="text-[11px] text-[#64748b] mb-1.5 flex items-center gap-1">
-                  <Play className="w-3 h-3" />
-                  修复执行
-                </div>
-                <div className="rounded-lg border border-[#1e293b] bg-[#0a0e17]/60 p-3">
-                  {!runId && !runStatus && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-[#94a3b8]">
-                        点击运行触发相关制品的重跑（设计扫描 / 代码 / 测试 / 证据补齐）
-                      </span>
-                      <Button
-                        onClick={handleRun}
-                        disabled={isRunning}
-                        size="sm"
-                        className="bg-gradient-to-r from-[#10b981] to-[#1677ff] text-white h-8 text-xs gap-1.5 shadow-lg shadow-[#10b981]/20"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        运行
-                      </Button>
-                    </div>
-                  )}
-
-                  {runError && (
-                    <div className="text-xs text-[#ff4d4f] flex items-center gap-1">
-                      <AlertCircle className="w-3.5 h-3.5" />
-                      {runError}
-                    </div>
-                  )}
-
-                  {runStatus && (
-                    <div className="space-y-2">
-                      <TaskStageProgress
-                        stages={RUN_STAGES}
-                        breakpoints={RUN_BREAKPOINTS}
-                        progressPct={progress}
-                        isFailed={isFailed}
-                      />
-                      {runStatus.log.length > 0 && (
-                        <div className="mt-2 max-h-32 overflow-y-auto rounded border border-[#1e293b] bg-black/30 px-2 py-1.5 font-mono text-[10px] text-[#94a3b8] space-y-0.5">
-                          {runStatus.log.map((line, i) => (
-                            <div key={i} className="leading-relaxed">
-                              {line}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {isCompleted && (
-                        <div className="text-[10px] text-[#64748b] flex items-center gap-1 mt-1">
-                          <ChevronRight className="w-3 h-3" />
-                          关闭此弹窗后，列表中该差距项状态会显示为「已完成」
-                        </div>
-                      )}
-                    </div>
-                  )}
+              {/* 治理提示：Web UI 只读，修复请在桌面端执行 */}
+              <div className="rounded-lg border border-[#1677ff]/30 bg-[#1677ff]/10 px-3 py-2.5 flex items-start gap-2">
+                <div className="w-3.5 h-3.5 rounded-full bg-[#1677ff] flex items-center justify-center text-[10px] font-bold text-white shrink-0 mt-0.5">i</div>
+                <div className="text-[11px] text-[#91caff] leading-relaxed">
+                  <div className="font-medium mb-0.5">Web UI 聚焦治理视图</div>
+                  修复执行（运行 Pipeline / 批量修复）请在 <span className="text-[#1677ff] font-medium">yuleOSH 桌面端</span> 操作。下方差距详情、修复步骤、关联需求均可查看参考。
                 </div>
               </div>
 

@@ -13,7 +13,6 @@ import {
   FileText,
   ChevronDown,
   ChevronUp,
-  ChevronRight,
   BarChart3,
   Target,
   Settings,
@@ -21,19 +20,12 @@ import {
   FileDown,
   Info,
   Search,
-  ExternalLink,
-  X,
-  BookMarked,
   Hash,
   ShieldCheck,
   Activity,
   Play,
-  ListChecks,
-  Trash2,
   Clock,
   History,
-  FolderPlus,
-  Sparkles,
   Cpu,
   MessageSquare,
   Coins,
@@ -46,7 +38,6 @@ import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -55,60 +46,40 @@ import {
   getDashboardProjects,
   getSWEStatus,
   getGapAnalysis,
-  getGapDetail,
-  runGap,
   generateEvidence,
   getEvidenceStatus,
   getCoverage,
   type DashboardProject,
-  type SWEStatus,
-  type SWEStatusResponse,
   type GapItem,
-  type GapSummary,
+  type SWEStatusResponse,
   type GapAnalysisResponse,
   type EvidenceTask,
   type CoverageResponse,
-  type KbArticle,
-  type KbArticlesResponse,
-  type FmeaEntry,
-  type FmeaResponse,
-  type MisraTrendPoint,
-  type MisraDistribution,
-  type MisraViolationItem,
-  type MisraTrendResponse,
 } from "@/lib/api";
 import type { UserInfo } from "@/lib/api";
 import { api } from "@/lib/api";
-import { simpleMarkdown } from "@/lib/markdown";
 import { subscribeSSE, type SSEHandle } from "@/lib/sse";
 import { loadGapSelection, saveGapSelection } from "@/lib/gap-selection";
 import {
   listGapRuns,
-  clearGapRuns,
   type GapRunRecord,
 } from "@/lib/gap-run-history";
 import {
   listEvidenceHistory,
   recordEvidence,
-  clearEvidenceHistory,
   type EvidenceHistoryEntry,
 } from "@/lib/evidence-history";
 import { MiniCoverageBar } from "@/components/dashboard/mini-coverage-bar";
 import { SWECard } from "@/components/dashboard/swe-card";
 import { SysLayerSection } from "@/components/dashboard/sys-layer";
-import { EvidenceModal } from "@/components/dashboard/evidence-modal";
 import { TaskStageProgress } from "@/components/dashboard/task-stage-progress";
 import { GapDetailModal } from "@/components/dashboard/gap-detail-modal";
 import { LLMHealthCard } from "@/components/dashboard/llm-health-card";
-import { CreateProjectModal } from "@/components/dashboard/create-project-modal";
-import { DemoGalleryModal, DEMO_SLUGS } from "@/components/dashboard/demo-gallery-modal";
-import LLMSettingsModal from "@/components/dashboard/llm-settings-modal";
-import { GapBatchModal } from "@/components/dashboard/gap-batch-modal";
+import { DEMO_SLUGS } from "@/components/dashboard/demo-gallery-modal";
 import { KnowledgeBaseTab } from "@/components/dashboard/knowledge-base-tab";
 import { MisraTrendsTab } from "@/components/dashboard/misra-trends-tab";
 import { PipelineStageBoard } from "@/components/dashboard/pipeline-stage-board";
 import { LiveSyncBar } from "@/components/dashboard/live-sync-bar";
-import { RunPipelineButton } from "@/components/dashboard/run-pipeline-button";
 import { LoopEngineering } from "@/components/dashboard/loop-engineering";
 import { YuleASRStatus } from "@/components/dashboard/yuleasr-status";
 import { PortfolioCompliance } from "@/components/dashboard/portfolio-compliance";
@@ -116,7 +87,7 @@ import { useRealtimeStore } from "@/lib/realtime-store";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type Tab = "overview" | "gap-analysis" | "knowledge-base" | "misra-trends";
+export type Tab = "overview" | "gap-analysis" | "knowledge-base" | "misra-trends";
 
 // ─── Dashboard v2 (五维合规总览) types ─────────────────────────────────────
 
@@ -1348,50 +1319,19 @@ export default function DashboardPage() {
                         </div>
                       )}
                     </div>
-                    <div className="border-t border-[#1e293b] p-2 space-y-1">
-                      <button
-                        onClick={() => setShowCreateModal(true)}
-                        className="w-full text-left px-2 py-1.5 text-xs text-[#722ed1] hover:bg-[#722ed1]/5 rounded transition-colors flex items-center gap-1.5"
-                      >
-                        <FolderPlus className="w-3 h-3" />
-                        新建项目
-                      </button>
-                      <button
-                        onClick={() => setShowDemoGallery(true)}
-                        className="w-full text-left px-2 py-1.5 text-xs text-[#1677ff] hover:bg-[#1677ff]/5 rounded transition-colors flex items-center gap-1.5"
-                      >
-                        <Sparkles className="w-3 h-3" />
-                        加载示例项目
-                      </button>
+                    <div className="border-t border-[#1e293b] p-2">
+                      <div className="text-[10px] text-[#64748b] text-center">
+                        新建/加载示例请在桌面端操作
+                      </div>
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* 右侧动作组：运行 Pipeline + 生成证据包 紧贴靠右 */}
-              <div className="flex items-center gap-2 sm:ml-auto">
-                {/* 一键触发 LLM 流水线（UI 触发路径）：直接 POST /api/v1/pipeline/run，
-                    触发后 ActiveProjectsCard / LiveSyncBar 经 1s 轮询项目索引实时回显。 */}
-                <RunPipelineButton project={selectedProjectObj} />
-
-                {/* Evidence button */}
-                <Button
-                  onClick={handleGenerateEvidence}
-                  disabled={evGenerating || !selectedProject}
-                  className="bg-gradient-to-r from-[#722ed1] to-[#1677ff] text-white hover:from-[#722ed1]/90 hover:to-[#1677ff]/90 shadow-lg shadow-[#722ed1]/20 gap-2 disabled:opacity-60"
-                >
-                  {evGenerating ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      生成中...
-                    </>
-                  ) : (
-                    <>
-                      <Download className="w-4 h-4" />
-                      生成证据包
-                    </>
-                  )}
-                </Button>
+              {/* 治理提示条：Web UI 聚焦治理视图，操作功能请在桌面端执行 */}
+              <div className="flex items-center gap-2 sm:ml-auto rounded-lg border border-[#1677ff]/30 bg-[#1677ff]/10 px-3 py-1.5 text-xs text-[#91caff]">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Web UI 聚焦治理 · 操作请用 <Link href="/desktop" className="text-[#1677ff] hover:underline font-medium">桌面端</Link></span>
               </div>
             </div>
 
@@ -1694,26 +1634,6 @@ export default function DashboardPage() {
                   </span>
                 </span>
                 <div className="flex items-center gap-2">
-                  {evidenceHistory.length > 0 && (
-                    <span
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (
-                          window.confirm(
-                            `确定清空当前项目（${selectedProjectObj?.name || selectedProject}）的证据历史吗？`,
-                          )
-                        ) {
-                          clearEvidenceHistory(selectedProject);
-                          setEvidenceHistory([]);
-                        }
-                      }}
-                      className="flex items-center gap-1 text-[11px] text-[#94a3b8] hover:text-[#ff4d4f] px-2 py-1 rounded hover:bg-[#ff4d4f]/5 cursor-pointer"
-                      title="清空当前项目证据历史"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      清空
-                    </span>
-                  )}
                   {evHistoryOpen ? (
                     <ChevronUp className="w-4 h-4 text-[#64748b]" />
                   ) : (
@@ -2113,30 +2033,10 @@ export default function DashboardPage() {
                   <FileDown className="w-3.5 h-3.5" />
                   导出 CSV
                 </Button>
-                <div className="w-px h-5 bg-[#1e293b] mx-0.5" />
-                <Button
-                  disabled={!selectedGapIds.length}
-                  onClick={() => {
-                    setBatchMode("analyze");
-                    setShowBatchModal(true);
-                  }}
-                  className="border-[#1e293b] text-[#94a3b8] h-9 text-xs gap-1.5 hover:text-white hover:bg-[#722ed1]/15 disabled:opacity-40"
-                  variant="outline"
-                >
-                  <ListChecks className="w-3.5 h-3.5 text-[#722ed1]" />
-                  批量分析
-                </Button>
-                <Button
-                  disabled={!selectedGapIds.length}
-                  onClick={() => {
-                    setBatchMode("remediate");
-                    setShowBatchModal(true);
-                  }}
-                  className="bg-gradient-to-r from-[#10b981] to-[#1677ff] text-white h-9 text-xs gap-1.5 disabled:opacity-50 shadow-lg shadow-[#10b981]/20"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  批量修复
-                </Button>
+                <div className="hidden sm:flex items-center gap-1 rounded-lg border border-[#1677ff]/30 bg-[#1677ff]/10 px-2.5 py-1 text-[10px] text-[#91caff]">
+                  <AlertTriangle className="w-3 h-3" />
+                  <span>批量修复请在桌面端执行</span>
+                </div>
               </div>
             </div>
 
@@ -2201,26 +2101,6 @@ export default function DashboardPage() {
                   </span>
                 </span>
                 <div className="flex items-center gap-2">
-                  {gapRuns.length > 0 && (
-                    <span
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (
-                          window.confirm(
-                            `确定清空当前项目（${selectedProjectObj?.name || selectedProject}）的全部运行历史吗？`,
-                          )
-                        ) {
-                          clearGapRuns(selectedProject);
-                          setGapRuns([]);
-                        }
-                      }}
-                      className="flex items-center gap-1 text-[11px] text-[#94a3b8] hover:text-[#ff4d4f] px-2 py-1 rounded hover:bg-[#ff4d4f]/5 cursor-pointer"
-                      title="清空当前项目运行历史"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      清空
-                    </span>
-                  )}
                   {runsOpen ? (
                     <ChevronUp className="w-4 h-4 text-[#64748b]" />
                   ) : (
@@ -2307,29 +2187,6 @@ export default function DashboardPage() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b border-[#1e293b]">
-                          <th className="w-10 py-3 px-3 text-center">
-                            <input
-                              type="checkbox"
-                              className="accent-[#722ed1] w-4 h-4 cursor-pointer"
-                              checked={
-                                displayGapItems.length > 0 &&
-                                displayGapItems.every((i) => selectedGapIds.includes(i.id))
-                              }
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setSelectedGapIds((prev) =>
-                                    Array.from(
-                                      new Set([...prev, ...displayGapItems.map((i) => i.id)])
-                                    )
-                                  );
-                                } else {
-                                  const cur = new Set(displayGapItems.map((i) => i.id));
-                                  setSelectedGapIds((prev) => prev.filter((id) => !cur.has(id)));
-                                }
-                              }}
-                              aria-label="全选"
-                            />
-                          </th>
                           <th className="text-left py-3 px-4 text-xs text-[#64748b] font-medium uppercase tracking-wider">
                             SWE
                           </th>
@@ -2346,7 +2203,7 @@ export default function DashboardPage() {
                             建议
                           </th>
                           <th className="text-right py-3 px-4 text-xs text-[#64748b] font-medium uppercase tracking-wider">
-                            操作
+                            查看
                           </th>
                         </tr>
                       </thead>
@@ -2362,24 +2219,6 @@ export default function DashboardPage() {
                               setShowGapDetail(true);
                             }}
                           >
-                            <td
-                              className="py-3 px-3 text-center"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <input
-                                type="checkbox"
-                                className="accent-[#722ed1] w-4 h-4 cursor-pointer"
-                                checked={selectedGapIds.includes(item.id)}
-                                onChange={(e) =>
-                                  setSelectedGapIds((prev) =>
-                                    e.target.checked
-                                      ? Array.from(new Set([...prev, item.id]))
-                                      : prev.filter((id) => id !== item.id)
-                                  )
-                                }
-                                aria-label={`选择 ${item.id}`}
-                              />
-                            </td>
                             <td className="py-3 px-4">
                               <Badge
                                 variant="outline"
@@ -2421,34 +2260,19 @@ export default function DashboardPage() {
                               <span className="line-clamp-2">{item.suggestion || "-"}</span>
                             </td>
                             <td className="py-3 px-4 text-right">
-                              <div className="inline-flex items-center gap-1.5">
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-7 px-2 text-[11px] text-[#94a3b8] hover:text-white hover:bg-[#722ed1]/15"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedGapId(item.id);
-                                    setShowGapDetail(true);
-                                  }}
-                                >
-                                  <Search className="w-3 h-3 mr-1" />
-                                  分析
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  className="h-7 px-2 text-[11px] bg-gradient-to-r from-[#10b981] to-[#1677ff] text-white disabled:opacity-50"
-                                  disabled={item.status === "completed"}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedGapId(item.id);
-                                    setShowGapDetail(true);
-                                  }}
-                                >
-                                  <Play className="w-3 h-3 mr-1" />
-                                  运行
-                                </Button>
-                              </div>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-[11px] text-[#94a3b8] hover:text-white hover:bg-[#722ed1]/15"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedGapId(item.id);
+                                  setShowGapDetail(true);
+                                }}
+                              >
+                                <Search className="w-3 h-3 mr-1" />
+                                查看详情
+                              </Button>
                             </td>
                           </tr>
                         ))}
@@ -2525,68 +2349,13 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {/* Evidence Modal */}
-      <EvidenceModal open={showEvModal} task={evTask} onClose={handleCloseEvModal} />
-
-      {/* Gap detail modal (per-item 分析 / 运行) */}
+      {/* Gap detail modal (只读治理视图) */}
       <GapDetailModal
         open={showGapDetail}
         gapId={selectedGapId}
         onClose={() => {
           setShowGapDetail(false);
           setSelectedGapId(null);
-        }}
-        onRunComplete={() => {
-          // Refresh the gap list so the row reflects the new status.
-          // Use a tiny delay so the in-memory override is fully written
-          // (the server marks the gap "in_progress" synchronously on POST
-          // and "completed" inside the background thread).
-          setTimeout(() => {
-            void loadGapAnalysis(selectedProject, 1, gapSeverity);
-          }, 300);
-        }}
-      />
-
-      {/* Create project modal (方案 B: 内联创建，替代空占位的 CLI 指引按钮) */}
-      <CreateProjectModal
-        open={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
-        onCreated={handleCreated}
-      />
-
-      <DemoGalleryModal
-        open={showDemoGallery}
-        onClose={() => setShowDemoGallery(false)}
-        existingSlugs={demoLoadedSlugs}
-        onLoaded={handleDemoLoaded}
-      />
-
-      <LLMSettingsModal
-        open={showLLMSettings}
-        current={llmCfg}
-        onClose={() => setShowLLMSettings(false)}
-        onSaved={(cfg) => {
-          setLlmCfg(cfg);
-          // 刷新当前模型显示
-          setMyUsage((prev: any) => (prev ? { ...prev, current_model: cfg.model || cfg.provider || prev.current_model } : prev));
-        }}
-      />
-
-      {/* Gap batch modal (bulk analyze / remediate) */}
-      <GapBatchModal
-        open={showBatchModal}
-        mode={batchMode}
-        gapIds={selectedGapIds}
-        projectId={selectedProject}
-        onClose={() => {
-          setShowBatchModal(false);
-          // 运行历史（项④）：关闭弹窗时刷新（覆盖修复失败等 onComplete 不触发的情形）。
-          setGapRuns(listGapRuns(selectedProject));
-        }}
-        onComplete={() => {
-          void loadGapAnalysis(selectedProject, 1, gapSeverity);
-          setGapRuns(listGapRuns(selectedProject));
-          setSelectedGapIds([]);
         }}
       />
     </>
