@@ -15,8 +15,8 @@
 
 meta:
   standard: ASPICE
-  version: "3.1"
-  description: "Hardware & Machine Learning Engineering — HWE.1~4 / MLE.1~4"
+  version: "4.0"
+  description: "yuleOSH custom ASPICE 4.0 Hardware & Machine Learning Engineering — HWE.1~4 / MLE.1~4；非官方完整 BP 集合，用于工程证据检查"
 
 hwe.1:
   id: "HWE.1"

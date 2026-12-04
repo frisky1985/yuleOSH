@@ -15,7 +15,7 @@
 meta:
   standard: ASPICE
   version: "3.1"
-  description: "Management Support Process Group — ACQ.4 / REU.2 / PIM.3 / SPL.2"
+  description: "yuleOSH custom ASPICE 3.1 Management Support Process Group — ACQ.4 / REU.2 / PIM.3 / SPL.2；非官方完整 BP 集合，用于工程证据检查"
 
 acq.4:
   id: "ACQ.4"

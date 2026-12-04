@@ -4,7 +4,7 @@
 meta:
   standard: ASPICE
   version: "3.1"
-  description: "Software Engineering Process Group — SWE.1~SWE.6"
+  description: "yuleOSH custom ASPICE 3.1 Software Engineering Process Group — SWE.1~SWE.6；非官方完整 BP 集合，用于工程证据检查"
 
 swe.1:
   id: "SWE.1"

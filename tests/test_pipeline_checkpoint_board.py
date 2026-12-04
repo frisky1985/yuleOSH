@@ -396,7 +396,6 @@ class TestPipelineRerun:
                 "agent-pipeline", str(tmp_path), "rerun")
         assert called["mode"] == "full"
 
-
 class TestPipelineStop:
     """B4-看板「停止」：POST /api/v1/pipeline/stop（步骤边界生效）。"""
 

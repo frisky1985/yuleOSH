@@ -15,7 +15,7 @@
 meta:
   standard: ASPICE
   version: "3.1"
-  description: "Supporting & Project Management — SUP.1/8/9/10 + MAN.1/2/3/4"
+  description: "yuleOSH custom ASPICE 3.1 Supporting & Project Management — SUP.1/8/9/10 + MAN.1/2/3/4；非官方完整 BP 集合，用于工程证据检查"
 
 sup.1:
   id: "SUP.1"

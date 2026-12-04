@@ -87,7 +87,7 @@ import LLMSettingsModal from "@/components/dashboard/llm-settings-modal";
 import { GapBatchModal } from "@/components/dashboard/gap-batch-modal";
 import { KnowledgeBaseTab } from "@/components/dashboard/knowledge-base-tab";
 import { MisraTrendsTab } from "@/components/dashboard/misra-trends-tab";
-import { PipelineStageBoard } from "@/components/dashboard/pipeline-stage-board";
+import { DeliveryStatusCard } from "@/components/dashboard/delivery-status-card";
 import { LiveSyncBar } from "@/components/dashboard/live-sync-bar";
 import { RunPipelineButton } from "@/components/dashboard/run-pipeline-button";
 import { LoopEngineering } from "@/components/dashboard/loop-engineering";
@@ -102,14 +102,16 @@ import { useRealtimeStore } from "@/lib/realtime-store";
 interface ComplianceDimension {
   key: string;
   label: string;
-  score: number;
+  score: number | null;
   weight: number;
-  status: "good" | "warning" | "critical";
+  status: "good" | "warning" | "critical" | "unknown";
   note?: string | null;
 }
 
 interface DashboardV2Overview {
-  compliance_score: number;
+  compliance_score: number | null;
+  score_status?: "available" | "partial" | "unavailable";
+  score_semantics?: "engineering_evidence_health";
   dimensions: ComplianceDimension[];
   coverage: number;
   test_pass_rate: number;
@@ -215,7 +217,8 @@ function gapStatusColor(s: string): string {
   }
 }
 
-function complianceScoreColor(score: number): string {
+function complianceScoreColor(score: number | null): string {
+  if (score == null) return "#64748b";
   if (score >= 80) return "#10b981";
   if (score >= 60) return "#faad14";
   return "#ff4d4f";
@@ -260,8 +263,8 @@ function formatRunTime(epoch: number): string {
   }
 }
 
-function clampScore(score: number): number {
-  return Math.max(0, Math.min(100, score));
+function clampScore(score: number | null): number {
+  return score == null ? 0 : Math.max(0, Math.min(100, score));
 }
 
 // 生成进度可视化（头脑风暴项⑧）：证据包生成的阶段定义，供常驻横幅复用
@@ -353,44 +356,11 @@ function UsageStat({
 
 
 /**
- * PipelineStageBoardLive —— 把「当前正在跑的 step」从 realtime store 取出来
- * 喂给 PipelineStageBoard。让 9 阶段看板上方实时显示当前 step 标题，而不是
- * 单纯改色。前端看板变成「知道现在跑哪一步」。
- */
-function PipelineStageBoardLive() {
-  const realtime = useRealtimeStore();
-  const runningRuns = Object.values(realtime.activeRuns).filter(
-    (r) => r.status === "running",
-  );
-  // 取 step_index 最大的（最新推进的）
-  const active = runningRuns.sort((a, b) =>
-    (b.current_stage_index ?? -1) - (a.current_stage_index ?? -1),
-  )[0];
-  return (
-    <PipelineStageBoard
-      totalSteps={24}
-      activeStep={
-        active
-          ? {
-              step_index: active.current_stage_index ?? -1,
-              step_key: active.current_stage_key || "",
-              step_title: active.current_stage_title || "",
-              agent: active.agent || "",
-              run_id: active.run_id,
-            }
-          : null
-      }
-    />
-  );
-}
-
-
-/**
  * ActiveProjectsCard —— overview 页顶部「活跃项目」卡（头脑风暴项 ④ 落地）。
  *
  * 监听 realtime store: 0 个活跃 run 时整卡折叠（避免空状态噪音）;
  * ≥1 个时显示:
- *  - featured run 横幅: 项目名 + 当前 stage 标题 + agent + 步骤 N/24 +
+ *  - featured run 横幅: 项目名 + 当前步骤标题 + agent + 当前步骤序号 +
  *    「跳到流水线」按钮（用 router.push, 与侧栏 nav 行为一致）
  *  - 项目数字总览: 每个项目一行（活跃指示灯 + 缺需求红 / 待测试蓝 /
  *    证据数绿）—— 数字徽标由 store 实时填充（evidence_count 由
@@ -426,7 +396,6 @@ function ActiveProjectsCard() {
     : null;
   const projectList = projectIndex;
   const stepIdx = featured ? (featured.current_stage_index ?? -1) : -1;
-  const stepPct = Math.max(0, Math.min(100, ((stepIdx + 1) / 24) * 100));
   // ── Stage-5 (2026-09-05): 阶段耗时 ──────────────────────────────────
   // 来自 stage_start 事件的 timestamp; 5s 重渲染驱动 elapsed 更新。
   const elapsedMs = featured?.stage_started_at
@@ -469,7 +438,7 @@ function ActiveProjectsCard() {
                   {featured.current_stage_title || featured.current_stage_key || "—"}
                 </span>
                 <span className="text-[10px] text-[#64748b]">
-                  步骤 {stepIdx >= 0 ? stepIdx + 1 : "—"} / 24
+                  当前步骤 {stepIdx >= 0 ? stepIdx + 1 : "—"}
                   {featured.agent ? ` · ${featured.agent}` : ""}
                 </span>
                 {/* 阶段耗时 (Stage-5) —— 自 stage_start 起累计 */}
@@ -538,13 +507,9 @@ function ActiveProjectsCard() {
               <ArrowRight className="w-3 h-3 ml-1" />
             </Button>
           </div>
-          {/* 进度条 */}
-          <div className="mt-3 h-1.5 rounded-full bg-[#0b1220] overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-[#10b981] to-[#722ed1] transition-all duration-500"
-              style={{ width: `${stepPct}%` }}
-            />
-          </div>
+          <p className="mt-3 text-[10px] text-[#64748b]">
+            交付进度以 Pipeline 中实际 Gate 与步骤记录为准。
+          </p>
         </div>
         )}
 
@@ -1390,6 +1355,11 @@ export default function DashboardPage() {
               <span className="text-[10px] text-[#64748b]">当前角色：{roleLabel}</span>
             </div>
 
+            <DeliveryStatusCard
+              projectName={selectedProjectObj?.name}
+              gates={sweData?.gates ?? []}
+            />
+
             {/* 工程视角：Loop Engineering 置顶（流水线优先） */}
             {perspective === "engineer" && (
               <div className="mb-6">
@@ -1405,7 +1375,7 @@ export default function DashboardPage() {
                 <div className="flex items-center justify-between">
                   <CardTitle className="text-sm font-bold text-[#e2e8f0] flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-[#722ed1]" />
-                    合规总览（五维加权）
+                    工程证据健康度（五维加权）
                   </CardTitle>
                   {v2OverviewLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin text-[#64748b]" />
@@ -1422,12 +1392,10 @@ export default function DashboardPage() {
                     <Loader2 className="w-5 h-5 text-[#722ed1] animate-spin" />
                     <span className="ml-2 text-xs text-[#94a3b8]">加载合规总览...</span>
                   </div>
-                ) : !v2Overview ||
-                  v2Overview.compliance_score == null ||
-                  (v2Overview.note && v2Overview.note.length > 0) ? (
+                ) : !v2Overview || v2Overview.compliance_score == null ? (
                   <div className="py-8 text-center">
                     <Info className="w-6 h-6 text-[#64748b] mx-auto mb-2" />
-                    <p className="text-sm text-[#94a3b8]">暂无数据</p>
+                    <p className="text-sm text-[#94a3b8]">未知 · 真实数据不完整，暂不计算总分</p>
                     {v2Overview?.note && (
                       <p className="text-xs text-[#64748b] mt-1 max-w-xl mx-auto">
                         {v2Overview.note}
@@ -1436,7 +1404,7 @@ export default function DashboardPage() {
                   </div>
                 ) : (
                   <>
-                    {/* 大号合规总分圆环 + 五维横向条 */}
+                    {/* 工程证据健康度圆环 + 五维横向条 */}
                     <div className="grid lg:grid-cols-3 gap-6 items-center">
                       <div className="flex flex-col items-center gap-2">
                         <div className="relative w-28 h-28">
@@ -1476,7 +1444,10 @@ export default function DashboardPage() {
                             </span>
                           </div>
                         </div>
-                        <span className="text-xs text-[#64748b]">合规总分</span>
+                        <span className="text-xs text-[#64748b]">工程证据健康度</span>
+                        <span className="max-w-xs text-center text-[10px] leading-4 text-[#64748b]">
+                          仅反映五维工程指标，不构成 ASPICE 能力等级或正式评估结论
+                        </span>
                       </div>
 
                       <div className="lg:col-span-2 space-y-3">
@@ -1493,7 +1464,7 @@ export default function DashboardPage() {
                                 className="font-bold"
                                 style={{ color: complianceScoreColor(d.score) }}
                               >
-                                {d.score}
+                                {d.score ?? "—"}
                               </span>
                             </div>
                             <div className="h-2 rounded-full bg-[#1e293b] overflow-hidden">
@@ -1633,11 +1604,6 @@ export default function DashboardPage() {
 
             {/* 活跃项目卡（阶段 3 落地）—— 0 个 run 时折叠, 多个 run 时实时展示 featured + 项目数字总览 */}
             <ActiveProjectsCard />
-
-            {/* Pipeline Stage Board — recreated from archived dashboard-v5.html Phase/Stage kanban */}
-            <div className="mt-6">
-            <PipelineStageBoardLive />
-            </div>
 
             {/* 项⑪：真实 LLM 链路状态诊断（配置检查 + 在线探测，不泄露 key） */}
             <div className="mt-6">
@@ -1844,7 +1810,7 @@ export default function DashboardPage() {
                   <div className="flex items-center justify-between">
                     <CardTitle className="text-sm font-bold text-[#e2e8f0] flex items-center gap-2">
                       <Target className="w-4 h-4 text-[#722ed1]" />
-                      ASPICE SWE 合规概览
+                      ASPICE SWE 证据覆盖概览
                     </CardTitle>
                     {sweLoading ? (
                       <Loader2 className="w-4 h-4 animate-spin text-[#64748b]" />
@@ -1861,30 +1827,40 @@ export default function DashboardPage() {
                     <>
                       <div className="mb-4">
                         <div className="flex items-center justify-between text-xs mb-1.5">
-                          <span className="text-[#64748b]">总体合规进度</span>
-                          <span
-                            className="font-bold text-lg"
-                            style={{
-                              color:
-                                sweData.overall_pct >= 80
-                                  ? "#10b981"
-                                  : sweData.overall_pct >= 50
-                                  ? "#faad14"
-                                  : "#ff4d4f",
-                            }}
-                          >
-                            {sweData.overall_pct}%
-                          </span>
+                          <span className="text-[#64748b]">总体证据覆盖</span>
+                          {sweData.overall_pct == null ? (
+                            <span className="font-bold text-lg text-[#94a3b8]">未知</span>
+                          ) : (
+                            <span
+                              className="font-bold text-lg"
+                              style={{
+                                color:
+                                  sweData.overall_pct >= 80
+                                    ? "#10b981"
+                                    : sweData.overall_pct >= 50
+                                    ? "#faad14"
+                                    : "#ff4d4f",
+                              }}
+                            >
+                              {sweData.overall_pct}%
+                            </span>
+                          )}
                         </div>
-                        <div className="h-3 rounded-full bg-[#1e293b] overflow-hidden">
-                          <div
-                            className="h-full rounded-full transition-all duration-700"
-                            style={{
-                              width: `${sweData.overall_pct}%`,
-                              background: `linear-gradient(90deg, #722ed1, #1677ff)`,
-                            }}
-                          />
-                        </div>
+                        {sweData.overall_pct == null ? (
+                          <p className="rounded-md border border-[#334155] bg-[#0a0e17] px-3 py-2 text-xs text-[#94a3b8]">
+                            真实证据不完整，暂不计算总体覆盖百分比。
+                          </p>
+                        ) : (
+                          <div className="h-3 rounded-full bg-[#1e293b] overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-700"
+                              style={{
+                                width: `${sweData.overall_pct}%`,
+                                background: `linear-gradient(90deg, #722ed1, #1677ff)`,
+                              }}
+                            />
+                          </div>
+                        )}
                       </div>
 
                       {/* SWE.1-SWE.6 Cards */}

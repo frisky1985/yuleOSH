@@ -44,6 +44,7 @@ log = logging.getLogger("pipeline.gates")
 
 __all__ = [
     "GATES",
+    "DEFAULT_GATE_KEYS",
     "GATE_STATUS_ORDER",
     "aggregate_gate_status",
     "artifact_index",
@@ -265,6 +266,10 @@ GATES: list[dict] = [
         "step_keys": ["spl2-release", "spl2-review", "final-report"],
     },
 ]
+
+# 默认交付范围：SYS/SWE、安全、VAL、测量与风险。采购、复用、硬件、
+# 机器学习及组织级过程须按项目适用范围显式加入，不做无差别全量运行。
+DEFAULT_GATE_KEYS = frozenset(f"G{i}" for i in range(14))
 
 # gate status 聚合优先级 (worst-wins, 越靠前越严重):
 #   failed  — 有步骤明确失败 (含 incomplete/error)

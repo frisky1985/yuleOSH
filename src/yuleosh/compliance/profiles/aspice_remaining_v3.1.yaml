@@ -6,7 +6,7 @@
 meta:
   standard: ASPICE
   version: '3.1'
-  description: Remaining process areas — ACQ.1/2/3, SPL.1, SUP.2~7, PIM.1/2, REU.1
+  description: "yuleOSH custom ASPICE 3.1 Remaining process areas — ACQ.1/2/3, SPL.1, SUP.2~7, PIM.1/2, REU.1；非官方完整 BP 集合，用于工程证据检查"
 acq.1:
   id: ACQ.1
   title: Acquisition Preparation

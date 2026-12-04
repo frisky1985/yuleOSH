@@ -179,8 +179,8 @@ class TestOverview:
         assert data["devices_summary"]["online"] == 1
         assert data["generated_at"]
 
-    def test_overview_no_data_zeros_with_note(self, monkeypatch):
-        """GIVEN 全部数据源无数据 WHEN overview THEN 0/空 + note，禁止演示数据。"""
+    def test_overview_no_data_is_unknown_with_note(self, monkeypatch):
+        """无数据不是 0 分或 critical：总分与维度都必须显式未知。"""
         monkeypatch.setattr(D2, "_load_coverage",
                             lambda: (0.0, "覆盖率无真实数据（c-coverage.json 缺失）"))
         monkeypatch.setattr(D2, "_load_test_pass_rate",
@@ -200,7 +200,10 @@ class TestOverview:
         payload, status = _req("GET", "overview")
         data = payload["data"]
         assert status == 200
-        assert data["compliance_score"] == 0.0
+        assert data["compliance_score"] is None
+        assert data["score_status"] == "unavailable"
+        assert all(d["score"] is None for d in data["dimensions"])
+        assert all(d["status"] == "unknown" for d in data["dimensions"])
         assert data["active_pipelines"] == 0
         assert data["projects_count"] == 0
         assert data["devices_summary"] == {

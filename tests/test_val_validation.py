@@ -158,6 +158,8 @@ class TestReviewGate:
 class TestRegistration:
     def test_profile_loads_val_1(self):
         profile = load_profile("aspice_val_v3.1")
+        assert profile.version == "4.0"
+        assert "custom" in profile.meta.description.lower()
         assert any(a.id == "VAL.1" for a in profile.areas)
         area = next(a for a in profile.areas if a.id == "VAL.1")
         assert {bp.id for bp in area.base_practices} == {

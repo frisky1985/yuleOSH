@@ -316,7 +316,7 @@ def handle_dashboard(method: str, path_tail: str, body: dict,
     if path_tail == "projects" and method == "GET":
         return _dashboard_projects(query, org_id)
     if path_tail == "swe-status" and method == "GET":
-        return _dashboard_swe_status(query)
+        return _dashboard_swe_status(query, org_id)
     if path_tail == "gap-analysis" and method == "GET":
         return _dashboard_gap_analysis(query)
     if path_tail == "gap-analysis/batch-run" and method == "POST":
@@ -420,44 +420,72 @@ def _dashboard_projects(query: dict, org_id: Any = None) -> tuple[dict, int]:
     })
 
 
-def _dashboard_swe_status(query: dict) -> tuple[dict, int]:
-    """GET /api/v1/dashboard/swe-status — SWE.1~SWE.6 compliance status.
+def _dashboard_swe_status(query: dict, org_id: Any = None) -> tuple[dict, int]:
+    """GET /api/v1/dashboard/swe-status — scoped SWE evidence coverage.
 
-    Returns status and overall percentage for each SWE process area.
+    Missing or unreadable evidence is unknown, never a demo pass or a zero score.
     """
     project_id = _get_query_param(query, "project_id")
+    project_dir = _resolve_project_dir(project_id, org_id) if project_id else None
 
-    # Try to load from evidence pack's audit-manifest.json
-    manifest_path = _find_latest_manifest(project_id)
+    manifest_path = (
+        _find_latest_manifest(project_id, project_dir)
+        if project_dir or not project_id else None
+    )
     if manifest_path:
         try:
             manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
             swe_data = manifest.get("swe_status", {})
             if swe_data:
-                return _build_swe_from_manifest(swe_data)
+                return _build_swe_from_manifest(swe_data, project_dir)
         except Exception as e:
             log.debug("Failed to parse audit-manifest: %s", e)
 
-    # Fallback: mock data
-    swe = dict(MOCK_SWE_STATUS)
-    completed = sum(1 for s in swe.values() if s["status"] == "completed")
-    overall_pct = round(completed / len(swe) * 100, 1)
-
-    # M1.5 链路C: SYS 系统层状态 + 门禁 (含 G0)，附加字段不破坏既有 swe 结构
-    sys_status = _build_sys_status()
-    gates = _load_gates_summary()
+    swe = {
+        key: {
+            **item,
+            "status": "unknown",
+            "label": "未知",
+            "color": "#64748b",
+            "description": "暂无该项目真实证据",
+            "last_updated": "-",
+        }
+        for key, item in MOCK_SWE_STATUS.items()
+    }
     return json_ok({
         "swe": swe,
-        "sys_status": sys_status,
-        "gates": gates,
-        "overall_pct": overall_pct,
-        "completed_count": completed,
+        "sys_status": _build_sys_status(project_dir) if project_dir or not project_id else {},
+        "gates": _load_gates_summary(project_dir) if project_dir or not project_id else [],
+        "overall_pct": None,
+        "completed_count": 0,
         "total_count": len(swe),
-        "note": _mock_note(),
+        "note": "暂无该项目真实 SWE 证据，状态未知",
     })
 
 
-def _build_sys_status() -> dict:
+def _resolve_project_dir(project_id: str, org_id: Any) -> Optional[str]:
+    """Resolve an org-owned project to its on-disk evidence root."""
+    if org_id is None:
+        return None
+    try:
+        from yuleosh.store import Store
+        projects = Store().list_org_projects(org_id)
+    except Exception as e:
+        log.debug("Failed to resolve dashboard project %s: %s", project_id, e)
+        return None
+    project = next(
+        (p for p in projects if str(p.get("id")) == str(project_id)), None
+    )
+    if not project:
+        return None
+    home = Path(_evidence_home())
+    candidates = [home / "projects" / str(project.get("id"))]
+    if project.get("slug"):
+        candidates.append(home / ".yuleosh" / "seed" / str(project["slug"]))
+    return str(next((p for p in candidates if p.exists()), candidates[0]))
+
+
+def _build_sys_status(project_dir: Optional[str] = None) -> dict:
     """M1.5 链路C: 构建 SYS.1~5 系统层合规状态 (读 .osh/evidence 产物)。
 
     优先级: sys-review.json (G0 评审通过) → sys-to-swe-trace.json (已生成)
@@ -466,7 +494,7 @@ def _build_sys_status() -> dict:
     try:
         from pathlib import Path
 
-        home = Path(_evidence_home())
+        home = Path(project_dir) if project_dir else Path(_evidence_home())
         ev = home / ".osh" / "evidence"
         areas = ["SYS.1", "SYS.2", "SYS.3", "SYS.4", "SYS.5"]
         review = ev / "sys-review.json"
@@ -485,7 +513,7 @@ def _build_sys_status() -> dict:
         return {}
 
 
-def _load_gates_summary() -> list[dict]:
+def _load_gates_summary(project_dir: Optional[str] = None) -> list[dict]:
     """M1.5 链路C: 读取最新 run 的 gate-summary.json 门禁列表 (含 G0)。
 
     门禁引擎 (gates.py) 已遍历 GATES 把 G0 纳入, 此处仅透传供前端展示。
@@ -494,7 +522,7 @@ def _load_gates_summary() -> list[dict]:
     try:
         from pathlib import Path
 
-        home = Path(_evidence_home())
+        home = Path(project_dir) if project_dir else Path(_evidence_home())
         sess_dir = home / ".osh" / "sessions"
         if not sess_dir.exists():
             return []
@@ -1455,12 +1483,15 @@ def _get_query_param(query: dict, key: str, default: str = "") -> str:
     return val or default
 
 
-def _find_latest_manifest(project_id: str = "") -> Optional[str]:
-    """Find the latest audit-manifest.json in the evidence directory."""
+def _find_latest_manifest(
+    project_id: str = "", project_dir: Optional[str] = None
+) -> Optional[str]:
+    """Find an audit manifest, optionally restricted to one project root."""
+    home = Path(project_dir) if project_dir else Path(_evidence_home())
     candidates = [
-        Path(_evidence_home()) / ".osh" / "evidence" / "audit-manifest.json",
-        Path(_evidence_home()) / ".yuleosh" / "reports" / "audit-manifest.json",
-        Path(_evidence_home()) / "reports" / "audit-manifest.json",
+        home / ".osh" / "evidence" / "audit-manifest.json",
+        home / ".yuleosh" / "reports" / "audit-manifest.json",
+        home / "reports" / "audit-manifest.json",
     ]
     for p in candidates:
         if p.exists():
@@ -1468,7 +1499,9 @@ def _find_latest_manifest(project_id: str = "") -> Optional[str]:
     return None
 
 
-def _build_swe_from_manifest(swe_data: dict) -> tuple[dict, int]:
+def _build_swe_from_manifest(
+    swe_data: dict, project_dir: Optional[str] = None
+) -> tuple[dict, int]:
     """Build SWE status response from audit-manifest data."""
     status_map = {"pass": "completed", "partial": "partial", "fail": "not_started"}
     label_map = {
@@ -1502,6 +1535,8 @@ def _build_swe_from_manifest(swe_data: dict) -> tuple[dict, int]:
 
     return json_ok({
         "swe": swe,
+        "sys_status": _build_sys_status(project_dir),
+        "gates": _load_gates_summary(project_dir),
         "overall_pct": overall_pct,
         "completed_count": completed,
         "total_count": len(swe),

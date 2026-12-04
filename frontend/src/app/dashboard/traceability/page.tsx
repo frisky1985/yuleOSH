@@ -224,7 +224,7 @@ export default function TraceabilityPage() {
   }, [gapCount, setSidebarExtras]);
 
   // ── 批量操作: 写一条审计 + 视觉反馈 (前端无真正后端 mutation,
-  //     仅记录到 localStorage 审计链) ─────────────────────────────────────
+  //     仅记录到 localStorage 本地操作链；不是服务端、不可变或正式审核证据。
   const recordBatchOp = useCallback(
     (op: BatchOp, ids: string[]) => {
       if (ids.length === 0) return;
@@ -403,10 +403,10 @@ export default function TraceabilityPage() {
                   ? "text-[#722ed1] bg-[#722ed1]/10"
                   : "text-[#94a3b8] hover:text-white")
               }
-              title="批量编辑操作审计 (本地持久化)"
+              title="本地操作记录（非正式审核证据）"
             >
               <History className="w-3.5 h-3.5" />
-              审计
+              本地记录
               {auditLog.length > 0 && (
                 <span className="ml-1 rounded-full bg-[#722ed1]/20 px-1.5 py-0.5 text-[10px] font-semibold">
                   {auditLog.length}
@@ -474,7 +474,10 @@ export default function TraceabilityPage() {
             <div className="flex items-center justify-between gap-2 mb-2">
               <div className="flex items-center gap-2 text-xs text-[#c4b5fd] font-semibold">
                 <History className="w-3.5 h-3.5" />
-                批量编辑审计
+                本地操作记录
+                <span className="rounded-full bg-[#faad14]/15 px-1.5 py-0.5 text-[10px] text-[#faad14]">
+                  非正式审核证据
+                </span>
                 <span className="rounded-full bg-[#722ed1]/20 px-1.5 py-0.5 text-[10px]">
                   共 {auditLog.length} 条
                 </span>

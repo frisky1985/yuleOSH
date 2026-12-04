@@ -29,6 +29,26 @@ def test_load_aspice_v3_1_success():
     ]
 
 
+def test_all_builtin_aspice_profiles_declare_custom_scope():
+    """Built-in checks are engineering evidence rules, not an official full PAM."""
+    profile_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src/yuleosh/compliance/profiles"
+    )
+    paths = sorted(profile_dir.glob("aspice*.yaml"))
+    assert paths
+    for path in paths:
+        meta = yaml.safe_load(path.read_text(encoding="utf-8"))["meta"]
+        assert "custom" in meta["description"].lower(), path.name
+        assert "非官方完整 BP 集合" in meta["description"], path.name
+        expected_version = (
+            "4.0" if path.name in {
+                "aspice_val_v3.1.yaml", "aspice_hwe_mle_v3.1.yaml"
+            } else "3.1"
+        )
+        assert meta["version"] == expected_version, path.name
+
+
 def test_lossless_mapping_evidence():
     prof = load_profile("aspice_v3.1")
     swe1 = prof.area_by_id("SWE.1")

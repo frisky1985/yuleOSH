@@ -3,10 +3,17 @@
 import { apiFetch } from "@/lib/api-fetch";
 
 import { marked } from "marked";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRealtimeFeed, type RealtimeFrame } from "@/lib/use-realtime-feed";
 import { pushDelta, type LlmDeltaPayload } from "@/lib/llm-stream-bus";
 import { LLMLiveOutputPanel } from "@/components/dashboard/llm-live-output-panel";
+import {
+  defaultSelectedStepKeys,
+  PipelineGateBoard,
+  selectedRunPayload,
+  type PipelineGateDefinition,
+  type PipelineGateStep,
+} from "@/components/dashboard/pipeline-gate-board";
 import {
   AlertCircle,
   ChevronDown,
@@ -206,12 +213,7 @@ interface CheckpointRun {
   started_at?: string;
 }
 
-interface PipelineStepDef {
-  index: number;
-  key: string;
-  agent: string;
-  name: string;
-}
+type PipelineStepDef = PipelineGateStep;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -270,6 +272,7 @@ const STEP_STATUS_META: Record<
   passed: { label: "已通过", color: "#10b981", symbol: "✓", ring: "#10b981" },
   failed: { label: "失败", color: "#ff4d4f", symbol: "✗", ring: "#ff4d4f" },
   skipped: { label: "已跳过", color: "#faad14", symbol: "⊘", ring: "#faad14" },
+  stale: { label: "已过期", color: "#f59e0b", symbol: "!", ring: "#f59e0b" },
 };
 
 function stepMeta(status: string) {
@@ -310,7 +313,8 @@ export default function PipelinePage() {
   const [mdPreviewError, setMdPreviewError] = useState<Record<string, string>>({});
 
   // ── Pipeline 运行控制（重跑 / 选中某几项 / 续跑 / 停止）──
-  const [steps, setSteps] = useState<{ index: number; key: string; agent: string; name: string }[]>([]);
+  const [steps, setSteps] = useState<PipelineStepDef[]>([]);
+  const [gateDefs, setGateDefs] = useState<PipelineGateDefinition[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [allChecked, setAllChecked] = useState(true);
   const [opRunning, setOpRunning] = useState(false);
@@ -331,7 +335,6 @@ export default function PipelinePage() {
   // 用户自建项目（概览页创建，含中文名）：从 pipeline/list 的 user_projects 合并进下拉
   const [userProjects, setUserProjects] = useState<{ id?: string | number; name: string; path: string; spec: string }[]>([]);
   const [selectedProject, setSelectedProject] = useState("");
-  const [currentRun, setCurrentRun] = useState<{ run_id: string; name: string; status: string; session_dir: string } | null>(null);
   const [runArtifacts, setRunArtifacts] = useState<ArtifactsListResponse | null>(null);
   const [runArtifactsLoading, setRunArtifactsLoading] = useState(false);
   // 视图模式：默认「按项目最新一次」, 取消勾选切换到「全部历史」(向后兼容)
@@ -568,15 +571,20 @@ export default function PipelinePage() {
   useEffect(() => {
     void (async () => {
       try {
-        const res = await apiFetch<{ steps?: PipelineStepDef[] }>("/api/v1/pipeline/steps");
+        const res = await apiFetch<{
+          steps?: PipelineStepDef[];
+          gates?: PipelineGateDefinition[];
+        }>("/api/v1/pipeline/steps");
         const list = (res?.steps || []) as PipelineStepDef[];
+        const gateList = res?.gates || [];
         setSteps(list);
-        // 从 localStorage 恢复勾选（与当前步骤求交集），否则默认全选
+        setGateDefs(gateList);
+        // 恢复用户显式保存的范围；首次使用只选核心 Gate，不默认运行全部过程域。
         const saved = loadSavedSelection();
         const restored =
           saved.length > 0
             ? new Set(list.map((s) => s.key).filter((k) => saved.includes(k)))
-            : new Set(list.map((s) => s.key));
+            : new Set(defaultSelectedStepKeys(list, gateList));
         setSelected(restored);
         setAllChecked(restored.size === list.length);
         persistSelected(restored);
@@ -735,20 +743,19 @@ export default function PipelinePage() {
         } else {
           const ids = steps.filter((s) => selected.has(s.key)).map((s) => s.key);
           if (ids.length === 0) {
-            setOpMsg("请至少勾选一个阶段");
+            setOpMsg("请至少勾选一个步骤");
             return;
           }
-          const res =
-            ids.length === steps.length
-              ? await apiFetch<{ op?: string }>("/api/v1/pipeline/rerun", {
-                  method: "POST",
-                  body: JSON.stringify({ project_dir: selectedProject }),
-                })
-              : await apiFetch<{ op?: string }>("/api/v1/pipeline/retry", {
-                  method: "POST",
-                  body: JSON.stringify({ step_ids: ids, project_dir: selectedProject }),
-                });
-          setOpMsg(`已提交：${res?.op || "ok"}（${ids.length}/${steps.length} 步）`);
+          const project = allProjects.find((item) => item.path === selectedProject);
+          if (!project) {
+            setOpMsg("无法识别项目规范文件，请重新选择项目");
+            return;
+          }
+          const res = await apiFetch<{ op?: string }>("/api/v1/pipeline/retry", {
+            method: "POST",
+            body: JSON.stringify(selectedRunPayload(project, ids)),
+          });
+          setOpMsg(`已提交当前范围：${res?.op || "retry"}（${ids.length}/${steps.length} 步）`);
         }
         // 提交成功后开始接收实时进度（T10：SSE 推送，不可用则退回轮询）
         hasRunRef.current = true;
@@ -762,7 +769,7 @@ export default function PipelinePage() {
         setOpRunning(false);
       }
     },
-    [steps, selected, selectedProject, startStream, loadRuns, loadEvidence]
+    [steps, selected, selectedProject, allProjects, startStream, loadRuns, loadEvidence]
   );
 
   // ── 一键运行 Demo 项目：POST /api/v1/pipeline/run（后台编排器） + 产出物轮询 ──
@@ -800,26 +807,20 @@ export default function PipelinePage() {
       setOpMsg("项目不存在");
       return;
     }
-    // 期望行为：一键运行 = 自动全选所有阶段，再运行整条流水线（编排器本就跑全 24 步，
-    // 这里把勾选态同步为「全选」以匹配用户心智，并让看板进度条以 24 步为分母）。
-    if (steps.length > 0) {
-      const allSet = new Set<string>(steps.map((s) => s.key));
-      setSelected(allSet);
-      setAllChecked(true);
-      persistSelected(allSet);
+    const ids = steps.filter((step) => selected.has(step.key)).map((step) => step.key);
+    if (ids.length === 0) {
+      setOpMsg("请至少在当前适用范围内勾选一个步骤");
+      return;
     }
     setOpRunning(true);
     setOpMsg("");
     try {
-      const res = await apiFetch<{ run_id: string; name: string; status: string; session_dir: string }>(
-        "/api/v1/pipeline/run",
-        { method: "POST", body: JSON.stringify({ spec: proj.spec, project_dir: proj.path, name: proj.name }) }
-      );
-      setCurrentRun({ run_id: res.run_id, name: res.name, status: res.status, session_dir: res.session_dir });
-      setOpMsg(`已启动：${res.name}（${res.run_id}）`);
-      // 启动「运行过程看板」实时推送（与「运行选中」同源）：编排器每步回写
-      // <project_dir>/.yuleosh/checkpoint-state.db，这里按 selectedProject 读取，
-      // G1–G24 进度随各步完成逐格变色。
+      const res = await apiFetch<{ op?: string }>("/api/v1/pipeline/retry", {
+        method: "POST",
+        body: JSON.stringify(selectedRunPayload(proj, ids)),
+      });
+      setOpMsg(`已启动当前范围：${proj.name}（${ids.length}/${steps.length} 步，${res?.op || "retry"}）`);
+      // CheckpointEngine 将未选步骤标记为 skipped；看板按实际步骤总数计算进度。
       hasRunRef.current = true;
       setActiveRunId(null); // 新运行即最新
       void loadRuns();
@@ -836,7 +837,7 @@ export default function PipelinePage() {
     } finally {
       setOpRunning(false);
     }
-  }, [selectedProject, allProjects, steps, loadRunArtifacts, stopRunPoll, startStream, loadRuns, loadEvidence]);
+  }, [selectedProject, allProjects, steps, selected, loadRunArtifacts, stopRunPoll, startStream, loadRuns, loadEvidence]);
 
   useEffect(() => {
     return () => stopRunPoll();
@@ -864,7 +865,7 @@ export default function PipelinePage() {
       // 单文件产出 → 重拉列表 (后端 _artifact_files 单点过滤, 增量生效)
       void loadRunArtifacts();
     } else if (kind === "stage_end") {
-      // 阶段结束触发一次轻量刷新, 让左侧「运行控制」步骤进度实时更新
+      // 步骤结束触发一次轻量刷新，让「运行控制」步骤进度实时更新
       void loadRunArtifacts();
     }
   }, [loadRuns, loadEvidence, loadRunArtifacts]);
@@ -884,7 +885,7 @@ export default function PipelinePage() {
               流水线管理
             </h1>
             <p className="text-xs text-[#94a3b8] mt-0.5">
-              Pipeline 运行记录与阶段产出物（展开行查看产出物树，点击文件预览）
+              以 Gate / 过程域查看运行状态、阻塞原因与真实产出物
             </p>
           </div>
           <Button
@@ -922,8 +923,8 @@ export default function PipelinePage() {
             </div>
             <CardDescription className="text-xs text-[#64748b] mt-1">
               {stepPanelOpen
-                ? "勾选要运行的阶段（默认全选）；可只跑选中的几项，其余标记为跳过"
-                : "已收起阶段选择；展开后可勾选特定阶段，或直接点击下方按钮运行/续跑/停止"}
+                ? "默认选择 G0–G13 核心范围；其他 Gate 按需加入，展开后才显示具体步骤"
+                : "已收起 Gate 选择；可展开调整适用范围，或运行/续跑/停止当前项目"}
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-0">
@@ -944,32 +945,15 @@ export default function PipelinePage() {
                   全选
                 </label>
                 {steps.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                    {steps.map((s) => (
-                      <label
-                        key={s.key}
-                        className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
-                          pipelineRunning ? "cursor-not-allowed opacity-60" : "cursor-pointer"
-                        } ${
-                          selected.has(s.key)
-                            ? "border-[#722ed1]/50 bg-[#722ed1]/10 text-[#e2e8f0]"
-                            : "border-[#1e293b] bg-[#0a0e17] text-[#64748b]"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selected.has(s.key)}
-                          disabled={pipelineRunning}
-                          onChange={() => void toggleStep(s.key)}
-                          className="accent-[#722ed1] w-3.5 h-3.5 shrink-0"
-                        />
-                        <span className="font-mono text-[10px] opacity-60">{s.key}</span>
-                        <span className="truncate">{s.name}</span>
-                      </label>
-                    ))}
-                  </div>
+                  <PipelineGateBoard
+                    gates={gateDefs}
+                    steps={steps}
+                    selected={selected}
+                    onToggleStep={toggleStep}
+                    disabled={pipelineRunning}
+                  />
                 ) : (
-                  <div className="text-xs text-[#64748b]">加载阶段列表…</div>
+                  <div className="text-xs text-[#64748b]">加载 Gate 与步骤列表…</div>
                 )}
                 {pipelineRunning && (
                   <div className="absolute inset-0 flex items-start justify-end rounded-md bg-[#0a0e17]/50 pointer-events-none">
@@ -995,10 +979,10 @@ export default function PipelinePage() {
                 onClick={() => void runDemoProject()}
                 disabled={opRunning || !selectedProject}
                 className="bg-[#722ed1] hover:bg-[#8b5cf6] text-white"
-                title="用编排器（真实 LLM 全链）异步跑选中的项目，产物同步到下方「产出物总览」"
+                title="按当前勾选的适用范围运行；未选步骤会明确标记为跳过"
               >
                 <Play className="w-3.5 h-3.5" />
-                一键运行
+                运行当前范围
               </Button>
               <Button
                 size="sm"
@@ -1046,12 +1030,6 @@ export default function PipelinePage() {
                 </span>
               )}
             </div>
-            {currentRun && (
-              <div className="mt-2 text-xs text-[#94a3b8]">
-                当前运行：<span className="text-[#e2e8f0] font-mono">{currentRun.name}</span>
-                （{currentRun.run_id}）· 状态 <span className="text-[#722ed1]">{currentRun.status}</span>
-              </div>
-            )}
           </CardContent>
         </Card>
 
@@ -1061,7 +1039,7 @@ export default function PipelinePage() {
           polling={isPolling}
           error={checkpointError}
           stepDefs={steps}
-          selectedKeys={selected}
+          gates={gateDefs}
           runs={runs}
           activeRunId={activeRunId}
           onSelectRun={viewRun}
@@ -1505,10 +1483,10 @@ export default function PipelinePage() {
 // ─── 运行过程看板 ────────────────────────────────────────────────────────────
 
 /**
- * T8 生成进度可视化：把「哪些阶段在生成、耗时花在哪里」画出来。
+ * 生成进度可视化：展示步骤状态与耗时分布。
  *
- *  - 分段流程条：每个阶段一格，按状态着色，一眼看完整条流水线的推进情况
- *  - 耗时分布：按 duration_s 归一化的横向条，找出发行里的耗时大头
+ *  - 分段流程条：每个步骤一格，按状态着色
+ *  - 耗时分布：按 duration_s 归一化，定位耗时大头
  */
 function GenerationProgress({ steps }: { steps: StepRecord[] }) {
   const [open, setOpen] = useState(true);
@@ -1532,7 +1510,7 @@ function GenerationProgress({ steps }: { steps: StepRecord[] }) {
           <Activity2 />
           生成进度
           <span className="text-[#64748b]">
-            {steps.length} 阶段 · 累计耗时 {totalDur.toFixed(2)}s
+            {steps.length} 步骤 · 累计耗时 {totalDur.toFixed(2)}s
           </span>
         </span>
         <ChevronDown className={`w-3 h-3 transition-transform ${open ? "rotate-180" : ""}`} />
@@ -1540,7 +1518,7 @@ function GenerationProgress({ steps }: { steps: StepRecord[] }) {
 
       {open && (
         <div className="mt-2.5 space-y-3">
-          {/* 分段流程条：每阶段一格，状态着色 */}
+          {/* 分段流程条：每步骤一格，状态着色 */}
           <div className="flex gap-[2px] h-2.5">
             {steps.map((s) => {
               const meta = stepMeta(s.status || "");
@@ -1555,7 +1533,7 @@ function GenerationProgress({ steps }: { steps: StepRecord[] }) {
             })}
           </div>
 
-          {/* 耗时分布（取最慢的 8 个阶段） */}
+          {/* 耗时分布（取最慢的 8 个步骤） */}
           {timed.length > 0 ? (
             <div className="space-y-1">
               {timed.slice(0, 8).map((s) => {
@@ -1585,7 +1563,7 @@ function GenerationProgress({ steps }: { steps: StepRecord[] }) {
             </div>
           ) : (
             <div className="text-[10px] text-[#475569] py-0.5">
-              暂无耗时数据（阶段尚未执行完成）
+              暂无耗时数据（步骤尚未执行完成）
             </div>
           )}
         </div>
@@ -1598,8 +1576,8 @@ interface CheckpointPanelProps {
   snapshot: CheckpointSnapshot | null;
   polling: boolean;
   error: string;
-  stepDefs: { key: string; name: string; agent: string }[];
-  selectedKeys: Set<string>;
+  stepDefs: PipelineStepDef[];
+  gates: PipelineGateDefinition[];
   runs: CheckpointRun[];
   activeRunId: string | null;
   onSelectRun: (id: string | null) => void;
@@ -1610,12 +1588,11 @@ function CheckpointPanel({
   polling,
   error,
   stepDefs,
-  selectedKeys,
+  gates,
   runs,
   activeRunId,
   onSelectRun,
 }: CheckpointPanelProps) {
-  const [expanded, setExpanded] = useState<string | null>(null);
   const steps = snapshot?.steps ?? [];
   const totals = steps.reduce(
     (acc, s) => {
@@ -1631,15 +1608,11 @@ function CheckpointPanel({
   );
 
   const finished = totals.passed + totals.failed;
-  const total = steps.length || stepDefs.length || 24;
+  const total = steps.length || stepDefs.length;
   const pct = total > 0 ? Math.round((finished / total) * 100) : 0;
 
   const overall = snapshot?.state?.status || (snapshot?.op_active ? "running" : "idle");
   const overallMeta = pipelineStatusMeta(overall);
-
-  // Map stepId → selectedKey status (highlight勾选的列)
-  const selectedByKey = new Map<string, boolean>();
-  for (const d of stepDefs) selectedByKey.set(d.key, selectedKeys.has(d.key));
 
   // 看板默认隐藏（点击运行前不出现），有数据或有轮询时显示
   if (!polling && !snapshot) return null;
@@ -1741,78 +1714,11 @@ function CheckpointPanel({
           <>
             {/* T8：生成进度可视化（分段流程 + 耗时分布） */}
             <GenerationProgress steps={steps} />
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-            {steps.map((s) => {
-              const meta = stepMeta(s.status || "");
-              const isRunning = (s.status || "").toLowerCase() === "running";
-              const isSkipped = (s.status || "").toLowerCase() === "skipped";
-              const isFailed = (s.status || "").toLowerCase() === "failed";
-              const isSelected = selectedByKey.get(s.step_id);
-              const hasError = !!(s.error && String(s.error).trim());
-              const canExpand = isFailed && hasError;
-              const isOpen = expanded === s.step_id;
-              return (
-                <Fragment key={s.step_id}>
-                  <div
-                    className={`flex items-center gap-2 rounded-md border px-2 py-1.5 text-[11px] transition-all ${
-                      isSelected === false
-                        ? "border-[#1e293b]/60 bg-[#0a0e17]/40 text-[#475569]"
-                        : isRunning
-                        ? "border-[#1677ff]/60 bg-[#1677ff]/10 text-[#e2e8f0] shadow-[0_0_0_1px_rgba(22,119,255,0.3)]"
-                        : isSkipped
-                        ? "border-[#faad14]/30 bg-[#0a0e17] text-[#faad14]"
-                        : isFailed
-                        ? "border-[#ff4d4f]/40 bg-[#ff4d4f]/10 text-[#ffb4b4] cursor-pointer hover:bg-[#ff4d4f]/15"
-                        : "border-[#1e293b] bg-[#0a0e17] text-[#cbd5e1]"
-                    }`}
-                    title={
-                      s.error
-                        ? `${s.name} · ${meta.label} · ${s.error}`
-                        : `${s.name} · ${meta.label}${
-                            typeof s.duration_s === "number" ? ` · ${s.duration_s.toFixed(1)}s` : ""
-                          }`
-                    }
-                    onClick={canExpand ? () => setExpanded(isOpen ? null : s.step_id) : undefined}
-                  >
-                    <span
-                      className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold shrink-0 ${
-                        isRunning ? "animate-pulse" : ""
-                      }`}
-                      style={{
-                        color: meta.color,
-                        background: `${meta.color}1f`,
-                        border: `1px solid ${meta.ring}`,
-                      }}
-                    >
-                      {meta.symbol}
-                    </span>
-                    <span className="font-mono opacity-60 shrink-0">{s.step_id}</span>
-                    <span className="truncate flex-1">{s.name}</span>
-                    {typeof s.duration_s === "number" && s.duration_s > 0 && (
-                      <span className="text-[10px] text-[#64748b] shrink-0">
-                        {s.duration_s.toFixed(1)}s
-                      </span>
-                    )}
-                    {canExpand && (
-                      <ChevronDown
-                        className={`w-3 h-3 shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
-                        style={{ color: meta.color }}
-                      />
-                    )}
-                    <span className="text-[10px] shrink-0" style={{ color: meta.color }}>
-                      {meta.label}
-                    </span>
-                  </div>
-                  {isOpen && hasError && (
-                    <div className="col-span-full rounded-md border border-[#ff4d4f]/30 bg-[#ff4d4f]/10 px-3 py-2 text-[11px] text-[#ffc9c9] whitespace-pre-wrap break-words leading-relaxed">
-                      <span className="font-medium text-[#ff4d4f]">失败原因：</span>
-                      {s.error}
-                    </div>
-                  )}
-                </Fragment>
-              );
-            })}
-            </div>
+            <PipelineGateBoard
+              gates={gates}
+              steps={stepDefs}
+              records={steps}
+            />
           </>
         )}
       </CardContent>

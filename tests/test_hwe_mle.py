@@ -109,6 +109,8 @@ def _seed_ml(tmp_path):
 class TestProfile:
     def test_profile_has_eight_areas(self):
         profile = load_profile("aspice_hwe_mle_v3.1")
+        assert profile.version == "4.0"
+        assert "custom" in profile.meta.description.lower()
         ids = {a.id for a in profile.areas}
         assert ids == {"HWE.1", "HWE.2", "HWE.3", "HWE.4",
                        "MLE.1", "MLE.2", "MLE.3", "MLE.4"}

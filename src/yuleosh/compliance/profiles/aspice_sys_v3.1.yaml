@@ -9,7 +9,7 @@
 meta:
   standard: ASPICE
   version: "3.1"
-  description: "System Engineering Process Group — SYS.1~SYS.5 (V 模型左半)"
+  description: "yuleOSH custom ASPICE 3.1 System Engineering Process Group — SYS.1~SYS.5；非官方完整 BP 集合，用于工程证据检查"
 
 sys.1:
   id: "SYS.1"

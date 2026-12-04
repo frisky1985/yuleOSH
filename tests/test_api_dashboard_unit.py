@@ -91,10 +91,15 @@ class TestRouting:
         assert "加载失败" in payload["error"]
 
     def test_swe_status_route(self):
-        """GIVEN GET swe-status WHEN handle THEN swe dict + pct."""
+        """GIVEN no real evidence WHEN swe-status THEN unknown, never demo pass."""
         payload, _ = _handle("GET", "swe-status", {}, {}, handler=None)
         assert set(payload["data"]["swe"]) >= {"SWE1", "SWE6"}
-        assert payload["data"]["overall_pct"] == 50.0
+        assert payload["data"]["overall_pct"] is None
+        assert all(
+            item["status"] == "unknown"
+            for item in payload["data"]["swe"].values()
+        )
+        assert "真实" in payload["data"]["note"]
 
     def test_gap_analysis_route(self):
         """GIVEN GET gap-analysis WHEN handle THEN items + summary."""
@@ -268,20 +273,46 @@ class TestSweStatus:
         assert payload["data"]["note"] is None
         assert payload["data"]["overall_pct"] == 50.0
 
-    def test_corrupt_manifest_falls_back(self, _isolate):
-        """GIVEN corrupt manifest WHEN swe-status THEN mock fallback."""
+    def test_corrupt_manifest_is_unknown(self, _isolate):
+        """GIVEN corrupt manifest WHEN swe-status THEN unknown, never mock."""
         tmp_path = _isolate
         _write(None, tmp_path, ".osh/evidence/audit-manifest.json", "not json{{{")
         payload, _ = _handle("GET", "swe-status", {}, {}, handler=None)
         assert payload["data"]["total_count"] == 6
+        assert payload["data"]["overall_pct"] is None
+        assert all(
+            item["status"] == "unknown"
+            for item in payload["data"]["swe"].values()
+        )
 
-    def test_manifest_without_swe_status_falls_back(self, _isolate):
-        """GIVEN manifest without swe_status WHEN swe-status THEN mock."""
+    def test_manifest_without_swe_status_is_unknown(self, _isolate):
+        """GIVEN manifest without swe_status WHEN swe-status THEN unknown."""
         tmp_path = _isolate
         _write(None, tmp_path, ".osh/evidence/audit-manifest.json",
                {"integrity": {"total_artifacts": 3}})
         payload, _ = _handle("GET", "swe-status", {}, {}, handler=None)
-        assert payload["data"]["overall_pct"] == 50.0
+        assert payload["data"]["overall_pct"] is None
+
+    def test_project_gate_evidence_is_isolated(self, _isolate, monkeypatch):
+        """A selected project must never inherit another project's latest Gates."""
+        tmp_path = _isolate
+        monkeypatch.setattr("yuleosh.store.Store", _fake_store([
+            {"id": 1, "org_id": 1, "name": "Alpha", "slug": "alpha"},
+            {"id": 2, "org_id": 1, "name": "Beta", "slug": "beta"},
+        ]))
+        _write(None, tmp_path, "projects/1/.osh/sessions/run-a/gate-summary.json", {
+            "gates": [{"gate": "G1", "name": "Alpha", "status": "passed"}],
+        })
+        _write(None, tmp_path, "projects/2/.osh/sessions/run-b/gate-summary.json", {
+            "gates": [{"gate": "G2", "name": "Beta", "status": "failed"}],
+        })
+
+        payload, status = _req("GET", "swe-status", query={"project_id": "2"})
+
+        assert status == 200
+        assert payload["data"]["gates"] == [
+            {"gate": "G2", "name": "Beta", "status": "failed"}
+        ]
 
 
 # ── gap-analysis ───────────────────────────────────────────────────────

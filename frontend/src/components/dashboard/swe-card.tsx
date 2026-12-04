@@ -16,13 +16,13 @@ import type { SWEStatus } from "@/lib/api";
 function statusLabel(status: string): string {
   const map: Record<string, string> = {
     completed: "已完成", passed: "通过", running: "运行中",
-    failed: "失败", pending: "待处理", not_run: "未运行",
+    failed: "失败", pending: "待处理", not_run: "未运行", unknown: "未知",
   };
   return map[status] ?? status;
 }
 
 function formatDate(dateStr: string): string {
-  if (!dateStr) return "-";
+  if (!dateStr || dateStr === "-") return "-";
   try { return new Date(dateStr).toLocaleString("zh-CN"); }
   catch { return dateStr; }
 }

@@ -604,21 +604,44 @@ def _trigger_pipeline(body: dict) -> tuple[dict, int]:
 
 
 def _list_pipeline_steps() -> tuple[dict, int]:
-    """GET /api/v1/pipeline/steps — list all pipeline step definitions."""
+    """GET /api/v1/pipeline/steps — list steps and their canonical Gate groups."""
+    from yuleosh.pipeline.gates import DEFAULT_GATE_KEYS, GATES
     from yuleosh.pipeline.step_handlers import PIPELINE_STEPS
 
+    gates = [
+        {
+            "gate": gate["gate"],
+            "name": gate["name"],
+            "step_keys": list(gate["step_keys"]),
+            "advisory": gate.get("advisory", False),
+            "default_selected": gate["gate"] in DEFAULT_GATE_KEYS,
+        }
+        for gate in GATES
+    ]
+    membership = {
+        step_key: gate
+        for gate in gates
+        for step_key in gate["step_keys"]
+    }
     steps = []
     for idx, (step_key, agent, name, _handler) in enumerate(PIPELINE_STEPS, start=1):
+        gate = membership.get(step_key, {})
         steps.append({
             "index": idx,
             "key": step_key,
             "agent": agent,
             "name": name,
+            "gate": gate.get("gate"),
+            "gate_name": gate.get("name"),
+            "advisory": gate.get("advisory", False),
+            "default_selected": gate.get("default_selected", False),
         })
 
     return json_ok({
         "steps": steps,
         "count": len(steps),
+        "gates": gates,
+        "gate_count": len(gates),
     })
 
 
@@ -675,7 +698,8 @@ def _resolve_pipeline_ctx(body: dict) -> tuple[tuple[str, str] | None, str | Non
 
 
 def _run_engine_op(pipeline_name: str, project_dir: str, op: str,
-                  step_id: str = "", selected: list[str] | None = None) -> None:
+                  step_id: str = "", selected: list[str] | None = None,
+                  spec_path: str | None = None) -> None:
     """后台线程执行 CheckpointEngine 控制操作（retry/resume/rerun）。
 
     状态真相源始终是 CheckpointEngine（B2-3 sqlite），本函数只负责触发
@@ -701,7 +725,7 @@ def _run_engine_op(pipeline_name: str, project_dir: str, op: str,
         # 与一键跑（orchestrator）语义一致。spec_path 取默认 project_dir/docs/spec.md。
         engine = CheckpointEngine(
             pipeline_name, project_dir,
-            session_factory=_make_session_factory(project_dir, None, False),
+            session_factory=_make_session_factory(project_dir, spec_path, False),
             state_backend="sqlite",
         )
         # 注册真实步骤定义（与 agent_checkpoint 一致），否则 run() 无步骤可执行，
@@ -781,6 +805,7 @@ def _retry_pipeline(body: dict) -> tuple[dict, int]:
 
     step_id = body.get("step_id", "")
     step_ids = body.get("step_ids") or []
+    spec_path = body.get("spec_path") or None
     if step_ids and not isinstance(step_ids, list):
         return json_error("step_ids must be a list of step_id strings", 400)
     if not step_id and not step_ids:
@@ -800,7 +825,7 @@ def _retry_pipeline(body: dict) -> tuple[dict, int]:
 
     t = threading.Thread(
         target=_run_engine_op,
-        args=(pipeline_name, project_dir, "retry", step_id, step_ids),
+        args=(pipeline_name, project_dir, "retry", step_id, step_ids, spec_path),
         daemon=True,
         name=f"pipeline-retry-{pipeline_name}",
     )

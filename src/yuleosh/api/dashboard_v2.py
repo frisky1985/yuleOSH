@@ -109,9 +109,9 @@ def handle_dashboard_v2(method: str, path_tail: str, body: dict, query: dict,
 def _overview(query: dict, org_id: Any = None) -> tuple[dict, int]:
     """GET /api/v1/dashboard-v2/overview — 数据座舱聚合。
 
-    返回合规总分（五维加权）、五维明细、覆盖率、测试通过率、MISRA 违规数、
-    活跃流水线数、项目数、设备状态汇总。所有指标均来自真实数据源；无数据
-    时显式返回 0/空并在 note 标注原因（禁止造演示数据）。
+    返回工程证据健康度（五维加权）、五维明细及项目运行指标。所有指标均来自
+    真实数据源；无数据时对应分数为 ``null``、状态为 ``unknown``，禁止把未知
+    解释成 0 分或 critical。任一核心维度缺失时不输出总分，避免部分数据冒充整体结论。
     """
     coverage, cov_note = _load_coverage()
     pass_rate, pass_note = _load_test_pass_rate()
@@ -119,31 +119,37 @@ def _overview(query: dict, org_id: Any = None) -> tuple[dict, int]:
     trace_score, trace_note = _load_traceability_score()
     evidence_score, ev_note = _load_evidence_score()
 
-    # MISRA 无数据时不得按"0 违规"给满分 —— 无数据即 0 分 + note（数据真实优先）
-    misra_score = _misra_score(misra_count) if misra_note is None else 0.0
+    # MISRA 无数据不能解释为“0 违规”或满分，也不能解释成 0 分。
+    misra_score = _misra_score(misra_count) if misra_note is None else None
 
     dimension_inputs = [
-        ("coverage", coverage, cov_note),
-        ("test_pass_rate", pass_rate, pass_note),
+        ("coverage", coverage if cov_note is None else None, cov_note),
+        ("test_pass_rate", pass_rate if pass_note is None else None, pass_note),
         ("misra", misra_score, misra_note),
-        ("traceability", trace_score, trace_note),
-        ("evidence", evidence_score, ev_note),
+        ("traceability", trace_score if trace_note is None else None, trace_note),
+        ("evidence", evidence_score if ev_note is None else None, ev_note),
     ]
 
     dimensions = []
     total = 0.0
+    available_count = 0
     for key, raw_score, note in dimension_inputs:
-        score = max(0.0, min(100.0, float(raw_score)))
+        score = (
+            max(0.0, min(100.0, float(raw_score)))
+            if raw_score is not None else None
+        )
         dim = {
             "key": key,
             "label": DIMENSION_LABELS[key],
-            "score": round(score, 2),
+            "score": round(score, 2) if score is not None else None,
             "weight": DIMENSION_WEIGHTS[key],
-            "status": _dimension_status(score),
+            "status": _dimension_status(score) if score is not None else "unknown",
             "note": note,
         }
         dimensions.append(dim)
-        total += dim["score"] * dim["weight"]
+        if score is not None:
+            total += score * DIMENSION_WEIGHTS[key]
+            available_count += 1
 
     pipelines = _load_pipelines()
     active_pipelines = sum(
@@ -163,8 +169,17 @@ def _overview(query: dict, org_id: Any = None) -> tuple[dict, int]:
             notes.append(n)
     note = "；".join(notes) if notes else None
 
+    score_status = (
+        "available" if available_count == len(dimensions)
+        else "partial" if available_count else "unavailable"
+    )
+
     return json_ok({
-        "compliance_score": round(total, 1),
+        "compliance_score": (
+            round(total, 1) if score_status == "available" else None
+        ),
+        "score_status": score_status,
+        "score_semantics": "engineering_evidence_health",
         "dimensions": dimensions,
         "coverage": round(float(coverage), 2),
         "test_pass_rate": round(float(pass_rate), 2),

@@ -575,7 +575,7 @@ interface DashboardProjectsResponse {
 interface SWEStatus {
   name: string;
   short: string;
-  status: "completed" | "partial" | "not_started";
+  status: "completed" | "partial" | "not_started" | "unknown";
   label: string;
   color: string;
   details_url: string;
@@ -601,7 +601,7 @@ interface SWEStatusResponse {
   // M1.5 链路D: 系统层 (SYS.1–5) 状态 + 门禁 (含 G0)
   sys_status?: Record<string, SysLayerStatus>;
   gates?: GateStatus[];
-  overall_pct: number;
+  overall_pct: number | null;
   completed_count: number;
   total_count: number;
   note: string | null;
@@ -961,9 +961,9 @@ export async function getLLMHealth(live = false): Promise<LLMHealth> {
 interface OverviewDimension {
   key: string;
   label: string;
-  score: number;
+  score: number | null;
   weight: number;
-  status: "good" | "warning" | "critical";
+  status: "good" | "warning" | "critical" | "unknown";
   note: string | null;
 }
 
@@ -975,7 +975,9 @@ interface DevicesSummary {
 }
 
 interface OverviewResponse {
-  compliance_score: number;
+  compliance_score: number | null;
+  score_status?: "available" | "partial" | "unavailable";
+  score_semantics?: "engineering_evidence_health";
   dimensions: OverviewDimension[];
   coverage: number;
   test_pass_rate: number;

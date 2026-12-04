@@ -9,6 +9,7 @@ from yuleosh.api.pipeline import (
     _run_pipeline,
     _list_pipeline_steps,
     _list_pipelines,
+    _retry_pipeline,
 )
 
 
@@ -141,6 +142,78 @@ class TestApiPipeline:
         with patch("yuleosh.pipeline.step_handlers.PIPELINE_STEPS", []):
             result, code = _list_pipeline_steps()
             assert result["data"]["count"] == 0
+
+    def test_list_pipeline_steps_exposes_gate_contract(self):
+        """Step metadata and Gate groups must come from the same registry."""
+        from yuleosh.pipeline.gates import GATES
+
+        result, code = _list_pipeline_steps()
+
+        assert code == 200
+        data = result["data"]
+        expected_gates = [
+            {
+                "gate": gate["gate"],
+                "name": gate["name"],
+                "step_keys": list(gate["step_keys"]),
+                "advisory": gate.get("advisory", False),
+                "default_selected": gate["gate"] in {f"G{i}" for i in range(14)},
+            }
+            for gate in GATES
+        ]
+        assert data["gates"] == expected_gates
+        assert data["gate_count"] == len(GATES)
+        steps_by_key = {step["key"]: step for step in data["steps"]}
+        for gate in GATES:
+            for step_key in gate["step_keys"]:
+                step = steps_by_key[step_key]
+                assert step["gate"] == gate["gate"]
+                assert step["gate_name"] == gate["name"]
+                assert step["advisory"] == gate.get("advisory", False)
+                assert step["default_selected"] == (
+                    gate["gate"] in {f"G{i}" for i in range(14)}
+                )
+
+    def test_selected_run_forwards_project_spec(self, tmp_path, monkeypatch):
+        """Selected runs on demo projects must use their actual spec, not docs/spec.md."""
+        monkeypatch.setenv("OSH_HOME", str(tmp_path))
+        spec = tmp_path / "spec.yaml"
+        spec.write_text("project: demo", encoding="utf-8")
+        with patch("yuleosh.api.pipeline.threading.Thread") as thread_cls:
+            result, code = _retry_pipeline({
+                "project_dir": str(tmp_path),
+                "step_ids": ["spec-check"],
+                "spec_path": str(spec),
+            })
+        try:
+            assert code == 200
+            assert result["data"]["mode"] == "selected"
+            assert thread_cls.call_args.kwargs["args"][-1] == str(spec)
+        finally:
+            from yuleosh.api.pipeline import _ENGINE_OP_ACTIVE
+            _ENGINE_OP_ACTIVE.clear()
+
+    def test_engine_selected_run_uses_explicit_spec(self, tmp_path, monkeypatch):
+        """The engine session factory receives the selected project's spec."""
+        from yuleosh.api.pipeline import _run_engine_op, _ENGINE_OP_ACTIVE
+        from yuleosh.engine.checkpoint import CheckpointEngine
+
+        monkeypatch.setenv("OSH_HOME", str(tmp_path))
+        spec = tmp_path / "spec.yaml"
+        spec.write_text("project: demo", encoding="utf-8")
+        with (
+            patch(
+                "yuleosh.engine.agent_checkpoint._make_session_factory",
+                return_value=MagicMock(),
+            ) as factory,
+            patch.object(CheckpointEngine, "run", return_value=True),
+        ):
+            _run_engine_op(
+                "agent-pipeline", str(tmp_path), "retry",
+                selected=["spec-check"], spec_path=str(spec),
+            )
+        _ENGINE_OP_ACTIVE.clear()
+        factory.assert_called_once_with(str(tmp_path), str(spec), False)
 
     def test_unknown_resource(self):
         """Unknown resource returns 404."""

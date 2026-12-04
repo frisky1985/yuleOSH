@@ -49,7 +49,8 @@ function dimensionColor(status?: string): string {
   switch (status) {
     case "good": return "#10b981";
     case "warning": return "#f59e0b";
-    default: return "#ef4444";
+    case "critical": return "#ef4444";
+    default: return "#64748b";
   }
 }
 
@@ -136,15 +137,23 @@ export default function VModelPage() {
 
       {/* Top metrics row */}
       {overview && (
+        <>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <Card className="border-[#1e293b] bg-[#111827]">
             <CardHeader className="pb-1 pt-3 px-4">
-              <CardDescription className="text-xs">合规总分</CardDescription>
+              <CardDescription className="text-xs">工程证据健康度</CardDescription>
             </CardHeader>
             <CardContent className="pt-0 px-4 pb-3">
-              <div className="text-2xl font-bold" style={{ color: dimensionColor(overview.compliance_score >= 80 ? "good" : overview.compliance_score >= 60 ? "warning" : "critical") }}>
-                {overview.compliance_score.toFixed(1)}
+              <div className="text-2xl font-bold" style={{ color: dimensionColor(
+                overview.compliance_score == null ? "unknown"
+                  : overview.compliance_score >= 80 ? "good"
+                    : overview.compliance_score >= 60 ? "warning" : "critical",
+              ) }}>
+                {overview.compliance_score == null ? "—" : overview.compliance_score.toFixed(1)}
               </div>
+              {overview.compliance_score == null && (
+                <div className="mt-1 text-[10px] text-[#94a3b8]">未知 · 等待完整真实数据</div>
+              )}
             </CardContent>
           </Card>
           {overview.dimensions.map((dim) => (
@@ -155,7 +164,7 @@ export default function VModelPage() {
               <CardContent className="pt-0 px-4 pb-3">
                 <div className="flex items-center justify-between">
                   <span className="text-lg font-bold" style={{ color: dimensionColor(dim.status) }}>
-                    {dim.score.toFixed(0)}
+                    {dim.score == null ? "—" : dim.score.toFixed(0)}
                   </span>
                   <Badge
                     variant="outline"
@@ -166,13 +175,18 @@ export default function VModelPage() {
                       background: `${dimensionColor(dim.status)}15`,
                     }}
                   >
-                    {(dim.weight * 100).toFixed(0)}%
+                    {dim.score == null ? "未知" : `${(dim.weight * 100).toFixed(0)}%`}
                   </Badge>
                 </div>
               </CardContent>
             </Card>
           ))}
         </div>
+        <div className="rounded-md border border-[#1e293b] bg-[#111827]/60 px-3 py-2 text-xs text-[#94a3b8]">
+          五维加权仅反映工程证据健康度，不构成 ASPICE 能力等级或正式评估结论。
+          {overview.score_status === "partial" && " 当前仅有部分维度数据，不计算总分。"}
+        </div>
+        </>
       )}
 
       {/* Main content: V-diagram + detail panel */}
