@@ -9,32 +9,17 @@ import {
   Send,
   Play,
   UploadCloud,
-  RefreshCw,
-  ChevronRight,
-  ChevronDown,
-  File as FileIcon,
   Folder,
   Loader2,
   CheckCircle2,
-  XCircle,
   Clock,
   Terminal,
-  Sparkles,
   Search,
-  Filter,
   Copy,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Inbox,
-  Bell,
-  BellOff,
-  ChevronsUpDown,
-  ChevronsDownUp,
-  Settings,
-  LogOut,
-  LogIn,
-  UserRound,
   LayoutDashboard,
   ShieldCheck,
 } from "lucide-react";
@@ -45,10 +30,6 @@ import { apiFetch } from "@/lib/api-fetch";
 import { getDesktopBridge, useHasMounted, useIsDesktop } from "@/lib/desktop-bridge";
 import {
   buildSections,
-  countFiles,
-  filterTree,
-  filterTreeByPaths,
-  firstFile,
   flattenFiles,
   sectionMeta,
   sectionOf,
@@ -56,11 +37,8 @@ import {
 } from "@/lib/artifact-sections";
 import {
   REVIEW_TONES,
-  REVIEW_TONE_META,
-  aggregateReviewTone,
   countReviewTones,
   latestReviewByArtifact,
-  matchesReviewFilter,
   reviewCoverage,
   reviewToneByArtifact,
   staleArtifactsByTree,
@@ -91,10 +69,12 @@ import { GovernanceMenu } from "@/components/desktop/governance-menu";
 import type { GovernanceKey } from "@/components/desktop/governance-menu";
 import { CommandPalette } from "@/components/desktop/command-palette";
 import type { CommandActionKey } from "@/components/desktop/command-palette";
-import { ArtifactTreeLite } from "./components/artifact-tree-lite";
-import { DockMenuItem } from "./components/dock-menu-item";
+import { ArtifactFilesPanel } from "./components/artifact-files-panel";
+import { BoardPanel } from "./components/board-panel";
+import { GapsPanel } from "./components/gaps-panel";
+import { ReviewPanel } from "./components/review-panel";
 import { SyncStatusChip, type SyncStatus } from "./components/sync-status-chip";
-import { timeAgo } from "@/lib/time-ago";
+import { UserDock } from "./components/user-dock";
 import {
   BULK_UNDO_WINDOW_MS,
   NOTIFY_STATE_KEY,
@@ -1656,507 +1636,94 @@ export default function DesktopWorkspacePage() {
           </div>
 
           <div className={sidebarTab === "files" ? "contents" : "hidden"}>
-          <div className="px-3 py-2 text-xs font-semibold text-[#64748b] uppercase tracking-wider flex items-center justify-between shrink-0">
-            <span>产出物分区</span>
-            <button onClick={() => activeId && apiFetch<{ tree: TreeNode }>(`/api/v1/desktop/projects/${activeId}/artifacts`).then(d => setTree(d.tree))}
-              className="text-[#64748b] hover:text-white" title="刷新">
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* 工具栏：搜索 + 展开/折叠 + 过滤 */}
-          <div className="px-3 pb-2 space-y-1.5 shrink-0">
-            <div className="relative">
-              <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#475569]" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索文件..."
-                className="bg-[#111827] border-[#1e293b] text-xs h-7 pl-7"
-              />
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-[#64748b]">
-              <button
-                onClick={() => setOpenSections(Object.fromEntries(Object.keys(openSections).map(k => [k, true])))}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-[#1e293b]"
-                title="全部展开">
-                <ChevronsDownUp className="w-3 h-3" /> 展开
-              </button>
-              <button
-                onClick={() => setOpenSections(Object.fromEntries(Object.keys(openSections).map(k => [k, false])))}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-[#1e293b]"
-                title="全部折叠">
-                <ChevronsUpDown className="w-3 h-3" /> 折叠
-              </button>
-              <button
-                onClick={() => setOnlyWithFiles((v) => !v)}
-                className={`flex items-center gap-1 px-1.5 py-0.5 rounded ${onlyWithFiles ? "text-[#93c5fd] bg-[#1e293b]" : "hover:bg-[#1e293b]"}`}>
-                <Filter className="w-3 h-3" /> 有产物
-              </button>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-[#64748b] shrink-0">评审</span>
-              <select
-                data-testid="review-filter"
-                value={reviewFilter}
-                onChange={(e) => setReviewFilter(e.target.value as ReviewFilter)}
-                className="min-w-0 flex-1 rounded border border-[#1e293b] bg-[#111827] px-1.5 py-0.5 text-[11px] text-[#94a3b8] focus:border-[#1677ff] focus:outline-none"
-              >
-                <option value="all">全部状态</option>
-                <option value="needs_revision">待修订 / 已过期</option>
-                <option value="unreviewed">未评审</option>
-                <option value="approved">已通过</option>
-              </select>
-            </div>
-            {reviewedTotal > 0 && (
-              <div
-                data-testid="review-legend"
-                className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-[#64748b]"
-                title={`${reviewedTotal} 个产物已有评审结论`}
-              >
-                {REVIEW_TONES.filter((tone) => reviewCounts[tone] > 0).map((tone) => (
-                  <span key={tone} className="flex items-center gap-1">
-                    <span className={`h-1.5 w-1.5 rounded-full ${REVIEW_TONE_META[tone].dot}`} />
-                    {REVIEW_TONE_META[tone].label}
-                    <span className="tabular-nums text-[#475569]">{reviewCounts[tone]}</span>
-                  </span>
-                ))}
-                {stalePaths.size > 0 && (
-                  <span data-testid="stale-summary" className="flex items-center gap-1 text-[#f59e0b]">
-                    <AlertTriangle className="h-3 w-3" />
-                    过期 <span className="tabular-nums">{stalePaths.size}</span>
-                  </span>
-                )}
-              </div>
-            )}
-            {searchResults.length > 0 && (
-              <div
-                data-testid="artifact-search-results"
-                className="overflow-hidden rounded border border-[#1e293b] bg-[#111827]"
-              >
-                <div className="border-b border-[#1e293b] px-2 py-1 text-[10px] text-[#64748b]">
-                  内容命中 {searchResults.length} 条 · 点击跳转
-                </div>
-                <div className="max-h-40 overflow-y-auto">
-                  {searchResults.slice(0, 20).map((hit, i) => (
-                    <button
-                      key={`${hit.path}:${hit.line}:${i}`}
-                      type="button"
-                      onClick={async () => {
-                        setQuery("");
-                        await handleSelectFile(hit.path);
-                        setHighlightLine(hit.line);
-                      }}
-                      className="block w-full px-2 py-1 text-left hover:bg-[#1e293b]/60"
-                    >
-                      <div className="truncate font-mono text-[10px] text-[#93c5fd]">
-                        {hit.path}:{hit.line}
-                      </div>
-                      <div className="truncate text-[10px] text-[#64748b]">{hit.text}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 5 大固定分区 */}
-          <div className="flex-1 overflow-y-auto px-1 pb-2">
-            {(() => {
-              const sections = buildSections(tree).map((sec) => {
-                const allFiles = flattenFiles(sec);
-                const coverage = reviewCoverage(allFiles, reviewTones);
-                const aggregate = aggregateReviewTone(allFiles.map((p) => reviewTones[p]));
-                const filtered = filterTreeByPaths(
-                  filterTree(sec, query),
-                  (path) => matchesReviewFilter(path, reviewTones, reviewFilter, stalePaths),
-                );
-                return { sec, filtered, count: countFiles(filtered), coverage, aggregate };
-              }).filter(({ count }) => (reviewFilter !== "all" ? count > 0 : (!onlyWithFiles || count > 0)));
-              if (sections.length === 0) {
-                return (
-                  <div className="px-2 py-4 text-xs text-[#475569] text-center">
-                    {reviewFilter !== "all" ? "没有符合评审筛选的产物" : "暂无产物"}
-                  </div>
-                );
-              }
-
-              return sections.map(({ sec, filtered, count, coverage, aggregate }) => {
-                const isOpen = query.trim() ? true : (openSections[sec.name] ?? true);
-                const meta = sectionMeta(sec.name);
-                const Icon = meta.icon;
-                return (
-                  <div key={sec.name} className="mb-1">
-                    <button
-                      onClick={() => {
-                        const willOpen = !isOpen;
-                        setOpenSections((s) => ({ ...s, [sec.name]: willOpen }));
-                        // 点击分区标题：若展开且当前文件不属于该分区，自动打开首个文件
-                        if (willOpen && (!selectedFile || sectionOf(selectedFile) !== sec.name)) {
-                          const first = firstFile(filtered);
-                          if (first) {
-                            handleSelectFile(first);
-                          } else {
-                            setSelectedFile(null);
-                            setFileContent("");
-                          }
-                        }
-                      }}
-                      className={`w-full flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium rounded transition-colors ${
-                        selectedFile && sectionOf(selectedFile) === sec.name
-                          ? "bg-[#1e293b] text-white"
-                          : "text-[#94a3b8] hover:text-white hover:bg-[#1e293b]/60"
-                      }`}>
-                      {isOpen ? <ChevronDown className="w-3 h-3 shrink-0" /> : <ChevronRight className="w-3 h-3 shrink-0" />}
-                      <Icon className={`w-3.5 h-3.5 shrink-0 ${meta.warn ? "text-[#f59e0b]" : ""}`} />
-                      <span className={`flex-1 text-left ${meta.warn ? "text-[#fbbf24]" : ""}`}>{meta.label}</span>
-                      {aggregate && (
-                        <span
-                          data-testid={`section-review-dot-${sec.name}`}
-                          title={`分区评审：${REVIEW_TONE_META[aggregate].label}`}
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${REVIEW_TONE_META[aggregate].dot}`}
-                        />
-                      )}
-                      {coverage.reviewed > 0 && (
-                        <span
-                          data-testid={`section-review-coverage-${sec.name}`}
-                          className="shrink-0 text-[10px] tabular-nums text-[#64748b]"
-                          title={`已评审 ${coverage.reviewed} / ${coverage.total} 个产物`}
-                        >
-                          {coverage.reviewed}/{coverage.total}
-                        </span>
-                      )}
-                      <span className={`text-[10px] tabular-nums ${count === 0 ? "text-[#475569]" : meta.warn ? "text-[#f59e0b]" : "text-[#64748b]"}`}>{count}</span>
-                    </button>
-                    {meta.hint && isOpen && count > 0 && (
-                      <div className="px-2 pb-1 text-[10px] leading-relaxed text-[#f59e0b]/70">{meta.hint}</div>
-                    )}
-                    {isOpen && filtered && filtered.children && filtered.children.length > 0 && (
-                      <ArtifactTreeLite
-                        nodes={filtered.children}
-                        depth={0}
-                        onSelect={handleSelectFile}
-                        selectedFile={selectedFile}
-                        reviewTones={reviewTones}
-                        stalePaths={stalePaths}
-                      />
-                    )}
-                  </div>
-                );
-              });
-            })()}
-          </div>
-
-          {/* Pipeline runs */}
-          <div className="px-3 py-2 border-t border-[#1e293b] shrink-0">
-            <div className="text-xs font-semibold text-[#64748b] uppercase tracking-wider mb-2">流水线记录</div>
-            {runs.length === 0 ? (
-              <div className="text-xs text-[#475569]">暂无运行记录</div>
-            ) : (
-              <ul className="max-h-44 space-y-0.5 overflow-y-auto">
-                {runs.map((r) => (
-                  <li key={r.job_id}>
-                    <button
-                      type="button"
-                      onClick={() => setRunDetailJob(r.job_id)}
-                      title={`查看运行详情 ${r.job_id}`}
-                      className="flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs text-[#94a3b8] transition-colors hover:bg-[#1e293b]/60 hover:text-white"
-                    >
-                      {r.status === "passed" ? (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#10b981] shrink-0" />
-                      ) : r.status === "failed" ? (
-                        <XCircle className="w-3.5 h-3.5 text-[#ef4444] shrink-0" />
-                      ) : (
-                        <Clock className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" />
-                      )}
-                      <span className="truncate">{r.job_id.slice(0, 10)}</span>
-                      <span className="ml-auto text-[#475569]">{timeAgo(r.completed_at || r.started_at)}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+            <ArtifactFilesPanel
+              activeId={activeId}
+              tree={tree}
+              setTree={setTree}
+              query={query}
+              setQuery={setQuery}
+              openSections={openSections}
+              setOpenSections={setOpenSections}
+              onlyWithFiles={onlyWithFiles}
+              setOnlyWithFiles={setOnlyWithFiles}
+              reviewFilter={reviewFilter}
+              setReviewFilter={setReviewFilter}
+              reviewTones={reviewTones}
+              reviewCounts={reviewCounts}
+              reviewedTotal={reviewedTotal}
+              stalePaths={stalePaths}
+              searchResults={searchResults}
+              setHighlightLine={setHighlightLine}
+              selectedFile={selectedFile}
+              setSelectedFile={setSelectedFile}
+              setFileContent={setFileContent}
+              onSelectFile={handleSelectFile}
+              runs={runs}
+              setRunDetailJob={setRunDetailJob}
+            />
           </div>
 
           {/* 看板视角：当前运行 + 分区产物就绪度 */}
           {sidebarTab === "board" && (
-            <div data-testid="sidebar-board" className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
-              <div className="rounded-lg border border-[#1e293b] bg-[#111827] p-3">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-semibold text-[#94a3b8]">当前运行</span>
-                  <span className={headerState.cls}>{headerState.label}</span>
-                </div>
-                {running ? (
-                  <div className="mt-2 space-y-1.5">
-                    <div className="flex items-center gap-1.5 text-[11px] text-[#93c5fd]">
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                      {pollStage || "准备中"}
-                      {etaText && <span className="ml-auto text-[#64748b]">{etaText}</span>}
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-[#1e293b]">
-                      <div className="h-full bg-gradient-to-r from-[#722ed1] to-[#1677ff] transition-all duration-500" style={{ width: `${pollProgress}%` }} />
-                    </div>
-                    {logTail && <div className="truncate font-mono text-[10px] text-[#475569]" title={lastLogLine}>{logTail}</div>}
-                    <button
-                      type="button"
-                      onClick={() => void handleCancelPipeline()}
-                      disabled={cancelling || !runJobId}
-                      className="w-full rounded border border-[#7f1d1d] px-2 py-1 text-[11px] text-[#f87171] hover:bg-[#7f1d1d]/30 disabled:opacity-50"
-                    >
-                      {cancelling ? "取消中…" : "取消运行"}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="mt-2 space-y-2">
-                    <p className="text-[11px] leading-relaxed text-[#64748b]">
-                      {activeId ? "空闲中。运行后会在这里展示阶段、进度、日志与产物就绪度。" : "请先选择工程。"}
-                    </p>
-                    <Button size="sm" onClick={() => handleRunPipeline()} disabled={!activeId || running}
-                      className="w-full bg-gradient-to-r from-[#722ed1] to-[#1677ff] text-white">
-                      <Play className="w-3.5 h-3.5 mr-1" /> 运行流水线
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">分区产物就绪度</div>
-                <div className="space-y-1">
-                  {boardSections.map(({ sec, total, reviewed, percent, first }) => {
-                    const meta = sectionMeta(sec.name);
-                    const Icon = meta.icon;
-                    return (
-                      <button
-                        key={sec.name}
-                        type="button"
-                        data-testid={`board-section-${sec.name}`}
-                        disabled={!first}
-                        onClick={() => first && locateArtifact(first)}
-                        title={first ? `打开 ${first}` : "该分区暂无产物"}
-                        className="w-full rounded-md border border-[#1e293b] bg-[#111827] px-2 py-1.5 text-left hover:border-[#334155] disabled:opacity-50"
-                      >
-                        <span className="flex items-center gap-1.5 text-[11px] text-[#94a3b8]">
-                          <Icon className="h-3 w-3 shrink-0" />
-                          <span className="flex-1 truncate">{meta.label}</span>
-                          <span className="tabular-nums text-[#64748b]">{total} 个</span>
-                        </span>
-                        <span className="mt-1 flex items-center gap-1.5">
-                          <span className="h-1 flex-1 overflow-hidden rounded-full bg-[#1e293b]">
-                            <span className="block h-full bg-[#10b981]" style={{ width: `${percent}%` }} />
-                          </span>
-                          <span className="text-[10px] tabular-nums text-[#64748b]">{reviewed}/{total} · {percent}%</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {runs.length > 0 && (
-                <div>
-                  <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">最近运行</div>
-                  <ul className="space-y-0.5">
-                    {runs.slice(0, 5).map((r) => (
-                      <li key={r.job_id}>
-                        <button type="button" onClick={() => setRunDetailJob(r.job_id)}
-                          className="flex w-full items-center gap-2 rounded px-1 py-1 text-left text-[11px] text-[#94a3b8] hover:bg-[#1e293b]/60">
-                          {r.status === "passed" ? <CheckCircle2 className="w-3 h-3 text-[#10b981]" />
-                            : r.status === "failed" ? <XCircle className="w-3 h-3 text-[#ef4444]" />
-                            : <Clock className="w-3 h-3 text-[#f59e0b]" />}
-                          <span className="truncate">{r.job_id.slice(0, 10)}</span>
-                          <span className="ml-auto text-[#475569]">{timeAgo(r.completed_at || r.started_at)}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
+            <BoardPanel
+              headerState={headerState}
+              running={running}
+              pollStage={pollStage}
+              pollProgress={pollProgress}
+              etaText={etaText}
+              logTail={logTail}
+              lastLogLine={lastLogLine}
+              cancelling={cancelling}
+              runJobId={runJobId}
+              activeId={activeId}
+              boardSections={boardSections}
+              runs={runs}
+              onRun={() => handleRunPipeline()}
+              onCancel={() => void handleCancelPipeline()}
+              onOpenRun={setRunDetailJob}
+              onLocate={locateArtifact}
+            />
           )}
 
           {/* 缺口视角：按优先级分组的证据缺口，点击即定位 */}
           {sidebarTab === "gaps" && (
-            <div data-testid="sidebar-gaps" className="flex-1 overflow-y-auto px-3 py-3">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">证据缺口 {gapCount}</span>
-                <button type="button" data-testid="gaps-refresh" onClick={() => setGapsRefresh((v) => v + 1)}
-                  className="text-[#64748b] hover:text-white" title="刷新缺口">
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              {gapCount === 0 && (
-                <div className="rounded border border-[#10b981]/30 bg-[#10b981]/5 px-2 py-3 text-center text-[11px] text-[#34d399]">
-                  评审与问题均已闭环
-                </div>
-              )}
-              {([
-                { key: "stale", title: "过期评审", hint: "文件在评审后被修改", items: gapsData.stale, filter: "needs_revision" as ReviewFilter, cls: "text-[#fbbf24]" },
-                { key: "revision", title: "待修订 / 已拒绝", hint: "需要修改后重新评审", items: gapsData.revision, filter: "needs_revision" as ReviewFilter, cls: "text-[#f87171]" },
-                { key: "unreviewed", title: "未评审", hint: "尚无任何评审结论", items: gapsData.unreviewed, filter: "unreviewed" as ReviewFilter, cls: "text-[#93c5fd]" },
-              ]).map((group) => group.items.length > 0 && (
-                <div key={group.key} className="mb-3">
-                  <div className={`px-1 py-1 text-[11px] ${group.cls}`}>
-                    {group.title} <span className="tabular-nums">{group.items.length}</span>
-                    <span className="ml-1 text-[10px] text-[#475569]">{group.hint}</span>
-                  </div>
-                  {group.items.map((p) => (
-                    <button
-                      key={`${group.key}-${p}`}
-                      type="button"
-                      data-testid={`gap-${group.key}-${p}`}
-                      onClick={() => locateArtifact(p, group.filter)}
-                      className="block w-full truncate rounded px-2 py-1 text-left font-mono text-[10px] text-[#94a3b8] hover:bg-[#1e293b]/60 hover:text-white"
-                      title={`${p}（点击定位到文件视角）`}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
-              ))}
-              {openIssues.length > 0 && (
-                <div className="mb-3">
-                  <div className="px-1 py-1 text-[11px] text-[#f87171]">
-                    未闭环问题 <span className="tabular-nums">{openIssues.length}</span>
-                  </div>
-                  {openIssues.map((issue) => (
-                    <button
-                      key={`issue-${issue.id}`}
-                      type="button"
-                      data-testid={`gap-issue-${issue.id}`}
-                      onClick={() => setShowIssues(true)}
-                      className="block w-full truncate rounded px-2 py-1 text-left text-[10px] text-[#fca5a5] hover:bg-[#1e293b]/60"
-                      title={`${issue.title}（${issue.status}）`}
-                    >
-                      {issue.title}
-                      <span className="ml-1 text-[#64748b]">{issue.status}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <GapsPanel
+              gapCount={gapCount}
+              gapsData={gapsData}
+              openIssues={openIssues}
+              onLocate={locateArtifact}
+              onRefresh={() => setGapsRefresh((v) => v + 1)}
+              onOpenIssues={() => setShowIssues(true)}
+            />
           )}
 
           {/* 用户信息 + 设置（参考 Trae 桌面版左下角） */}
-          <div ref={userDockRef} className="relative px-2 py-2 border-t border-[#1e293b] shrink-0">
-            {userMenuOpen && (
-              <div
-                role="menu"
-                aria-label="用户菜单"
-                className="absolute bottom-full left-2 right-2 mb-1 z-30 rounded-lg border border-[#1e293b] bg-[#111827] text-[#e2e8f0] shadow-xl ring-1 ring-black/40 p-1"
-              >
-                <div className="px-2 py-1.5 mb-1 border-b border-[#1e293b]">
-                  <div className="text-xs text-[#e2e8f0] truncate">
-                    {session?.email ?? "未登录"}
-                  </div>
-                  <div className="text-[10px] text-[#64748b] truncate">
-                    {session?.org_name || (session ? "已登录账号" : "数据仅保存在本机")}
-                  </div>
-                </div>
-                {session && (
-                  <DockMenuItem
-                    icon={<UserRound className="w-3.5 h-3.5" />}
-                    label="个人信息"
-                    onClick={() => {
-                      setUserMenuOpen(false);
-                      setAccountOpen(true);
-                    }}
-                  />
-                )}
-                <DockMenuItem
-                  icon={<Settings className="w-3.5 h-3.5" />}
-                  label="用户设置"
-                  onClick={() => {
-                    setUserMenuOpen(false);
-                    setSettingsOpen(true);
-                  }}
-                />
-                <DockMenuItem
-                  icon={<Sparkles className="w-3.5 h-3.5" />}
-                  label="模型设置"
-                  onClick={() => {
-                    setUserMenuOpen(false);
-                    setLlmSettingsOpen(true);
-                  }}
-                />
-                <DockMenuItem
-                  icon={notificationsOn
-                    ? <Bell className="w-3.5 h-3.5" />
-                    : <BellOff className="w-3.5 h-3.5" />}
-                  label={`${isDesktop ? "桌面" : "浏览器"}通知：${notificationsOn ? "开" : "关"}`}
-                  onClick={() => {
-                    setNotificationsOn((v) => {
-                      const next = !v;
-                      try {
-                        window.localStorage.setItem(NOTIFY_STATE_KEY, next ? "on" : "off");
-                      } catch { /* 忽略存储异常 */ }
-                      return next;
-                    });
-                  }}
-                />
-                <div className="my-1 h-px bg-[#1e293b]" />
-                {session ? (
-                  <DockMenuItem
-                    icon={<LogOut className="w-3.5 h-3.5" />}
-                    label="退出登录"
-                    tone="warning"
-                    onClick={() => {
-                      setUserMenuOpen(false);
-                      setLogoutOpen(true);
-                    }}
-                  />
-                ) : (
-                  <DockMenuItem
-                    icon={<LogIn className="w-3.5 h-3.5" />}
-                    label="登录账号"
-                    onClick={() => {
-                      setUserMenuOpen(false);
-                      router.push("/login");
-                    }}
-                  />
-                )}
-                {appVersion && (
-                  <div className="px-2 pt-1 pb-0.5 text-[10px] text-[#475569]">
-                    yuleOSH Desktop v{appVersion}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div
-              className={`flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors ${
-                userMenuOpen ? "bg-[#1e293b]" : "hover:bg-[#1e293b]"
-              }`}
-            >
-              <button
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={userMenuOpen}
-                onClick={() => setUserMenuOpen((v) => !v)}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#722ed1]/20 text-[11px] font-bold text-[#a78bfa]">
-                  {(userName[0] ?? "Y").toUpperCase()}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs text-[#e2e8f0]">{userName}</span>
-                  <span className="block truncate text-[10px] text-[#64748b]">{userSub}</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                title="用户设置"
-                aria-label="用户设置"
-                onClick={() => {
-                  setUserMenuOpen(false);
-                  setSettingsOpen(true);
-                }}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#64748b] hover:text-white hover:bg-[#334155]"
-              >
-                <Settings className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+          <UserDock
+            dockRef={userDockRef}
+            menuOpen={userMenuOpen}
+            onToggleMenu={() => setUserMenuOpen((v) => !v)}
+            onCloseMenu={() => setUserMenuOpen(false)}
+            session={session}
+            notificationsOn={notificationsOn}
+            onToggleNotifications={() => {
+              setNotificationsOn((v) => {
+                const next = !v;
+                try {
+                  window.localStorage.setItem(NOTIFY_STATE_KEY, next ? "on" : "off");
+                } catch { /* 忽略存储异常 */ }
+                return next;
+              });
+            }}
+            isDesktop={isDesktop}
+            appVersion={appVersion}
+            userName={userName}
+            userSub={userSub}
+            onOpenAccount={() => setAccountOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenLlmSettings={() => setLlmSettingsOpen(true)}
+            onLogout={() => setLogoutOpen(true)}
+            onLogin={() => router.push("/login")}
+          />
         </aside>
 
         {/* Center: unified code view */}
@@ -2276,134 +1843,22 @@ export default function DesktopWorkspacePage() {
 
             {/* Review panel —挂在底部，与文件内容解耦 */}
             {selectedFile && (
-              <div className="border-t border-[#1e293b] bg-[#0d111f] shrink-0 px-4 py-3 space-y-2">
-                {stalePaths.has(selectedFile) && (
-                  <div
-                    data-testid="stale-banner"
-                    className="flex items-center gap-1.5 rounded border border-[#f59e0b]/40 bg-[#f59e0b]/10 px-2 py-1 text-[11px] text-[#fbbf24]"
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    该文件在最近一次评审后被修改，评审结论可能已过期，请重新确认。
-                  </div>
-                )}
-                {(() => {
-                  const mine = reviews.filter((r) => r.artifact === selectedFile);
-                  if (mine.length === 0) return null;
-                  const shown = mine.slice(-4);
-                  return (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {mine.length > shown.length && (
-                        <span className="text-[10px] text-[#475569]">共 {mine.length} 条 ·</span>
-                      )}
-                      {shown.map((r) => (
-                        <span key={r.id} className={
-                          `inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border ${
-                            r.status === "approved" ? "border-[#10b981]/40 text-[#10b981] bg-[#10b981]/10" :
-                            r.status === "rejected" ? "border-[#ef4444]/40 text-[#ef4444] bg-[#ef4444]/10" :
-                            "border-[#f59e0b]/40 text-[#fbbf24] bg-[#f59e0b]/10"
-                          }`}>
-                          {r.status === "approved" ? "✅ 通过" : r.status === "rejected" ? "❌ 退回" : "🔍 修改"}
-                          {r.line_start ? (
-                            <span className="text-[#93c5fd]">
-                              L{r.line_start}{r.line_end && r.line_end !== r.line_start ? `-${r.line_end}` : ""}
-                            </span>
-                          ) : null}
-                          {r.comment && <span className="truncate max-w-[120px] text-[#94a3b8]">· {r.comment}</span>}
-                        </span>
-                      ))}
-                    </div>
-                  );
-                })()}
-
-                {/* 批量操作栏 */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[10px] text-[#475569] uppercase tracking-wider mr-1">批量：</span>
-                  {(["requirements", "design", "code", "tests", "evidence"] as const).map((sec) => {
-                    const meta = sectionMeta(sec);
-                    const Icon = meta.icon;
-                    return (
-                      <button key={sec}
-                        onClick={() => bulkReview("section", sec, "approved")}
-                        className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border border-[#10b981]/30 text-[#6ee7b7] hover:bg-[#10b981]/15">
-                        <Icon className="w-3 h-3" /> 全过 {meta.label}
-                      </button>
-                    );
-                  })}
-                  <button
-                    onClick={() => bulkReview("all", undefined, "approved")}
-                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border border-[#10b981]/30 text-[#6ee7b7] hover:bg-[#10b981]/15">
-                    ✅ 全过全部
-                  </button>
-                  {lastBulk && (
-                    <button
-                      onClick={() => void undoLastBulk()}
-                      data-testid="bulk-undo-button"
-                      className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border border-[#f59e0b]/40 text-[#fbbf24] bg-[#f59e0b]/10 hover:bg-[#f59e0b]/20 animate-pulse">
-                      ↶ 撤销上一批 ({Math.max(0, Math.ceil((lastBulk.ts + BULK_UNDO_WINDOW_MS - Date.now()) / 1000))}s)
-                    </button>
-                  )}
-                  <button
-                    onClick={exportReviews}
-                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border border-[#64748b]/40 text-[#94a3b8] hover:bg-[#1e293b] ml-auto">
-                    📄 导出评审报告
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2 text-[11px] text-[#64748b]">
-                  <span className="shrink-0">行范围</span>
-                  <Input
-                    value={lineStart}
-                    onChange={(e) => setLineStart(e.target.value.replace(/[^\d]/g, ""))}
-                    placeholder="起始"
-                    inputMode="numeric"
-                    aria-label="评审起始行"
-                    data-testid="review-line-start"
-                    className="bg-[#111827] border-[#1e293b] text-xs h-7 w-16"
-                  />
-                  <span>–</span>
-                  <Input
-                    value={lineEnd}
-                    onChange={(e) => setLineEnd(e.target.value.replace(/[^\d]/g, ""))}
-                    placeholder="结束"
-                    inputMode="numeric"
-                    aria-label="评审结束行"
-                    data-testid="review-line-end"
-                    className="bg-[#111827] border-[#1e293b] text-xs h-7 w-16"
-                  />
-                  {(lineStart || lineEnd) && (
-                    <button
-                      type="button"
-                      onClick={() => { setLineStart(""); setLineEnd(""); }}
-                      className="rounded px-1.5 py-0.5 hover:bg-[#1e293b]"
-                    >
-                      清除
-                    </button>
-                  )}
-                  <span className="ml-auto text-[10px] text-[#475569]">点击预览行号可快速定位</span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={reviewComment}
-                    onChange={(e) => setReviewComment(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey)}
-                    placeholder="批注（可选，Ctrl+Enter 提交）"
-                    className="bg-[#111827] border-[#1e293b] text-xs flex-1 h-8"
-                  />
-                  <button onClick={() => submitReview("approved")}
-                    className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded border border-[#10b981]/40 text-[#10b981] hover:bg-[#10b981]/15">
-                    ✅ 通过
-                  </button>
-                  <button onClick={() => submitReview("needs_revision")}
-                    className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded border border-[#f59e0b]/40 text-[#fbbf24] hover:bg-[#f59e0b]/15">
-                    🔍 修改
-                  </button>
-                  <button onClick={() => submitReview("rejected")}
-                    className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded border border-[#ef4444]/40 text-[#ef4444] hover:bg-[#ef4444]/15">
-                    ❌ 退回
-                  </button>
-                </div>
-              </div>
+              <ReviewPanel
+                selectedFile={selectedFile}
+                stale={stalePaths.has(selectedFile)}
+                reviews={reviews}
+                onBulkReview={bulkReview}
+                lastBulk={lastBulk}
+                onUndoBulk={() => void undoLastBulk()}
+                onExport={exportReviews}
+                lineStart={lineStart}
+                lineEnd={lineEnd}
+                setLineStart={setLineStart}
+                setLineEnd={setLineEnd}
+                reviewComment={reviewComment}
+                setReviewComment={setReviewComment}
+                onSubmitReview={(status) => void submitReview(status)}
+              />
             )}
           </div>
 
