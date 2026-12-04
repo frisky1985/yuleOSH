@@ -66,6 +66,55 @@ def _valid_token() -> str:
     )
 
 
+def _publish_interleaved_pipeline_runs(tmp_path):
+    from yuleosh.engine.checkpoint import (
+        CheckpointEngine, CheckpointState, StepRecord, StepStatus,
+    )
+
+    for pipeline, run_id, mode, step_id, started in (
+        ("pipeline-a", "run-a", "selected", "a1", "2026-01-01T00:00:00"),
+        ("pipeline-b", "run-b", "full", "b1", "2026-01-01T00:00:01"),
+    ):
+        engine = CheckpointEngine(pipeline, str(tmp_path), state_backend="sqlite")
+        state = CheckpointState(
+            pipeline_name=pipeline,
+            status="completed",
+            steps=[StepRecord(step_id=step_id, name=step_id, status=StepStatus.PASSED)],
+        )
+        engine.publish_state(
+            run_id, "retry", mode, "completed", started, started, state)
+
+
+def _publish_over_fifty_interleaved_runs(tmp_path):
+    from yuleosh.engine.checkpoint import (
+        CheckpointEngine, CheckpointState, StepRecord, StepStatus,
+    )
+
+    target = CheckpointEngine("pipeline-a", str(tmp_path), state_backend="sqlite")
+    target_state = CheckpointState(
+        pipeline_name="pipeline-a",
+        status="completed",
+        steps=[StepRecord(step_id="a1", name="a1", status=StepStatus.PASSED)],
+    )
+    target.publish_state(
+        "run-target", "retry", "selected", "completed",
+        "2026-01-01T00:00:00", "2026-01-01T00:00:00", target_state,
+    )
+    for index in range(60):
+        engine = CheckpointEngine("pipeline-b", str(tmp_path), state_backend="sqlite")
+        state = CheckpointState(
+            pipeline_name="pipeline-b",
+            status="completed",
+            steps=[StepRecord(
+                step_id=f"b{index}", name=f"b{index}", status=StepStatus.PASSED)],
+        )
+        started = f"2026-01-01T00:01:{index:02d}"
+        engine.publish_state(
+            f"run-b-{index}", "retry", "full", "completed",
+            started, started, state,
+        )
+
+
 def _call(path: str, token: str | None = None):
     """直接调用 handle_pipeline_checkpoint（不经 HTTP 层）。"""
     from yuleosh.ui.routes.pipeline_routes import handle_pipeline_checkpoint
@@ -156,6 +205,159 @@ class TestPipelineCheckpoint:
         assert resp["ok"] is True
         assert resp["count"] == 1
         assert resp["steps"][0]["step_id"] == "s1"
+
+    def test_checkpoint_read_model_uses_checkpoint_run_metadata(self, tmp_path, monkeypatch):
+        """最新状态与历史快照都从 pipeline_runs 读取 mode/run_id。"""
+        monkeypatch.setenv("OSH_HOME", str(tmp_path))
+        from yuleosh.engine.checkpoint import (
+            CheckpointEngine, CheckpointState, StepRecord, StepStatus,
+        )
+
+        engine = CheckpointEngine("agent-pipeline", str(tmp_path), state_backend="sqlite")
+        state = CheckpointState(
+            pipeline_name="agent-pipeline",
+            status="completed",
+            steps=[StepRecord(step_id="s1", name="步骤一", status=StepStatus.PASSED)],
+        )
+        engine.publish_state(
+            "run-selected", "retry", "selected", "completed",
+            "2026-01-01T00:00:00", "2026-01-01T00:00:01", state,
+        )
+
+        latest = _call(
+            f"/api/v1/pipeline/checkpoint?project_dir={tmp_path}",
+            token=_valid_token(),
+        )
+        history = _call(
+            f"/api/v1/pipeline/checkpoint?project_dir={tmp_path}&run_id=run-selected",
+            token=_valid_token(),
+        )
+        for resp in (latest, history):
+            assert resp["ok"] is True
+            assert resp["run_id"] == "run-selected"
+            assert resp["mode"] == "selected"
+            assert resp["scope"] == "legacy_full"
+            assert resp["is_partial"] is True
+            assert resp["outcome"]["outcome"] == "unverified"
+            assert len(resp["gates"]) == 25
+            assert resp["processes"]
+            assert resp["steps"][0]["status"] == "passed"
+            assert resp["state"]["status"] == "completed"
+
+    def test_latest_checkpoint_matches_run_to_current_pipeline_snapshot(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setenv("OSH_HOME", str(tmp_path))
+        _publish_interleaved_pipeline_runs(tmp_path)
+
+        for pipeline, expected_run, expected_mode in (
+            ("pipeline-a", "run-a", "selected"),
+            ("pipeline-b", "run-b", "full"),
+        ):
+            resp = _call(
+                f"/api/v1/pipeline/checkpoint?project_dir={tmp_path}&pipeline={pipeline}",
+                token=_valid_token(),
+            )
+            assert resp["state"]["pipeline_name"] == pipeline
+            assert resp["run_id"] == expected_run
+            assert resp["mode"] == expected_mode
+
+    def test_sse_checkpoint_does_not_cross_pipeline_or_invent_run_metadata(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setenv("OSH_HOME", str(tmp_path))
+        from yuleosh.engine.checkpoint import CheckpointEngine
+        from yuleosh.ui.routes.pipeline_routes import _latest_checkpoint_payload
+
+        _publish_interleaved_pipeline_runs(tmp_path)
+        sse_a = _latest_checkpoint_payload(str(tmp_path), "pipeline-a")
+        assert sse_a["state"]["pipeline_name"] == "pipeline-a"
+        assert sse_a["run_id"] == "run-a"
+        assert sse_a["mode"] == "selected"
+
+        # pipeline-c 有当前 state，但没有任何可匹配的 run snapshot；不能把
+        # pipeline-b 的最新 run 拼过来，必须显式 unknown 并 fail-closed。
+        engine_c = CheckpointEngine("pipeline-c", str(tmp_path), state_backend="sqlite")
+        engine_c.add_step("c1", "c1", None)
+        engine_c.run()
+        sse_c = _latest_checkpoint_payload(str(tmp_path), "pipeline-c")
+        assert sse_c["state"]["pipeline_name"] == "pipeline-c"
+        assert sse_c["run_id"] is None
+        assert sse_c["mode"] == "unknown"
+        assert sse_c["outcome"]["outcome"] == "unverified"
+
+    @pytest.mark.parametrize("channel", ["http", "sse"])
+    def test_snapshot_lookup_beyond_fifty_runs_uses_two_connections(
+            self, tmp_path, monkeypatch, channel):
+        monkeypatch.setenv("OSH_HOME", str(tmp_path))
+        from yuleosh.engine.checkpoint import CheckpointEngine
+        from yuleosh.ui.routes.pipeline_routes import _latest_checkpoint_payload
+
+        _publish_over_fifty_interleaved_runs(tmp_path)
+        connections = 0
+        original_connect = CheckpointEngine._sqlite_conn
+
+        def counted_connect(engine):
+            nonlocal connections
+            connections += 1
+            return original_connect(engine)
+
+        monkeypatch.setattr(CheckpointEngine, "_sqlite_conn", counted_connect)
+        if channel == "http":
+            resp = _call(
+                f"/api/v1/pipeline/checkpoint?project_dir={tmp_path}&pipeline=pipeline-a",
+                token=_valid_token(),
+            )
+        else:
+            resp = _latest_checkpoint_payload(str(tmp_path), "pipeline-a")
+
+        assert (resp["run_id"], resp["mode"], connections) == (
+            "run-target", "selected", 2)
+
+    @pytest.mark.parametrize("channel", ["http", "sse"])
+    def test_malformed_gate_summary_degrades_http_and_sse_without_exception(
+            self, tmp_path, monkeypatch, channel):
+        monkeypatch.setenv("OSH_HOME", str(tmp_path))
+        from yuleosh.engine.checkpoint import (
+            CheckpointEngine, CheckpointState, StepRecord, StepStatus,
+        )
+        from yuleosh.pipeline.step_handlers import PIPELINE_STEPS
+        from yuleosh.ui.routes.pipeline_routes import _latest_checkpoint_payload
+
+        engine = CheckpointEngine("pipeline-a", str(tmp_path), state_backend="sqlite")
+        state = CheckpointState(
+            pipeline_name="pipeline-a",
+            status="completed",
+            steps=[
+                StepRecord(step_id=entry[0], name=entry[2], agent=entry[1],
+                           status=StepStatus.PASSED)
+                for entry in PIPELINE_STEPS
+            ],
+        )
+        engine.publish_state(
+            "run-malformed", "retry", "full", "completed",
+            "2026-01-01T00:00:00", "2026-01-01T00:00:01", state,
+        )
+        session_dir = tmp_path / ".osh" / "sessions" / "run-malformed"
+        session_dir.mkdir(parents=True)
+        (session_dir / "gate-summary.json").write_text(
+            '{"schema":"gate-summary-v1","gates":1}', encoding="utf-8")
+
+        try:
+            if channel == "http":
+                resp = _call(
+                    f"/api/v1/pipeline/checkpoint?project_dir={tmp_path}&pipeline=pipeline-a",
+                    token=_valid_token(),
+                )
+            else:
+                resp = _latest_checkpoint_payload(str(tmp_path), "pipeline-a")
+        except Exception as exc:
+            pytest.fail(f"{channel} terminated on malformed gate summary: {exc}")
+
+        assert resp["ok"] is True
+        assert resp["outcome"]["outcome"] == "unverified"
+        assert all(gate["status"] == "not-run" for gate in resp["gates"])
+        assert resp["diagnostics"]
+        assert "gates" in resp["diagnostics"][0]
+        assert "list" in resp["diagnostics"][0]
 
     def test_corrupted_state_returns_error_not_crash(self, tmp_path, monkeypatch):
         """损坏的 sqlite db → 返回 ok=False + error，不抛异常。"""

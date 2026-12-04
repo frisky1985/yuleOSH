@@ -4,7 +4,11 @@
 meta:
   standard: ASPICE
   version: "3.1"
-  description: "Software Engineering Process Group — SWE.1~SWE.6"
+  description: "yuleOSH custom checks for Software Engineering process names — SWE.1~SWE.6"
+  authority: yuleOSH
+  content_status: "custom/partial/unverified"
+  reference_version: "Automotive SPICE PAM 3.1 (reference label only)"
+  source_note: "yuleOSH custom/partial checks; not calibrated against authoritative ASPICE text and not an official complete BP/GP mapping."
 
 swe.1:
   id: "SWE.1"

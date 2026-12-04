@@ -226,6 +226,39 @@ _DEFAULT_FIX = [
 ]
 
 
+def apply_project_scope(report: dict, project_dir: str, scope: dict | None = None) -> dict:
+    """Filter the existing checker report and attach the shared scope declaration."""
+    from yuleosh.pipeline.scope import (
+        STANDARD_CLAIM, load_scope_for_evidence, scope_declaration,
+    )
+
+    scope = scope or load_scope_for_evidence(project_dir)
+    if scope["configured"]:
+        selected = set(scope["process_ids"])
+        known_processes = set(scope["process_ids"]) | set(scope["unselected_process_ids"])
+        sections = {}
+        for key, section in (report.get("swe_sections") or {}).items():
+            process_id = str(section.get("id") or "")
+            # Non-ASPICE custom profiles have no catalogue entry and retain their
+            # explicit profile behaviour; all known ASPICE processes obey scope.
+            if process_id in selected or process_id not in known_processes:
+                sections[key] = section
+        report["swe_sections"] = sections
+        summary = {"total_bps": 0, "passed": 0, "partial": 0, "failed": 0}
+        for section in sections.values():
+            for bp in section.get("base_practices") or []:
+                summary["total_bps"] += 1
+                status = bp.get("status")
+                summary["passed" if status == "✅" else "partial" if status == "⚠️" else "failed"] += 1
+        report["summary"] = summary
+    declaration = scope_declaration(scope)
+    report["scope"] = scope
+    report["uncovered_processes"] = declaration["uncovered_processes"]
+    report["not_applicable_processes"] = []
+    report["standard_claim"] = dict(STANDARD_CLAIM)
+    return report
+
+
 def aspice_gap_check(
     project_dir: str = None,
     output_format: str = "markdown",
@@ -285,6 +318,7 @@ def aspice_gap_check(
             project_dir=project_dir, profile_names=ASPICE_FULL_PROFILES,
         )
     report = checker.run()
+    report = apply_project_scope(report, str(project_dir))
 
     if output_format == "json":
         return _format_gap_json(report)
@@ -306,6 +340,21 @@ def _format_gap_markdown(report: dict, project_dir: str) -> str:
     ]
 
     summary = report["summary"]
+
+    if report.get("scope"):
+        scope = report["scope"]
+        lines.extend([
+            "## 项目范围与标准声明",
+            "",
+            f"- Profile: `{scope['profile']}`（configured={scope['configured']}）",
+            f"- 实际过程: {', '.join(scope['process_ids'])}",
+            f"- 裁剪依据: {scope['reason']}",
+            f"- 操作者: {scope['actor']}",
+            f"- 未覆盖过程: {', '.join(report['uncovered_processes']) or '无'}",
+            "- 未选择项仍为 not-run/not-covered，**不是官方 ASPICE N/A**。",
+            "- 所有 BP/GP 检查均为 yuleOSH custom/partial/unverified，非官方完整映射或能力等级结论。",
+            "",
+        ])
 
     # ── Executive summary (gap-oriented) ─────────────────────────────────
     bps_not_fully_passed = summary["partial"] + summary["failed"]
@@ -511,4 +560,7 @@ def _format_gap_json(report: dict) -> str:
         "summary": summary,
         "gaps": gap_detail,
     }
+    for key in ("scope", "uncovered_processes", "not_applicable_processes", "standard_claim"):
+        if key in report:
+            result[key] = report[key]
     return json.dumps(result, indent=2, ensure_ascii=False, default=str)

@@ -1,5 +1,5 @@
-# ASPICE v3.1 Validation Process Compliance Checkpoints
-# Defines VAL.1 check templates for yuleOSH compliance checker.
+# yuleOSH custom checks for the ASPICE 4.0 VAL.1 extension process name.
+# The v3.1 filename is retained only for backward-compatible profile lookup.
 #
 # 与 aspice_sys_v3.1.yaml 同结构（顶层 meta + val.1 区域键）；通用 loader
 # (compliance/profile.py) 零改动即可接入。evidence 路径与
@@ -7,8 +7,12 @@
 
 meta:
   standard: ASPICE
-  version: "3.1"
-  description: "Validation Process Group — VAL.1 产品确认（预期使用场景）"
+  version: "4.0"
+  description: "yuleOSH custom checks for ASPICE 4.0 extension process name VAL.1"
+  authority: yuleOSH
+  content_status: "custom/partial/unverified"
+  reference_version: "Automotive SPICE PAM 4.0 extension process name (reference label only)"
+  source_note: "yuleOSH custom/partial checks; not calibrated against authoritative ASPICE 4.0 text and not an official complete BP/GP mapping."
 
 val.1:
   id: "VAL.1"

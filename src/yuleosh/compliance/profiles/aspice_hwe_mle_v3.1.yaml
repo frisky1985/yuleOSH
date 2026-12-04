@@ -1,5 +1,5 @@
-# ASPICE v3.1 — Hardware & Machine Learning Engineering Process Group
-# HWE.1~HWE.4 / MLE.1~MLE.4 评估域。
+# yuleOSH custom checks for ASPICE 4.0 HWE/MLE extension process names.
+# The v3.1 filename is retained only for backward-compatible profile lookup.
 #
 # 与 aspice_man_v3.1.yaml / aspice_mgmt_support_v3.1.yaml 同结构（顶层 meta +
 # 每个过程域一个区域键）；通用 loader (compliance/profile.py) 零改动接入。
@@ -15,8 +15,12 @@
 
 meta:
   standard: ASPICE
-  version: "3.1"
-  description: "Hardware & Machine Learning Engineering — HWE.1~4 / MLE.1~4"
+  version: "4.0"
+  description: "yuleOSH custom checks for ASPICE 4.0 extension process names — HWE.1~4 / MLE.1~4"
+  authority: yuleOSH
+  content_status: "custom/partial/unverified"
+  reference_version: "Automotive SPICE PAM 4.0 extension process names (reference label only)"
+  source_note: "yuleOSH custom/partial checks; not calibrated against authoritative ASPICE 4.0 text and not an official complete BP/GP mapping."
 
 hwe.1:
   id: "HWE.1"

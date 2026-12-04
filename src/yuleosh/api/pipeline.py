@@ -12,11 +12,18 @@ import sys
 import threading
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from . import json_error, json_ok
 from ._errors import internal_error
 from .middleware import require_auth
+from yuleosh.pipeline.gates import (
+    GATES,
+    GATE_STATUS_ORDER,
+    aggregate_gate_status,
+    classify_run_outcome,
+    load_gate_summary,
+)
 from yuleosh.pipeline.session_index import discover_project_sessions
 
 # ── Submission throttle (P0): protect the async thread pool from DoS ──
@@ -57,9 +64,65 @@ def _request_path(kwargs: dict, path_tail: str) -> str:
     return raw or f"/api/v1/pipeline/{path_tail}"
 
 
+def _scope_query_value(query: dict, key: str) -> str:
+    value = (query or {}).get(key, "")
+    if isinstance(value, list):
+        value = value[0] if value else ""
+    return str(value or "").strip()
+
+
+def _scope_error(exc: Exception) -> tuple[dict, int]:
+    message = str(exc)
+    status = 403 if "within" in message else 400
+    return json_error(message, status)
+
+
+def _get_pipeline_scope(query: dict) -> tuple[dict, int]:
+    from yuleosh.pipeline.scope import (
+        ScopeError, available_scopes, load_project_scope,
+    )
+
+    project_dir = _scope_query_value(query, "project_dir")
+    try:
+        scope = load_project_scope(project_dir)
+    except ScopeError as exc:
+        return _scope_error(exc)
+    return json_ok({
+        "configured": scope["configured"],
+        "legacy": scope["legacy"],
+        "scope": scope,
+        "profiles": available_scopes(),
+    })
+
+
+def _save_pipeline_scope(body: dict, current_user: dict | None) -> tuple[dict, int]:
+    from yuleosh.pipeline.scope import ScopeError, save_project_scope
+
+    if not isinstance(body, dict):
+        return json_error("Request body must be a JSON object", 400)
+    user = current_user if isinstance(current_user, dict) else {}
+    actor = str(user.get("email") or user.get("user_id") or "").strip()
+    if not actor:
+        return json_error("Authenticated actor is required", 401)
+    try:
+        scope = save_project_scope(
+            body.get("project_dir"), body, actor=actor,
+        )
+    except ScopeError as exc:
+        return _scope_error(exc)
+    return json_ok({"configured": True, "legacy": False, "scope": scope})
+
+
 @require_auth
 def handle_pipeline(method: str, path_tail: str, body: dict, query: dict, **kwargs):
     """Route to pipeline sub-resources."""
+    if path_tail == "scope":
+        if method == "GET":
+            return _get_pipeline_scope(query)
+        if method in ("PUT", "POST"):
+            return _save_pipeline_scope(body, kwargs.get("current_user"))
+        return json_error("Use GET or PUT for pipeline scope", 405)
+
     if path_tail in ("", "run"):
         if method == "POST":
             return _run_pipeline(body)
@@ -219,9 +282,269 @@ _RUN_JOBS: dict[str, dict] = {}
 _RUN_JOBS_LOCK = threading.Lock()
 
 
+def _worst_read_model_status(statuses) -> str:
+    values = {
+        str(status) if str(status) in GATE_STATUS_ORDER else "not-run"
+        for status in statuses
+    }
+    return next((s for s in GATE_STATUS_ORDER if s in values), "not-run")
+
+
+def build_pipeline_read_model(state: dict | None, *, run: dict | None = None,
+                              project_dir: str | Path | None = None,
+                              op_active: bool = False,
+                              is_history: bool = False) -> dict:
+    """Build the stable process/gate/step view without changing legacy fields."""
+    run = run if isinstance(run, dict) else {}
+    run_id = run.get("run_id")
+    mode = str(run.get("mode") or "unknown")
+    declared_scope = run.get("scope")
+    scope_declaration = dict(declared_scope) if isinstance(declared_scope, dict) else None
+    steps = list((state or {}).get("steps", []) or [])
+    session_status = str((state or {}).get("status") or "unknown")
+
+    gate_summary: dict = {}
+    session_data: dict = {}
+    if project_dir is not None and run_id:
+        session_dir = Path(project_dir) / ".osh" / "sessions" / str(run_id)
+        gate_summary = load_gate_summary(session_dir / "gate-summary.json")
+        try:
+            loaded_session = json.loads(
+                (session_dir / "session.json").read_text(encoding="utf-8"))
+            if isinstance(loaded_session, dict):
+                session_data = loaded_session
+        except (OSError, ValueError):
+            pass
+
+    step_statuses: dict[str, str] = {}
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        key = step.get("step_id") or step.get("step_key")
+        if not key:
+            continue
+        status = str(step.get("status") or "pending").strip().lower()
+        if status in ("completed", "cached"):
+            status = "passed"
+        elif status in ("pending", "running") or status not in GATE_STATUS_ORDER:
+            status = "not-run"
+        step_statuses[str(key)] = status
+
+    # Missing steps are evidence of work not done, including within a gate that
+    # has another passing step.  This is read-model completion, not a change to
+    # the existing gate aggregation policy.
+    for definition in GATES:
+        for step_key in definition["step_keys"]:
+            step_statuses.setdefault(step_key, "not-run")
+    checkpoint_gates = aggregate_gate_status(step_statuses)
+
+    summary_diagnostics: list[str] = []
+    raw_summary_gates = gate_summary.get("gates") if gate_summary else []
+    summary_gates: dict[str, dict] = {}
+    if gate_summary:
+        if not isinstance(raw_summary_gates, list) or not raw_summary_gates:
+            summary_diagnostics.append(
+                "gate-summary.json: 'gates' must be a non-empty list")
+        else:
+            for index, entry in enumerate(raw_summary_gates):
+                if (not isinstance(entry, dict)
+                        or not isinstance(entry.get("gate"), str)
+                        or not entry["gate"].strip()):
+                    summary_diagnostics.append(
+                        "gate-summary.json: gates entries must be objects "
+                        f"with a gate id (index {index})")
+                    break
+            if not summary_diagnostics:
+                summary_gates = {
+                    str(g["gate"]): g for g in raw_summary_gates
+                }
+                if len(summary_gates) != len(raw_summary_gates):
+                    summary_diagnostics.append(
+                        "gate-summary.json: duplicate gate ids")
+                    summary_gates = {}
+    has_summary = bool(summary_gates)
+    invalid_summary_structure = bool(summary_diagnostics)
+    invalid_summary_statuses: dict[str, str] = {}
+    gates: list[dict] = []
+    for definition in GATES:
+        gate_key = definition["gate"]
+        checkpoint_status = (
+            "not-run" if invalid_summary_structure
+            else checkpoint_gates.get(gate_key, "not-run")
+        )
+        statuses = [checkpoint_status]
+        if has_summary:
+            summary_record = summary_gates.get(gate_key)
+            raw_status = summary_record.get("status") if summary_record else None
+            if not isinstance(raw_status, str) or raw_status not in GATE_STATUS_ORDER:
+                # 保留原始非法状态，供下方绿色守卫使用；展示状态虽归一为
+                # not-run，损坏/缺失证据绝不能被 declared N/A 豁免。
+                invalid_summary_statuses[gate_key] = (
+                    "missing" if raw_status is None else str(raw_status))
+            statuses.append(str(raw_status or "not-run"))
+        gates.append({
+            "gate": gate_key,
+            "name": definition["name"],
+            "process_ids": list(definition["process_ids"]),
+            "stage": definition["stage"],
+            "delivery_required": definition["delivery_required"],
+            "advisory": definition.get("advisory", False),
+            "status": _worst_read_model_status(statuses),
+            "step_keys": list(definition["step_keys"]),
+        })
+
+    processes_by_id: dict[str, dict] = {}
+    for gate in gates:
+        for process_id in gate["process_ids"]:
+            process = processes_by_id.setdefault(process_id, {
+                "process_id": process_id,
+                "gate_ids": [],
+                "delivery_required": False,
+                "_statuses": [],
+            })
+            process["gate_ids"].append(gate["gate"])
+            process["delivery_required"] = (
+                process["delivery_required"] or gate["delivery_required"])
+            process["_statuses"].append(gate["status"])
+    processes: list[dict] = []
+    for process in processes_by_id.values():
+        statuses = process.pop("_statuses")
+        process["status"] = _worst_read_model_status(statuses)
+        processes.append(process)
+
+    errors = list(session_data.get("errors") or [])
+    errors.extend(
+        str(step["error"]) for step in steps
+        if isinstance(step, dict) and step.get("error")
+    )
+    config = session_data.get("config")
+    if has_summary:
+        classification_summary = {
+            **gate_summary,
+            "worst_gate_status": _worst_read_model_status(
+                g["status"] for g in gates if not g["advisory"]),
+            "gates": [
+                {"gate": g["gate"], "status": g["status"],
+                 "advisory": g["advisory"]}
+                for g in gates
+            ],
+        }
+    else:
+        # Checkpoint bookkeeping alone is not gate evidence and cannot grant
+        # GREEN when gate-summary.json is absent or unreadable.
+        classification_summary = {}
+    stored_verdict = session_data.get("gate_verdict")
+    if (isinstance(stored_verdict, dict)
+            and stored_verdict.get("outcome") in (
+                "green", "unverified", "red", "awaiting-signoff")):
+        # 编排器已用 config / traceability / signoffs 作出业务判定；这些输入
+        # 不全在 session.json 中持久化，不能丢弃结论后按不完整输入重算。
+        outcome = dict(stored_verdict)
+    else:
+        outcome = classify_run_outcome(
+            session_status, errors, classification_summary,
+            config=config if isinstance(config, dict) else None,
+        )
+
+    is_scoped = bool(
+        scope_declaration
+        and scope_declaration.get("configured") is True
+        and scope_declaration.get("legacy") is False
+    )
+    is_partial = (
+        is_scoped
+        or mode not in ("full", "resume")
+        or session_status != "completed"
+        or not steps
+        or not has_summary
+        or any(g["status"] != "passed" for g in gates)
+    )
+    if outcome.get("outcome") == "green":
+        declared_na = {str(g).upper() for g in outcome.get("declared_na") or []}
+        blocking_gates: list[dict] = []
+        for gate in gates:
+            if gate["advisory"]:
+                continue
+            gate_key = gate["gate"]
+            if gate_key in invalid_summary_statuses:
+                blocking_gates.append({
+                    "gate": gate_key,
+                    "status": invalid_summary_statuses[gate_key],
+                })
+                continue
+            if gate["status"] == "passed":
+                continue
+            if (gate_key.upper() in declared_na
+                    and gate["status"] in ("skipped", "not-run")):
+                continue
+            blocking_gates.append({"gate": gate_key, "status": gate["status"]})
+        downgrade_reason = ""
+        if is_scoped:
+            downgrade_reason = "project scope is partial/scoped — not deliverable"
+        elif mode in ("selected", "inject", "scoped"):
+            downgrade_reason = "partial run — delivery evidence incomplete"
+        elif mode not in ("full", "resume"):
+            downgrade_reason = f"run mode = {mode} — full/resume required for green"
+        elif session_status != "completed":
+            downgrade_reason = f"session status = {session_status}"
+        elif summary_diagnostics:
+            downgrade_reason = "; ".join(summary_diagnostics)
+        elif not has_summary:
+            downgrade_reason = "gate summary unavailable — no gate evidence"
+        elif errors:
+            downgrade_reason = f"{len(errors)} step verdict failure(s)"
+        elif blocking_gates:
+            detail = ", ".join(
+                f"{g['gate']}={g['status']}" for g in blocking_gates)
+            downgrade_reason = f"gate evidence incomplete ({detail})"
+        if downgrade_reason:
+            outcome = {
+                **outcome,
+                "outcome": "unverified",
+                "reason": downgrade_reason,
+                "blocking_gates": blocking_gates,
+            }
+
+    if scope_declaration is not None:
+        scope = str(scope_declaration.get("profile") or "unknown")
+    elif isinstance(declared_scope, str) and declared_scope:
+        scope = declared_scope
+    else:
+        scope = ("legacy_full" if mode in ("full", "resume", "selected", "inject")
+                 else "unknown")
+
+    legacy_state = None
+    if state is not None:
+        legacy_state = {
+            "pipeline_name": state.get("pipeline_name"),
+            "status": state.get("status"),
+            "inject_at": state.get("inject_at"),
+            "created_at": state.get("created_at"),
+            "updated_at": state.get("updated_at"),
+        }
+    return {
+        "ok": True,
+        "state": legacy_state,
+        "steps": steps,
+        "processes": processes,
+        "gates": gates,
+        "scope": scope,
+        "scope_declaration": scope_declaration,
+        "mode": mode,
+        "outcome": outcome,
+        "diagnostics": summary_diagnostics,
+        "run_id": run_id,
+        "is_partial": is_partial,
+        "op_active": op_active,
+        "is_history": is_history,
+        "count": len(steps),
+    }
+
+
 def _publish_orchestrator_checkpoint(project_dir: str, run_id: str, name: str,
                                      status: str, started_at: str, finished_at: str,
-                                     session, emit_run_done: bool = True) -> None:
+                                     session, emit_run_done: bool = True,
+                                     scope: dict | None = None) -> None:
     """把编排器一次运行的结果回写为 CheckpointEngine 看板状态（打通两条链路）。
 
     编排器路径天然不写 checkpoint_state 表，看板读不到 24 步进度。本函数把
@@ -245,11 +568,10 @@ def _publish_orchestrator_checkpoint(project_dir: str, run_id: str, name: str,
                 if _k:
                     _status_by_key[_k] = _s.get("status", "pending")
 
-        _ok_final = (status == "completed")
         _steps: list[StepRecord] = []
         for _key, _agent, _sname, _handler in PIPELINE_STEPS:
             _raw = _status_by_key.get(_key)
-            if _raw == "completed":
+            if _raw in ("completed", "cached"):
                 _enum = StepStatus.PASSED
             elif _raw == "failed":
                 _enum = StepStatus.FAILED
@@ -258,24 +580,19 @@ def _publish_orchestrator_checkpoint(project_dir: str, run_id: str, name: str,
             elif _raw == "running":
                 _enum = StepStatus.RUNNING
             else:
-                # 编排器未跑到该步（block/异常中断）→ 按整体状态退化
-                _enum = StepStatus.PASSED if _ok_final else StepStatus.PENDING
+                _enum = StepStatus.PENDING
+            _execution_finished = _enum in (StepStatus.PASSED, StepStatus.FAILED)
             _steps.append(StepRecord(
                 step_id=_key, name=_sname, agent=_agent, status=_enum,
-                completed_at=finished_at,
+                completed_at=finished_at if _execution_finished else None,
             ))
-        # 实时进度: 已终态 (completed/failed/skipped/cached) 步数 / 总步数。
-        # 终态 run 直接 100%, 运行中按已完成比例 (每步回写看板用)。
+        # progress_pct 表示实际执行进度；selected/inject 的 SKIPPED 不是执行完成。
         _total = len(_steps) or 0
-        _done = 0
-        if session is not None:
-            _done = sum(1 for _s in (getattr(session, "steps", None) or [])
-                        if (_s.get("status") or "") in
-                        ("completed", "failed", "skipped", "cached"))
-        if status in ("completed", "failed", "stopped"):
-            _progress = 100.0
-        else:
-            _progress = round(_done / _total * 100, 1) if _total else 0.0
+        _executed = sum(
+            1 for _step in _steps
+            if _step.status in (StepStatus.PASSED, StepStatus.FAILED)
+        )
+        _progress = round(_executed / _total * 100, 1) if _total else 0.0
         _state = CheckpointState(
             pipeline_name="agent-pipeline",
             profile="default",
@@ -285,7 +602,10 @@ def _publish_orchestrator_checkpoint(project_dir: str, run_id: str, name: str,
             status=status if status in ("completed", "failed", "stopped", "running") else "completed",
         )
         _engine = CheckpointEngine("agent-pipeline", project_dir, state_backend="sqlite")
-        _engine.publish_state(run_id, "run", "full", _state.status, started_at, finished_at, _state)
+        _engine.publish_state(
+            run_id, "run", "full", _state.status, started_at, finished_at, _state,
+            scope=scope,
+        )
         # Realtime: 编排器 checkpoint 已落, 广播 (前端左栏徽标 + 看板数字联动)
         try:
             from yuleosh.realtime import emit_pipeline_checkpoint
@@ -301,7 +621,10 @@ def _publish_orchestrator_checkpoint(project_dir: str, run_id: str, name: str,
                 emit_pipeline_run_done(
                     run_id=run_id, project_dir=project_dir,
                     status=_state.status,
-                    summary={"step_count": len(_steps), "name": name},
+                    summary={
+                        "step_count": len(_steps), "name": name,
+                        "executed": _executed, "total": _total,
+                    },
                 )
         except Exception as _re:  # noqa: BLE001
             import logging
@@ -312,7 +635,7 @@ def _publish_orchestrator_checkpoint(project_dir: str, run_id: str, name: str,
 
 
 def _make_orchestrator_step_callback(project_dir: str, run_id: str, name: str,
-                                     rec: dict) -> "Callable[[object], None]":
+                                     rec: dict, scope: dict | None = None) -> "Callable[[object], None]":
     """每步完成回调工厂: 实时把当前 session 步状态回写为看板 (不推 run_done)。
 
     ``rec`` 是后台 job 记录 (含 ``started_at``), 闭包在每步调用时读取, 故能拿到
@@ -324,12 +647,13 @@ def _make_orchestrator_step_callback(project_dir: str, run_id: str, name: str,
         _publish_orchestrator_checkpoint(
             project_dir, run_id, name,
             "running", rec.get("started_at", ""), datetime.now().isoformat(),
-            session, emit_run_done=False,
+            session, emit_run_done=False, scope=scope,
         )
     return _on_step
 
 
-def _run_orchestrator_job(run_id: str, spec_abs: str, project_dir: str, name: str) -> None:
+def _run_orchestrator_job(run_id: str, spec_abs: str, project_dir: str, name: str,
+                          scope: dict | None = None) -> None:
     """后台线程：以 OSH_HOME=project_dir 运行编排器（聚焦源码 + 产物落在项目目录）。"""
     import os as _os
     rec = _RUN_JOBS.get(run_id)
@@ -349,7 +673,7 @@ def _run_orchestrator_job(run_id: str, spec_abs: str, project_dir: str, name: st
             _session = run_pipeline(
                 spec_abs, name=name, run_id=run_id,
                 step_callback=_make_orchestrator_step_callback(
-                    project_dir, run_id, name, rec,
+                    project_dir, run_id, name, rec, scope=scope,
                 ),
             )
             rec["status"] = "completed"
@@ -372,6 +696,7 @@ def _run_orchestrator_job(run_id: str, spec_abs: str, project_dir: str, name: st
         _publish_orchestrator_checkpoint(
             project_dir, run_id, name,
             rec["status"], rec["started_at"], rec["finished_at"], _session,
+            scope=scope,
         )
     except Exception as _e:  # noqa: BLE001
         rec["status"] = "failed"
@@ -492,6 +817,23 @@ def _run_pipeline(body: dict) -> tuple[dict, int]:
     if not project_dir.is_dir():
         return json_error(f"project_dir is not a directory: {project_dir}", 400)
 
+    from yuleosh.pipeline.scope import (
+        ScopeError, legacy_full_scope, load_project_scope,
+    )
+    if isinstance(project_dir, (str, PurePath)):
+        try:
+            run_scope = load_project_scope(project_dir)
+        except ScopeError as exc:
+            return _scope_error(exc)
+    else:
+        # Preserve legacy callers that supply duck-typed resolved paths.
+        run_scope = legacy_full_scope()
+    if run_scope["configured"]:
+        return json_error(
+            "Configured project scope cannot use the full orchestrator; "
+            "run selected in-scope steps instead", 409,
+        )
+
     import uuid
     run_id = uuid.uuid4().hex[:12]
     name = body.get("name") or f"run-{run_id}"
@@ -508,11 +850,12 @@ def _run_pipeline(body: dict) -> tuple[dict, int]:
             "started_at": None,
             "finished_at": None,
             "error": None,
+            "scope": run_scope,
         }
 
     t = threading.Thread(
         target=_run_orchestrator_job,
-        args=(run_id, str(resolved), str(project_dir), name),
+        args=(run_id, str(resolved), str(project_dir), name, run_scope),
         daemon=True,
         name=f"orch-run-{run_id}",
     )
@@ -524,6 +867,7 @@ def _run_pipeline(body: dict) -> tuple[dict, int]:
         "name": name,
         "session_dir": str(session_dir),
         "status": "running",
+        "scope": run_scope["profile"],
         "note": "编排器已在后台启动；产物写入 session_dir，可用 /api/v1/artifacts/list?project=<name> 查看",
     })
 
@@ -675,7 +1019,8 @@ def _resolve_pipeline_ctx(body: dict) -> tuple[tuple[str, str] | None, str | Non
 
 
 def _run_engine_op(pipeline_name: str, project_dir: str, op: str,
-                  step_id: str = "", selected: list[str] | None = None) -> None:
+                  step_id: str = "", selected: list[str] | None = None,
+                  scope: dict | None = None) -> None:
     """后台线程执行 CheckpointEngine 控制操作（retry/resume/rerun）。
 
     状态真相源始终是 CheckpointEngine（B2-3 sqlite），本函数只负责触发
@@ -713,13 +1058,24 @@ def _run_engine_op(pipeline_name: str, project_dir: str, op: str,
                 agent=agent,
             )
         # 记录本次运行（dashboard 看板可回看历史）
+        is_scoped = bool(
+            scope and scope.get("configured") is True and scope.get("legacy") is False
+        )
+        if is_scoped and (
+            op != "retry" or not selected
+            or any(step not in set(scope["step_keys"]) for step in selected)
+        ):
+            raise ValueError("configured scope only permits selected in-scope retry steps")
         mode = (
-            "selected" if (op == "retry" and selected)
+            "scoped" if is_scoped
+            else "selected" if (op == "retry" and selected)
             else "inject" if op == "retry"
             else "full" if op == "rerun"
             else "resume"
         )
-        engine.record_run(run_id, op, mode, selected, "running", started)
+        engine.record_run(
+            run_id, op, mode, selected, "running", started, scope=scope,
+        )
         if op == "retry":
             if selected:
                 engine.run(selected=selected)
@@ -736,12 +1092,13 @@ def _run_engine_op(pipeline_name: str, project_dir: str, op: str,
         # Realtime: 引擎路径 rerun/retry/resume 完成后广播 (前端左栏徽标 + 看板联动)
         try:
             from yuleosh.realtime import emit_pipeline_checkpoint, emit_pipeline_run_done
-            _steps_done = sum(
-                1 for _s in (final or {}).get("steps", [])
-                if _s.get("status") in ("completed", "passed", "skipped")
+            _final_steps = (final or {}).get("steps", [])
+            _executed = sum(
+                1 for _s in _final_steps
+                if _s.get("status") in ("completed", "passed", "failed")
             )
-            _steps_total = max(1, len((final or {}).get("steps", [])))
-            _pct = round(_steps_done / _steps_total * 100.0, 2)
+            _steps_total = len(_final_steps)
+            _pct = round(_executed / _steps_total * 100.0, 2) if _steps_total else 0.0
             emit_pipeline_checkpoint(
                 run_id=run_id, project_dir=project_dir,
                 status=final_status, progress_pct=_pct,
@@ -749,7 +1106,10 @@ def _run_engine_op(pipeline_name: str, project_dir: str, op: str,
             emit_pipeline_run_done(
                 run_id=run_id, project_dir=project_dir,
                 status=final_status,
-                summary={"op": op, "mode": mode, "pct": _pct},
+                summary={
+                    "op": op, "mode": mode, "pct": _pct,
+                    "executed": _executed, "total": _steps_total,
+                },
             )
         except Exception as _re:  # noqa: BLE001
             import logging
@@ -792,6 +1152,30 @@ def _retry_pipeline(body: dict) -> tuple[dict, int]:
         return json_error(err, 400)
     pipeline_name, project_dir = ctx
 
+    from yuleosh.pipeline.scope import ScopeError, load_project_scope
+    try:
+        run_scope = load_project_scope(project_dir)
+    except ScopeError as exc:
+        return _scope_error(exc)
+    requested_profile = body.get("scope_profile")
+    if requested_profile and requested_profile != run_scope["profile"]:
+        return json_error("Requested scope does not match the saved project scope", 409)
+    if run_scope["configured"]:
+        if not requested_profile:
+            return json_error("scope_profile is required for a configured project scope", 400)
+        if not step_ids:
+            return json_error("Configured scope requires explicit selected step_ids", 400)
+        if any(not isinstance(step, str) for step in step_ids):
+            return json_error("step_ids must contain only step_id strings", 400)
+        outside = [step for step in step_ids if step not in set(run_scope["step_keys"])]
+        if outside:
+            return json_error(
+                f"Selected steps are outside the saved project scope: {', '.join(outside)}",
+                400,
+            )
+    elif requested_profile:
+        return json_error("Project scope is not configured; refusing stale scope_profile", 409)
+
     with _ENGINE_OP_LOCK:
         if _ENGINE_OP_ACTIVE.get(pipeline_name):
             return json_error(
@@ -800,7 +1184,7 @@ def _retry_pipeline(body: dict) -> tuple[dict, int]:
 
     t = threading.Thread(
         target=_run_engine_op,
-        args=(pipeline_name, project_dir, "retry", step_id, step_ids),
+        args=(pipeline_name, project_dir, "retry", step_id, step_ids, run_scope),
         daemon=True,
         name=f"pipeline-retry-{pipeline_name}",
     )
@@ -809,7 +1193,8 @@ def _retry_pipeline(body: dict) -> tuple[dict, int]:
         return json_ok({
             "status": "started",
             "op": "retry",
-            "mode": "selected",
+            "mode": "scoped" if run_scope["configured"] else "selected",
+            "scope": run_scope["profile"],
             "pipeline": pipeline_name,
             "step_ids": step_ids,
             "note": "选中模式已提交，状态变化通过 /api/v1/pipeline/checkpoint 轮询",
@@ -818,6 +1203,7 @@ def _retry_pipeline(body: dict) -> tuple[dict, int]:
         "status": "started",
         "op": "retry",
         "mode": "inject",
+        "scope": run_scope["profile"],
         "pipeline": pipeline_name,
         "step_id": step_id,
         "note": "状态变化通过 /api/v1/pipeline/checkpoint 轮询",
@@ -833,6 +1219,16 @@ def _resume_pipeline(body: dict) -> tuple[dict, int]:
     if err:
         return json_error(err, 400)
     pipeline_name, project_dir = ctx
+    from yuleosh.pipeline.scope import ScopeError, load_project_scope
+    try:
+        run_scope = load_project_scope(project_dir)
+    except ScopeError as exc:
+        return _scope_error(exc)
+    if run_scope["configured"]:
+        return json_error(
+            "Configured project scope requires selected in-scope steps; "
+            "unscoped resume is disabled", 409,
+        )
 
     with _ENGINE_OP_LOCK:
         if _ENGINE_OP_ACTIVE.get(pipeline_name):
@@ -842,7 +1238,7 @@ def _resume_pipeline(body: dict) -> tuple[dict, int]:
 
     t = threading.Thread(
         target=_run_engine_op,
-        args=(pipeline_name, project_dir, "resume"),
+        args=(pipeline_name, project_dir, "resume", "", None, run_scope),
         daemon=True,
         name=f"pipeline-resume-{pipeline_name}",
     )
@@ -868,6 +1264,16 @@ def _rerun_pipeline(body: dict) -> tuple[dict, int]:
     if err or ctx is None:
         return json_error(err or "Failed to resolve pipeline context", 400)
     pipeline_name, project_dir = ctx
+    from yuleosh.pipeline.scope import ScopeError, load_project_scope
+    try:
+        run_scope = load_project_scope(project_dir)
+    except ScopeError as exc:
+        return _scope_error(exc)
+    if run_scope["configured"]:
+        return json_error(
+            "Configured project scope cannot use full rerun; run selected in-scope steps",
+            409,
+        )
 
     with _ENGINE_OP_LOCK:
         if _ENGINE_OP_ACTIVE.get(pipeline_name):
@@ -877,7 +1283,7 @@ def _rerun_pipeline(body: dict) -> tuple[dict, int]:
 
     t = threading.Thread(
         target=_run_engine_op,
-        args=(pipeline_name, project_dir, "rerun"),
+        args=(pipeline_name, project_dir, "rerun", "", None, run_scope),
         daemon=True,
         name=f"pipeline-rerun-{pipeline_name}",
     )

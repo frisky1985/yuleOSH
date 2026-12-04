@@ -8,7 +8,11 @@
 meta:
   standard: ASPICE
   version: "3.1"
-  description: "Management Process Group — MAN.6 测量"
+  description: "yuleOSH custom checks — MAN.5 风险与 MAN.6 测量"
+  authority: yuleOSH
+  content_status: "custom/partial/unverified"
+  reference_version: "Automotive SPICE PAM 3.1 (reference label only)"
+  source_note: "yuleOSH custom/partial checks; not calibrated against authoritative ASPICE text and not an official complete BP/GP mapping."
 
 man.6:
   id: "MAN.6"

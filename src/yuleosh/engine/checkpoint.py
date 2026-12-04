@@ -775,25 +775,55 @@ class CheckpointEngine:
 
     # -- run history (dashboard 看板 → 多次运行回看) --------------------
 
+    @staticmethod
+    def _ensure_run_history_schema(conn) -> None:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS pipeline_runs (
+                run_id TEXT PRIMARY KEY, op TEXT, mode TEXT,
+                selected_steps TEXT, status TEXT, started_at TEXT,
+                finished_at TEXT, snapshot TEXT, scope TEXT
+            )
+        """)
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(pipeline_runs)")
+        }
+        if "scope" not in columns:
+            conn.execute("ALTER TABLE pipeline_runs ADD COLUMN scope TEXT")
+
+    @staticmethod
+    def _run_history_row(row) -> dict | None:
+        if row is None:
+            return None
+        result = dict(row)
+        raw_scope = result.get("scope")
+        if raw_scope:
+            try:
+                result["scope"] = json.loads(raw_scope)
+            except (TypeError, ValueError):
+                # Corrupt scope metadata must never fall back to legacy_full.
+                result["scope"] = {
+                    "profile": "invalid_scope", "configured": True, "legacy": False,
+                }
+        else:
+            result["scope"] = None
+        return result
+
     def record_run(self, run_id: str, op: str, mode: str | None,
-                   selected_steps: list[str] | None, status: str, started_at: str) -> None:
+                   selected_steps: list[str] | None, status: str, started_at: str,
+                   scope: dict | None = None) -> None:
         """Insert a pipeline run record with running status."""
         conn = self._sqlite_conn()
         try:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS pipeline_runs (
-                    run_id TEXT PRIMARY KEY, op TEXT, mode TEXT,
-                    selected_steps TEXT, status TEXT, started_at TEXT,
-                    finished_at TEXT, snapshot TEXT
-                )
-            """)
+            self._ensure_run_history_schema(conn)
             conn.execute(
-                "INSERT INTO pipeline_runs (run_id, op, mode, selected_steps, status, started_at) "
-                "VALUES (?,?,?,?,?,?)",
+                "INSERT INTO pipeline_runs "
+                "(run_id, op, mode, selected_steps, status, started_at, scope) "
+                "VALUES (?,?,?,?,?,?,?)",
                 (
                     run_id, op, mode,
                     json.dumps(selected_steps or [], ensure_ascii=False),
                     status, started_at,
+                    json.dumps(scope, ensure_ascii=False) if scope is not None else None,
                 ),
             )
             conn.commit()
@@ -821,7 +851,7 @@ class CheckpointEngine:
 
     def publish_state(self, run_id: str, op: str, mode: str | None,
                       status: str, started_at: str, finished_at: str,
-                      state: "CheckpointState") -> None:
+                      state: "CheckpointState", scope: dict | None = None) -> None:
         """把外部流水线（如编排器一键跑）的最终状态发布为 checkpoint 运行记录。
 
         打通「运行过程」看板：编排器路径天然不写 CheckpointEngine 状态，
@@ -833,7 +863,7 @@ class CheckpointEngine:
         self._state = state
         self._save_state()  # 写 checkpoint_state（最新）
         try:
-            self.record_run(run_id, op, mode, None, status, started_at)
+            self.record_run(run_id, op, mode, None, status, started_at, scope=scope)
         except Exception:  # noqa: BLE001 — 历史写入失败不阻塞
             pass
         try:
@@ -845,19 +875,13 @@ class CheckpointEngine:
         """Return recent runs (newest first), without the heavy snapshot field."""
         conn = self._sqlite_conn()
         try:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS pipeline_runs (
-                    run_id TEXT PRIMARY KEY, op TEXT, mode TEXT,
-                    selected_steps TEXT, status TEXT, started_at TEXT,
-                    finished_at TEXT, snapshot TEXT
-                )
-            """)
+            self._ensure_run_history_schema(conn)
             rows = conn.execute(
-                "SELECT run_id, op, mode, status, started_at, finished_at, selected_steps "
+                "SELECT run_id, op, mode, status, started_at, finished_at, selected_steps, scope "
                 "FROM pipeline_runs ORDER BY started_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [self._run_history_row(r) for r in rows]
         finally:
             conn.close()
 
@@ -865,11 +889,43 @@ class CheckpointEngine:
         """Return a single run record including its checkpoint snapshot."""
         conn = self._sqlite_conn()
         try:
+            self._ensure_run_history_schema(conn)
             row = conn.execute(
-                "SELECT run_id, op, mode, status, started_at, finished_at, snapshot "
+                "SELECT run_id, op, mode, status, started_at, finished_at, snapshot, scope "
                 "FROM pipeline_runs WHERE run_id=?",
                 (run_id,),
             ).fetchone()
-            return dict(row) if row else None
+            return self._run_history_row(row)
+        finally:
+            conn.close()
+
+    def find_run_by_snapshot(self, snapshot: dict | None) -> dict | None:
+        """Return the unique run matching ``snapshot`` using one connection.
+
+        The runs table is shared by every pipeline in a project.  Matching the
+        serialized snapshot avoids a global recency window and N+1 lookups;
+        ambiguous or cross-pipeline matches fail closed.
+        """
+        if not isinstance(snapshot, dict) or not snapshot.get("pipeline_name"):
+            return None
+        serialized = json.dumps(snapshot, ensure_ascii=False)
+        conn = self._sqlite_conn()
+        try:
+            self._ensure_run_history_schema(conn)
+            rows = conn.execute(
+                "SELECT run_id, op, mode, status, started_at, finished_at, snapshot, scope "
+                "FROM pipeline_runs WHERE snapshot=? ORDER BY started_at DESC",
+                (serialized,),
+            ).fetchall()
+            matches = []
+            for row in rows:
+                try:
+                    candidate = json.loads(row["snapshot"])
+                except (TypeError, ValueError):
+                    continue
+                if (candidate == snapshot
+                        and candidate.get("pipeline_name") == self.pipeline_name):
+                    matches.append(self._run_history_row(row))
+            return matches[0] if len(matches) == 1 else None
         finally:
             conn.close()

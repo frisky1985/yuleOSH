@@ -98,6 +98,111 @@ class TestPublishCheckpointPerStep(unittest.TestCase):
     @patch("yuleosh.pipeline.step_handlers.PIPELINE_STEPS",
            [("step-a", "a", "A", lambda s: None),
             ("step-b", "b", "B", lambda s: None)])
+    def test_completed_with_missing_step_does_not_fake_pass_or_completion(
+            self, _ckpt, _emit, _run_done):
+        from yuleosh.engine.checkpoint import StepStatus
+
+        sess = self._fake_session()
+        sess.steps.pop()  # step-b 在 session 中完全缺失
+        _publish_orchestrator_checkpoint(
+            "/tmp/proj", "run1", "demo", "completed",
+            "2026-01-01T00:00:00", "2026-01-01T00:00:01", sess,
+        )
+
+        state = _ckpt.return_value.publish_state.call_args.args[-1]
+        records = {record.step_id: record for record in state.steps}
+        self.assertEqual(records["step-a"].status, StepStatus.PASSED)
+        self.assertEqual(records["step-b"].status, StepStatus.PENDING)
+        self.assertIsNone(records["step-b"].completed_at)
+        self.assertAlmostEqual(_emit.call_args.kwargs["progress_pct"], 50.0, places=1)
+
+    @patch("yuleosh.realtime.emit_pipeline_run_done")
+    @patch("yuleosh.realtime.emit_pipeline_checkpoint")
+    @patch("yuleosh.engine.checkpoint.CheckpointEngine")
+    @patch("yuleosh.pipeline.step_handlers.PIPELINE_STEPS",
+           [("step-a", "a", "A", lambda s: None),
+            ("step-b", "b", "B", lambda s: None)])
+    def test_failed_run_keeps_missing_step_pending_and_honest_progress(
+            self, _ckpt, _emit, _run_done):
+        from yuleosh.engine.checkpoint import StepStatus
+
+        sess = self._fake_session()
+        sess.steps[0]["status"] = "failed"
+        sess.steps.pop()
+        _publish_orchestrator_checkpoint(
+            "/tmp/proj", "run1", "demo", "failed",
+            "2026-01-01T00:00:00", "2026-01-01T00:00:01", sess,
+        )
+
+        state = _ckpt.return_value.publish_state.call_args.args[-1]
+        records = {record.step_id: record for record in state.steps}
+        self.assertEqual(records["step-a"].status, StepStatus.FAILED)
+        self.assertEqual(records["step-b"].status, StepStatus.PENDING)
+        self.assertIsNone(records["step-b"].completed_at)
+        self.assertAlmostEqual(_emit.call_args.kwargs["progress_pct"], 50.0, places=1)
+
+    @patch("yuleosh.realtime.emit_pipeline_run_done")
+    @patch("yuleosh.realtime.emit_pipeline_checkpoint")
+    @patch("yuleosh.engine.checkpoint.CheckpointEngine")
+    @patch("yuleosh.pipeline.step_handlers.PIPELINE_STEPS",
+           [("step-a", "a", "A", lambda s: None),
+            ("step-b", "b", "B", lambda s: None)])
+    def test_stopped_run_keeps_missing_step_pending_and_honest_progress(
+            self, _ckpt, _emit, _run_done):
+        from yuleosh.engine.checkpoint import StepStatus
+
+        sess = self._fake_session()
+        sess.steps.pop()
+        _publish_orchestrator_checkpoint(
+            "/tmp/proj", "run1", "demo", "stopped",
+            "2026-01-01T00:00:00", "2026-01-01T00:00:01", sess,
+        )
+
+        state = _ckpt.return_value.publish_state.call_args.args[-1]
+        records = {record.step_id: record for record in state.steps}
+        self.assertEqual(records["step-b"].status, StepStatus.PENDING)
+        self.assertIsNone(records["step-b"].completed_at)
+        self.assertAlmostEqual(_emit.call_args.kwargs["progress_pct"], 50.0, places=1)
+
+    @patch("yuleosh.realtime.emit_pipeline_run_done")
+    @patch("yuleosh.realtime.emit_pipeline_checkpoint")
+    @patch("yuleosh.engine.checkpoint.CheckpointEngine")
+    @patch("yuleosh.pipeline.step_handlers.PIPELINE_STEPS",
+           [("step-a", "a", "A", lambda s: None),
+            ("step-b", "b", "B", lambda s: None),
+            ("step-c", "c", "C", lambda s: None)])
+    def test_selected_skips_do_not_count_as_executed_or_get_completion_time(
+            self, _ckpt, _emit, _run_done):
+        from yuleosh.engine.checkpoint import StepStatus
+
+        sess = _FakeSession()
+        for step_id, agent in (("step-a", "a"), ("step-b", "b"), ("step-c", "c")):
+            sess.add_step(step_id, agent, step_id)
+        sess.steps[0]["status"] = "completed"
+        sess.steps[1]["status"] = "skipped"
+        sess.steps[2]["status"] = "skipped"
+
+        _publish_orchestrator_checkpoint(
+            "/tmp/proj", "run1", "demo", "completed",
+            "2026-01-01T00:00:00", "2026-01-01T00:00:01", sess,
+        )
+
+        self.assertAlmostEqual(_emit.call_args.kwargs["progress_pct"], 33.3, places=1)
+        state = _ckpt.return_value.publish_state.call_args.args[-1]
+        records = {record.step_id: record for record in state.steps}
+        self.assertEqual(records["step-b"].status, StepStatus.SKIPPED)
+        self.assertIsNone(records["step-b"].completed_at)
+        self.assertIsNone(records["step-c"].completed_at)
+        summary = _run_done.call_args.kwargs["summary"]
+        self.assertEqual(summary["executed"], 1)
+        self.assertEqual(summary["total"], 3)
+
+    @patch("yuleosh.realtime.emit_pipeline_run_done")
+    @patch("yuleosh.realtime.emit_pipeline_checkpoint")
+    @patch("yuleosh.engine.checkpoint.CheckpointEngine")
+    @patch("yuleosh.pipeline.step_handlers.PIPELINE_STEPS",
+           [("step-a", "a", "A", lambda s: None),
+            ("step-b", "b", "B", lambda s: None)])
     def test_completed_emits_run_done_progress_100(self, _ckpt, _emit, _run_done):
         sess = self._fake_session()
         sess.steps[1]["status"] = "completed"  # 现在 2/2
@@ -108,7 +213,42 @@ class TestPublishCheckpointPerStep(unittest.TestCase):
         )
         _emit.assert_called_once()
         self.assertAlmostEqual(_emit.call_args.kwargs["progress_pct"], 100.0, places=1)
+        state = _ckpt.return_value.publish_state.call_args.args[-1]
+        self.assertTrue(all(record.status.value == "passed" for record in state.steps))
+        self.assertTrue(all(
+            record.completed_at == "2026-01-01T00:00:01" for record in state.steps))
         _run_done.assert_called_once()   # 终态推 run_done
+
+
+class TestEngineRealtimeProgress(unittest.TestCase):
+    @patch("yuleosh.realtime.emit_pipeline_run_done")
+    @patch("yuleosh.realtime.emit_pipeline_checkpoint")
+    @patch("yuleosh.engine.checkpoint.CheckpointEngine")
+    @patch("yuleosh.pipeline.step_handlers.PIPELINE_STEPS",
+           [("step-a", "a", "A", lambda session: None),
+            ("step-b", "b", "B", lambda session: None),
+            ("step-c", "c", "C", lambda session: None)])
+    def test_selected_realtime_progress_excludes_skipped(
+            self, _ckpt, _emit, _run_done):
+        from yuleosh.api.pipeline import _run_engine_op
+
+        _ckpt.return_value.status.return_value = {
+            "status": "completed",
+            "steps": [
+                {"step_id": "step-a", "status": "passed"},
+                {"step_id": "step-b", "status": "skipped"},
+                {"step_id": "step-c", "status": "skipped"},
+            ],
+        }
+
+        _run_engine_op(
+            "agent-pipeline", "/tmp/proj", "retry", selected=["step-a"])
+
+        _ckpt.return_value.run.assert_called_once_with(selected=["step-a"])
+        self.assertAlmostEqual(_emit.call_args.kwargs["progress_pct"], 33.33, places=2)
+        summary = _run_done.call_args.kwargs["summary"]
+        self.assertEqual(summary["executed"], 1)
+        self.assertEqual(summary["total"], 3)
 
 
 class TestExecuteStepInvokesCallback(unittest.TestCase):

@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from yuleosh.desktop import workspace
+from yuleosh.pipeline.scope import STANDARD_CLAIM
 
 log = logging.getLogger("desktop.audit")
 
@@ -167,6 +168,10 @@ def run_compliance_audit(project_id: str, body: Optional[dict] = None) -> dict:
         "bp_summary": {"total": 0, "passed": 0, "partial": 0, "failed": 0},
         "scores": {},
         "gaps": [],
+        "scope": None,
+        "uncovered_processes": [],
+        "not_applicable_processes": [],
+        "standard_claim": dict(STANDARD_CLAIM),
         "disclaimer": DISCLAIMER_EVIDENCE_COVERAGE,
         "errors": errors,
         "generated_at": datetime.now().isoformat(),
@@ -188,14 +193,33 @@ def run_compliance_audit(project_id: str, body: Optional[dict] = None) -> dict:
     reports_dir = _reports_dir(project_id)
     reports_dir.mkdir(parents=True, exist_ok=True)
 
+    from yuleosh.evidence.compliance import write_scope_declaration
+    try:
+        declaration = write_scope_declaration(proj_dir, evidence_dir)
+    except Exception as exc:  # noqa: BLE001 — invalid/missing scope fails closed
+        errors.append(f"scope-declaration failed: {exc}")
+        return summary
+    scope = declaration["scope"]
+    summary.update({
+        "scope": scope,
+        "uncovered_processes": declaration["uncovered_processes"],
+        "not_applicable_processes": [],
+        "standard_claim": declaration["standard_claim"],
+    })
+
     # 1) Compliance check — BP pass/fail summary.
     bp_summary = {"total": 0, "passed": 0, "partial": 0, "failed": 0}
     compliance_report_path: Optional[str] = None
 
     def _stage_compliance() -> dict:
         from yuleosh.compliance.compliance_checker import ComplianceChecker
-        checker = ComplianceChecker(str(proj_dir))
-        report = checker.run()
+        from yuleosh.evidence.aspice_check import (
+            ASPICE_FULL_PROFILES, apply_project_scope,
+        )
+        checker = ComplianceChecker(
+            str(proj_dir), profile_names=ASPICE_FULL_PROFILES,
+        )
+        report = apply_project_scope(checker.run(), str(proj_dir), scope=scope)
         s = report.get("summary", {})
         bp_summary["total"] = s.get("total_bps", 0)
         bp_summary["passed"] = s.get("passed", 0)
@@ -204,7 +228,18 @@ def run_compliance_audit(project_id: str, body: Optional[dict] = None) -> dict:
         # Persist the compliance markdown report for the compliance pack.
         out = proj_dir / ".osh" / "evidence" / "compliance-check-report.md"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(checker.generate_report_markdown(report), encoding="utf-8")
+        scope_header = (
+            "# Project Scope Declaration\n\n"
+            f"- Profile: {scope['profile']}\n"
+            f"- Processes: {', '.join(scope['process_ids'])}\n"
+            f"- Reason: {scope['reason']}\n"
+            f"- Actor: {scope['actor']}\n"
+            f"- Uncovered (not official N/A): {', '.join(declaration['uncovered_processes']) or 'none'}\n"
+            "- Content: yuleOSH custom/partial/unverified\n\n---\n\n"
+        )
+        out.write_text(
+            scope_header + checker.generate_report_markdown(report), encoding="utf-8",
+        )
         return report
 
     report = _safe_stage("compliance-check", _stage_compliance, errors)
@@ -279,7 +314,8 @@ def run_compliance_audit(project_id: str, body: Optional[dict] = None) -> dict:
             evidence_dir=str(evidence_dir),
         )
         rpt = gen.generate_aspice_report(
-            project_name=project_name, version=version
+            project_name=project_name, version=version,
+            process_ids=scope["process_ids"],
         )
         html_path = reports_dir / "aspice-report.html"
         json_path = reports_dir / "aspice-report.json"

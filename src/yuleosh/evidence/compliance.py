@@ -43,6 +43,19 @@ def _build_manifest_entry(file_path: Path, arcname: str) -> dict:
     }
 
 
+def write_scope_declaration(project_dir: str | Path, evidence_dir: str | Path) -> dict:
+    """Persist the common scope declaration before any audit package is built."""
+    from yuleosh.pipeline.scope import load_scope_for_evidence, scope_declaration
+
+    declaration = scope_declaration(load_scope_for_evidence(project_dir))
+    out = Path(evidence_dir) / "scope-declaration.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        json.dumps(declaration, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+    )
+    return declaration
+
+
 def pack_compliance_zip(collector: "EvidenceCollector", formats=None) -> str:
     """Create compliance pack ZIP for ASPICE audit.
 
@@ -65,6 +78,10 @@ def pack_compliance_zip(collector: "EvidenceCollector", formats=None) -> str:
     """
     zip_path = collector.evidence_dir / "compliance-pack.zip"
     manifest_entries: list[dict] = []
+
+    declaration = write_scope_declaration(
+        collector.project_dir, collector.evidence_dir,
+    )
 
     # P4: 在打包前生成 BP→GP/RP 映射与能力等级声明，确保合规包显式声明
     # 能力边界（CL1 支持 / CL2 部分 / CL3 不适用），并提供 BP→GP/RP 证据对应表。
@@ -152,6 +169,8 @@ def pack_compliance_zip(collector: "EvidenceCollector", formats=None) -> str:
             "manifest_version": "1.0",
             "pack_generated_at": _time.strftime("%Y-%m-%dT%H:%M:%S"),
             "project_dir": collector.project_dir,
+            "scope": declaration["scope"],
+            "standard_claim": declaration["standard_claim"],
             "total_files": len(manifest_entries),
             "files": manifest_entries,
         }

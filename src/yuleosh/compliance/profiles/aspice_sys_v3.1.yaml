@@ -9,7 +9,11 @@
 meta:
   standard: ASPICE
   version: "3.1"
-  description: "System Engineering Process Group — SYS.1~SYS.5 (V 模型左半)"
+  description: "yuleOSH custom checks for System Engineering process names — SYS.1~SYS.5"
+  authority: yuleOSH
+  content_status: "custom/partial/unverified"
+  reference_version: "Automotive SPICE PAM 3.1 (reference label only)"
+  source_note: "yuleOSH custom/partial checks; not calibrated against authoritative ASPICE text and not an official complete BP/GP mapping."
 
 sys.1:
   id: "SYS.1"

@@ -398,6 +398,7 @@ class AuditReportGenerator:
         self,
         project_name: str = "Unnamed Project",
         version: str = "0.0.0",
+        process_ids: list[str] | None = None,
     ) -> AspiceReport:
         """Generate a full ASPICE audit report.
 
@@ -415,7 +416,10 @@ class AuditReportGenerator:
         total_gaps = 0
         dimension_scores: list[float] = []
 
+        selected_processes = set(process_ids) if process_ids is not None else None
         for pid in sorted(EvidenceScanner.PROCESS_DIMENSIONS.keys()):
+            if selected_processes is not None and pid not in selected_processes:
+                continue
             dim_info = EvidenceScanner.PROCESS_DIMENSIONS[pid]
             evidences = evidence_by_process.get(pid, [])
 

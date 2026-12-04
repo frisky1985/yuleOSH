@@ -58,6 +58,10 @@ class ProfileMeta:
     standard: str = "ASPICE"  # yaml: meta.standard
     version: str = "3.1"  # yaml: meta.version
     description: str = ""  # yaml: meta.description
+    authority: str = "yuleOSH"  # yaml: meta.authority
+    content_status: str = "custom/partial/unverified"  # yaml: meta.content_status
+    reference_version: str = ""  # yaml: meta.reference_version
+    source_note: str = "yuleOSH custom content; not an official or calibrated mapping."
 
 
 @dataclass
@@ -131,6 +135,10 @@ class StandardProfile:
             "standard": self.meta.standard,
             "version": self.meta.version,
             "description": self.meta.description,
+            "authority": self.meta.authority,
+            "content_status": self.meta.content_status,
+            "reference_version": self.meta.reference_version,
+            "source_note": self.meta.source_note,
         }
         areas: dict = {}
         for area in self.areas:
@@ -175,7 +183,10 @@ _DEFAULT_PROFILE_DIR = Path(__file__).resolve().parent
 _PROFILE_SEARCH_DIRS = [_DEFAULT_PROFILE_DIR, _DEFAULT_PROFILE_DIR / "profiles"]
 
 # 各结构允许的字段白名单（用于「未知字段」校验）
-_ALLOWED_META_KEYS = {"standard", "version", "description"}
+_ALLOWED_META_KEYS = {
+    "standard", "version", "description", "authority", "content_status",
+    "reference_version", "source_note",
+}
 _ALLOWED_AREA_KEYS = {"id", "title", "description", "base_practices", "order"}
 _ALLOWED_BP_KEYS = {"id", "title", "output_evidence", "check"}
 _ALLOWED_EVIDENCE_KEYS = {"type", "path", "description"}
@@ -295,6 +306,14 @@ def _yaml_to_profile(data: dict) -> StandardProfile:
         standard=str(meta_raw.get("standard", "ASPICE")),
         version=str(meta_raw.get("version", "3.1")),
         description=str(meta_raw.get("description", "")).strip(),
+        authority=str(meta_raw.get("authority", "yuleOSH")),
+        content_status=str(meta_raw.get("content_status", "custom/partial/unverified")),
+        reference_version=str(meta_raw.get(
+            "reference_version", meta_raw.get("version", "3.1"))),
+        source_note=str(meta_raw.get(
+            "source_note",
+            "yuleOSH custom content; not an official or calibrated mapping.",
+        )).strip(),
     )
     areas: List[ProcessArea] = []
     for area_key, area in data.items():

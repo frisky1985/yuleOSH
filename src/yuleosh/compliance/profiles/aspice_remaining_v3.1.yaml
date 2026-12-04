@@ -6,7 +6,11 @@
 meta:
   standard: ASPICE
   version: '3.1'
-  description: Remaining process areas — ACQ.1/2/3, SPL.1, SUP.2~7, PIM.1/2, REU.1
+  description: "yuleOSH custom checks — ACQ/SPL/SUP/PIM/REU process names"
+  authority: yuleOSH
+  content_status: "custom/partial/unverified"
+  reference_version: "Automotive SPICE PAM 3.1 (reference label only)"
+  source_note: "yuleOSH custom/partial checks; not calibrated against authoritative ASPICE text and not an official complete BP/GP mapping."
 acq.1:
   id: ACQ.1
   title: Acquisition Preparation

@@ -143,7 +143,8 @@ def _bp_evidence(bp_id: str, area_id: str) -> list[str]:
     return AREA_EVIDENCE.get(area_id, [])
 
 
-def build_bp_gp_rp_map() -> dict[str, Any]:
+def build_bp_gp_rp_map(project_dir: str | Path | None = None,
+                       scope: dict | None = None) -> dict[str, Any]:
     """Build the BP→GP/RP mapping from the loaded ASPICE profiles.
 
     Returns a dict with:
@@ -154,20 +155,39 @@ def build_bp_gp_rp_map() -> dict[str, Any]:
       - ``capability_boundary``: explicit CL1/CL2/CL3 support statement
     """
     from yuleosh.compliance.profile import load_profile
+    from yuleosh.evidence.aspice_check import ASPICE_FULL_PROFILES
+    from yuleosh.pipeline.scope import (
+        STANDARD_CLAIM, legacy_full_scope, load_scope_for_evidence,
+    )
 
-    profiles = ["aspice_v3.1", "aspice_sys_v3.1", "aspice_support_mgmt_v3.1"]
-    areas: list[dict] = []
+    scope = scope or (
+        load_scope_for_evidence(project_dir)
+        if project_dir is not None else legacy_full_scope()
+    )
+    selected_processes = set(scope["process_ids"])
+    areas_by_id: dict[str, dict] = {}
+    profile_declarations: list[dict] = []
+    profile_versions: set[str] = set()
     standard = "ASPICE"
-    version = "3.1"
 
-    for name in profiles:
+    for name in ASPICE_FULL_PROFILES:
         try:
             profile = load_profile(name)
         except Exception:  # noqa: BLE001 — profile optional for mapping
             continue
+        selected_areas = [area for area in profile.areas if area.id in selected_processes]
+        if not selected_areas:
+            continue
         standard = profile.meta.standard
-        version = profile.meta.version
-        for area in profile.areas:
+        profile_versions.add(profile.meta.version)
+        profile_declarations.append({
+            "profile": name,
+            "authority": profile.meta.authority,
+            "content_status": profile.meta.content_status,
+            "reference_version": profile.meta.reference_version,
+            "source_note": profile.meta.source_note,
+        })
+        for area in selected_areas:
             bps = []
             for bp in area.base_practices:
                 gps = _gps_for(bp.id)
@@ -180,15 +200,27 @@ def build_bp_gp_rp_map() -> dict[str, Any]:
                     "evidence": _bp_evidence(bp.id, area.id),
                     "support_level": _support_for_area(area.id),
                 })
-            areas.append({"id": area.id, "title": area.title, "bps": bps})
+            # Match ComplianceChecker's merge rule: later, fuller profiles replace
+            # earlier compatibility definitions without duplicating a process.
+            areas_by_id[area.id] = {"id": area.id, "title": area.title, "bps": bps}
+
+    version = "/".join(sorted(profile_versions)) if profile_versions else "unknown"
 
     return {
         "schema": "process-capability-map-v1",
         "standard": standard,
         "version": version,
         "generated_at": datetime.now().isoformat(),
+        "authority": STANDARD_CLAIM["authority"],
+        "content_status": STANDARD_CLAIM["content_status"],
+        "standard_claim": dict(STANDARD_CLAIM),
+        "profile_declarations": profile_declarations,
+        "reference_versions": sorted({p["reference_version"] for p in profile_declarations}),
+        "scope": scope,
+        "uncovered_processes": list(scope["unselected_process_ids"]),
+        "not_applicable_processes": [],
         "gps": GPs,
-        "areas": areas,
+        "areas": [areas_by_id[pid] for pid in scope["process_ids"] if pid in areas_by_id],
         "capability_boundary": CAPABILITY_BOUNDARY,
     }
 
@@ -227,7 +259,9 @@ CAPABILITY_BOUNDARY = {
                       "质量体系承接。"),
     },
     "note": ("本工具的 E1–E3 为「证据覆盖度」等级，并非 ASPICE 能力等级（CL）。"
-             "本表仅用于评估准备的证据范围，不构成正式 ASPICE 评估结论。"),
+             "GP 目录与 BP 映射均为 yuleOSH custom/partial/unverified 内容，"
+             "not an official or complete GP/PAM mapping; not a formal ASPICE "
+             "assessment or capability-level conclusion / 不构成正式 ASPICE 评估或能力等级结论。"),
 }
 
 
@@ -240,7 +274,7 @@ def write_process_capability_map(project_dir: str | Path) -> dict[str, str]:
     ev_dir = proj / ".osh" / "evidence"
     ev_dir.mkdir(parents=True, exist_ok=True)
 
-    data = build_bp_gp_rp_map()
+    data = build_bp_gp_rp_map(project_dir=proj)
 
     json_path = ev_dir / "process-capability-map.json"
     json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
@@ -261,7 +295,11 @@ def _render_markdown(data: dict) -> str:
         "# Process Capability Map — BP → GP/RP Mapping",
         "",
         f"> Standard: {data['standard']} v{data['version']}  ",
-        f"> Generated: {data['generated_at']}",
+        f"> Generated: {data['generated_at']}  ",
+        f"> Scope: {data['scope']['profile']} — {', '.join(data['scope']['process_ids'])}  ",
+        f"> Tailoring reason: {data['scope']['reason']}  ",
+        f"> Uncovered (not official N/A): {', '.join(data['uncovered_processes']) or 'none'}  ",
+        "> Content: yuleOSH custom/partial/unverified; no official capability-level conclusion",
         "",
         "## Capability Boundary",
         "",

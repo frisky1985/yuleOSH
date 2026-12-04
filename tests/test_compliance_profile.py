@@ -233,7 +233,13 @@ def test_to_template_dict_top_level_keys():
     assert set(d.keys()) == {
         "meta", "swe.1", "swe.2", "swe.3", "swe.4", "swe.5", "swe.6",
     }
-    assert d["meta"] == {"standard": "ASPICE", "version": "3.1", "description": prof.meta.description}
+    assert d["meta"] == {
+        "standard": "ASPICE", "version": "3.1", "description": prof.meta.description,
+        "authority": prof.meta.authority,
+        "content_status": prof.meta.content_status,
+        "reference_version": prof.meta.reference_version,
+        "source_note": prof.meta.source_note,
+    }
 
 
 def test_to_template_dict_lossless_for_checker():

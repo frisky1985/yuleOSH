@@ -64,6 +64,9 @@ GATES: list[dict] = [
         # 确定性步骤（SYS 文档生成 + 结构评审），非 LLM 判绿。
         "gate": "G0",
         "name": "SYS 系统层 Gate",
+        "process_ids": ["SYS.1", "SYS.2", "SYS.3", "SYS.4", "SYS.5"],
+        "stage": "system",
+        "delivery_required": True,
         "step_keys": [
             "sys-requirements", "sys-architecture", "sys-verification",
             "sys-integration", "sys-validation", "sys-req-review",
@@ -72,16 +75,25 @@ GATES: list[dict] = [
     {
         "gate": "G1",
         "name": "SWE.1 需求 Gate",
+        "process_ids": ["SWE.1"],
+        "stage": "requirements",
+        "delivery_required": True,
         "step_keys": ["spec-check", "super-analysis", "prd", "prd-review"],
     },
     {
         "gate": "G2",
         "name": "SWE.2 架构 Gate",
+        "process_ids": ["SWE.2"],
+        "stage": "architecture",
+        "delivery_required": True,
         "step_keys": ["architecture", "arch-review"],
     },
     {
         "gate": "G3",
         "name": "SWE.3 实现 Gate",
+        "process_ids": ["SWE.3"],
+        "stage": "implementation",
+        "delivery_required": True,
         "step_keys": [
             "development", "development-review", "codegen-deploy",
             "internal-code-review",
@@ -90,6 +102,9 @@ GATES: list[dict] = [
     {
         "gate": "G4",
         "name": "方案评审 Gate",
+        "process_ids": ["SWE.2"],
+        "stage": "architecture-review",
+        "delivery_required": False,
         "step_keys": ["claude-review"],
         # 咨询性门禁: claude-review 是基于 LLM 的主观方案评审, 其 blocker
         # 不阻断整体合格性 (worst_gate_status 不计入)。仍照常执行并展示 verdict,
@@ -99,17 +114,26 @@ GATES: list[dict] = [
     {
         "gate": "G5",
         "name": "测试规划 Gate",
+        "process_ids": ["SWE.4", "SWE.5", "SWE.6"],
+        "stage": "test-planning",
+        "delivery_required": True,
         "step_keys": ["test-planning"],
     },
     {
         "gate": "G6",
         "name": "SWE.4 单元验证 Gate",
+        "process_ids": ["SWE.4"],
+        "stage": "unit-verification",
+        "delivery_required": True,
         "step_keys": ["test-case-gen", "test-codegen", "verify-loop",
                       "c-unit-test"],
     },
     {
         "gate": "G7",
         "name": "SWE.5 集成 Gate",
+        "process_ids": ["SWE.5"],
+        "stage": "integration-verification",
+        "delivery_required": True,
         "step_keys": [
             "code-review", "misra-review", "integration-test",
             "qemu-verify", "coverage-review",
@@ -118,16 +142,25 @@ GATES: list[dict] = [
     {
         "gate": "G8",
         "name": "安全门禁 Gate",
+        "process_ids": ["SUP.1", "SUP.2"],
+        "stage": "safety-verification",
+        "delivery_required": True,
         "step_keys": ["review-critical-safety", "fault-injection"],
     },
     {
         "gate": "G9",
         "name": "合并门禁 Gate",
+        "process_ids": ["SUP.8"],
+        "stage": "merge",
+        "delivery_required": True,
         "step_keys": ["merge-gate"],
     },
     {
         "gate": "G10",
         "name": "SWE.6 合格性 Gate",
+        "process_ids": ["SWE.6"],
+        "stage": "qualification",
+        "delivery_required": True,
         "step_keys": ["test-qualification"],
     },
     {
@@ -135,6 +168,9 @@ GATES: list[dict] = [
         # 门禁只校验证据结构；"未执行"不会被判绿（见 validation.py）。
         "gate": "G11",
         "name": "VAL.1 确认 Gate",
+        "process_ids": ["VAL.1"],
+        "stage": "validation",
+        "delivery_required": True,
         "step_keys": ["val-validation", "val-review"],
     },
     {
@@ -142,6 +178,9 @@ GATES: list[dict] = [
         # 无数据项不会被推断为通过（见 measurement.py）。
         "gate": "G12",
         "name": "MAN.6 测量 Gate",
+        "process_ids": ["MAN.6"],
+        "stage": "measurement",
+        "delivery_required": True,
         "step_keys": ["measurement", "measurement-review"],
     },
     {
@@ -151,24 +190,36 @@ GATES: list[dict] = [
         # 人工登记的高风险缺责任人/缓解措施/评审日 → 门禁 RED（见 risk.py）。
         "gate": "G13",
         "name": "MAN.5 风险管理 Gate",
+        "process_ids": ["MAN.5"],
+        "stage": "risk-management",
+        "delivery_required": True,
         "step_keys": ["risk-assessment", "risk-review"],
     },
     {
         # ACQ.4：第三方依赖盘点为供应商清单的初始输入；评估结论由人维护。
         "gate": "G14",
         "name": "ACQ.4 供应商监控 Gate",
+        "process_ids": ["ACQ.4"],
+        "stage": "supplier-monitoring",
+        "delivery_required": True,
         "step_keys": ["acq4-monitoring", "acq4-review"],
     },
     {
         # REU.2：内部组件自动识别为复用候选，复用决策由人签署。
         "gate": "G15",
         "name": "REU.2 复用管理 Gate",
+        "process_ids": ["REU.2"],
+        "stage": "reuse-management",
+        "delivery_required": True,
         "step_keys": ["reu2-reuse", "reu2-review"],
     },
     {
         # PIM.3：改进项只从客观输入派生（MAN.6 FAIL / MAN.5 高风险）。
         "gate": "G16",
         "name": "PIM.3 过程改进 Gate",
+        "process_ids": ["PIM.3"],
+        "stage": "process-improvement",
+        "delivery_required": True,
         "step_keys": ["pim3-improvement", "pim3-review"],
     },
     {
@@ -177,6 +228,9 @@ GATES: list[dict] = [
         # 范围」。验证结论必须引用真实存在的证据文件（见 hwe_mle.py）。
         "gate": "G17",
         "name": "HWE 硬件工程 Gate",
+        "process_ids": ["HWE.1", "HWE.2", "HWE.3", "HWE.4"],
+        "stage": "hardware-engineering",
+        "delivery_required": True,
         "step_keys": [
             "hwe1-requirements", "hwe1-review",
             "hwe2-design", "hwe2-review",
@@ -190,6 +244,9 @@ GATES: list[dict] = [
         # 只由人工填写，不生成任何数值（见 hwe_mle.py）。
         "gate": "G18",
         "name": "MLE 机器学习工程 Gate",
+        "process_ids": ["MLE.1", "MLE.2", "MLE.3", "MLE.4"],
+        "stage": "machine-learning-engineering",
+        "delivery_required": True,
         "step_keys": [
             "mle1-requirements", "mle1-review",
             "mle2-approach", "mle2-review",
@@ -202,6 +259,9 @@ GATES: list[dict] = [
         # 配置基线记录逐项 SHA256 与清单摘要，评审步骤重算比对（见 sup_man.py）。
         "gate": "G19",
         "name": "SUP 支持过程 Gate",
+        "process_ids": ["SUP.1", "SUP.8", "SUP.9", "SUP.10"],
+        "stage": "support",
+        "delivery_required": True,
         "step_keys": [
             "sup1-quality", "sup1-review",
             "sup8-config", "sup8-review",
@@ -214,6 +274,9 @@ GATES: list[dict] = [
         # 已完成里程碑必须提供完成证据，否则门禁 RED（见 sup_man.py）。
         "gate": "G20",
         "name": "MAN 管理过程 Gate",
+        "process_ids": ["MAN.1", "MAN.2", "MAN.3", "MAN.4"],
+        "stage": "management",
+        "delivery_required": True,
         "step_keys": [
             "man1-charter", "man1-review",
             "man2-requirements", "man2-review",
@@ -226,6 +289,9 @@ GATES: list[dict] = [
         # 终态必须带决策/签署/评标证据，否则门禁 RED（见 remaining_processes.py）。
         "gate": "G21",
         "name": "ACQ/SPL 采购与供应 Gate",
+        "process_ids": ["ACQ.1", "ACQ.2", "ACQ.3", "SPL.1"],
+        "stage": "acquisition-supply",
+        "delivery_required": True,
         "step_keys": [
             "acq1-preparation", "acq1-review",
             "acq2-selection", "acq2-review",
@@ -238,6 +304,9 @@ GATES: list[dict] = [
         # 扫描不到记录时如实记录「无条目」，终态必须带证据。
         "gate": "G22",
         "name": "SUP 扩展支持过程 Gate",
+        "process_ids": ["SUP.2", "SUP.3", "SUP.4", "SUP.5", "SUP.6", "SUP.7"],
+        "stage": "extended-support",
+        "delivery_required": True,
         "step_keys": [
             "sup2-verification", "sup2-review",
             "sup3-validation", "sup3-review",
@@ -251,6 +320,9 @@ GATES: list[dict] = [
         # PIM.1~2 / REU.1：组织级过程建立/评估与复用资产管理。
         "gate": "G23",
         "name": "PIM/REU 组织过程 Gate",
+        "process_ids": ["PIM.1", "PIM.2", "REU.1"],
+        "stage": "organizational",
+        "delivery_required": True,
         "step_keys": [
             "pim1-establishment", "pim1-review",
             "pim2-assessment", "pim2-review",
@@ -262,6 +334,9 @@ GATES: list[dict] = [
         # final-report 归入本 Gate，使最终报告收录发布结论。
         "gate": "G24",
         "name": "SPL.2 产品发布 Gate",
+        "process_ids": ["SPL.2"],
+        "stage": "release",
+        "delivery_required": True,
         "step_keys": ["spl2-release", "spl2-review", "final-report"],
     },
 ]
@@ -1141,6 +1216,15 @@ def validate_gates_contract(step_keys: list[str]) -> list[str]:
         first-index order (顺序一致)
     """
     violations: list[str] = []
+
+    seen_gates: set[str] = set()
+    for g in GATES:
+        gate_key = str(g.get("gate", "")).strip()
+        if not gate_key:
+            violations.append("gate missing gate id")
+        elif gate_key in seen_gates:
+            violations.append(f"duplicate gate: {gate_key}")
+        seen_gates.add(gate_key)
 
     all_gate_keys: list[str] = []
     seen: set[str] = set()

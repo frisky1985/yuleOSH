@@ -699,6 +699,49 @@ def handle_pipeline_list(handler: BaseHTTPRequestHandler, path: str) -> dict:
     }
 
 
+def _latest_run_row(engine, state: dict | None) -> dict | None:
+    """Return the unique run whose snapshot exactly matches current state.
+
+    ``pipeline_runs`` is shared by all pipelines in a project and has no
+    pipeline column.  Recency alone therefore cannot bind run metadata to the
+    per-pipeline ``checkpoint_state`` row.
+    """
+    if not isinstance(state, dict) or not state.get("pipeline_name"):
+        return None
+    try:
+        return engine.find_run_by_snapshot(state)
+    except Exception as e:  # noqa: BLE001 — 缺少元数据时读模型仍须可用
+        log.warning("latest checkpoint run metadata read failed: %s", e)
+        return None
+
+
+def _current_checkpoint_payload(project_dir: str, pipeline_name: str) -> dict:
+    try:
+        from yuleosh.engine.checkpoint import CheckpointEngine
+        engine = CheckpointEngine(pipeline_name, project_dir or ".", state_backend="sqlite")
+        run_engine = engine
+        state = engine.status()
+        if state is None:
+            # sqlite 无记录 → JSON 后端兜底；run 元数据仍只从 sqlite 读取。
+            engine = CheckpointEngine(pipeline_name, project_dir or ".", state_backend="json")
+            state = engine.status()
+    except Exception as e:  # noqa: BLE001 — 看板接口必须容错
+        log.warning("checkpoint status read failed: %s", e)
+        return {"ok": False, "error": f"Failed to read checkpoint: {e}"}
+
+    try:
+        from yuleosh.api import pipeline as api_pipeline
+        op_active = bool(api_pipeline._ENGINE_OP_ACTIVE.get(pipeline_name))
+    except Exception:  # noqa: BLE001 — 读不到就视为无操作
+        op_active = False
+
+    from yuleosh.api.pipeline import build_pipeline_read_model
+    return build_pipeline_read_model(
+        state, run=_latest_run_row(run_engine, state), project_dir=project_dir,
+        op_active=op_active,
+    )
+
+
 def handle_pipeline_checkpoint(handler: BaseHTTPRequestHandler, path: str) -> dict:
     """GET /api/v1/pipeline/checkpoint — CheckpointEngine 24 步实时状态（看板数据源）。
 
@@ -741,65 +784,14 @@ def handle_pipeline_checkpoint(handler: BaseHTTPRequestHandler, path: str) -> di
         if not row or not row.get("snapshot"):
             return {"ok": False, "error": f"Run {run_id} not found"}
         snap = json.loads(row["snapshot"])
-        return {
-            "ok": True,
-            "state": {
-                "pipeline_name": snap.get("pipeline_name"),
-                "status": snap.get("status"),
-                "inject_at": snap.get("inject_at"),
-                "created_at": snap.get("created_at"),
-                "updated_at": snap.get("updated_at"),
-            },
-            "steps": snap.get("steps", []),
-            "op_active": False,
-            "run_id": run_id,
-            "is_history": True,
-        }
-
-    try:
-        from yuleosh.engine.checkpoint import CheckpointEngine
-        engine = CheckpointEngine(
-            pipeline_name or "agent-pipeline",
-            project_dir or ".",
-            state_backend="sqlite",
+        from yuleosh.api.pipeline import build_pipeline_read_model
+        return build_pipeline_read_model(
+            snap, run=row, project_dir=project_dir,
+            op_active=False, is_history=True,
         )
-        state = engine.status()
-        if state is None:
-            # sqlite 无记录 → 尝试 JSON 后端兜底
-            engine = CheckpointEngine(
-                pipeline_name or "agent-pipeline",
-                project_dir or ".",
-                state_backend="json",
-            )
-            state = engine.status()
-    except Exception as e:  # noqa: BLE001 — 看板接口必须容错
-        log.warning("checkpoint status read failed: %s", e)
-        return {"ok": False, "error": f"Failed to read checkpoint: {e}"}
 
-    # B5-操作状态同步：当前 pipeline 是否有控制操作（retry/resume/rerun）在跑
-    try:
-        from yuleosh.api import pipeline as api_pipeline
-        op_active = bool(api_pipeline._ENGINE_OP_ACTIVE.get(pipeline_name or "agent-pipeline"))
-    except Exception:  # noqa: BLE001 — 读不到就视为无操作，看板不崩
-        op_active = False
-
-    if state is None:
-        return {"ok": True, "state": None, "steps": [], "op_active": op_active}
-
-    steps = state.get("steps", [])
-    return {
-        "ok": True,
-        "state": {
-            "pipeline_name": state.get("pipeline_name"),
-            "status": state.get("status"),
-            "inject_at": state.get("inject_at"),
-            "created_at": state.get("created_at"),
-            "updated_at": state.get("updated_at"),
-        },
-        "steps": steps,
-        "op_active": op_active,
-        "count": len(steps),
-    }
+    return _current_checkpoint_payload(
+        project_dir or ".", pipeline_name or "agent-pipeline")
 
 
 def handle_pipeline_runs_history(handler: BaseHTTPRequestHandler, path: str) -> dict:
@@ -1057,42 +1049,8 @@ def handle_pipeline_evidence_download(handler: BaseHTTPRequestHandler, path: str
 # ======================================================================
 
 def _latest_checkpoint_payload(project_dir: str, pipeline_name: str) -> dict:
-    """读取最新 checkpoint 状态（state + steps + op_active），HTTP 与 SSE 共用。"""
-    try:
-        from yuleosh.engine.checkpoint import CheckpointEngine
-        engine = CheckpointEngine(pipeline_name, project_dir or ".", state_backend="sqlite")
-        state = engine.status()
-        if state is None:
-            # sqlite 无记录 → JSON 后端兜底
-            engine = CheckpointEngine(pipeline_name, project_dir or ".", state_backend="json")
-            state = engine.status()
-    except Exception as e:  # noqa: BLE001 — 看板接口必须容错
-        log.warning("checkpoint status read failed: %s", e)
-        return {"ok": False, "error": f"Failed to read checkpoint: {e}"}
-
-    try:
-        from yuleosh.api import pipeline as api_pipeline
-        op_active = bool(api_pipeline._ENGINE_OP_ACTIVE.get(pipeline_name))
-    except Exception:  # noqa: BLE001 — 读不到就视为无操作
-        op_active = False
-
-    if state is None:
-        return {"ok": True, "state": None, "steps": [], "op_active": op_active, "count": 0}
-
-    steps = state.get("steps", [])
-    return {
-        "ok": True,
-        "state": {
-            "pipeline_name": state.get("pipeline_name"),
-            "status": state.get("status"),
-            "inject_at": state.get("inject_at"),
-            "created_at": state.get("created_at"),
-            "updated_at": state.get("updated_at"),
-        },
-        "steps": steps,
-        "op_active": op_active,
-        "count": len(steps),
-    }
+    """读取最新 checkpoint 读模型，HTTP 与 SSE 共用同一实现。"""
+    return _current_checkpoint_payload(project_dir, pipeline_name)
 
 
 def handle_pipeline_checkpoint_stream(handler: BaseHTTPRequestHandler, path: str) -> None:
