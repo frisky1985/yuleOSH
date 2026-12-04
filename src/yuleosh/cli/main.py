@@ -625,6 +625,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ui.add_argument("--frontend", default=None, help="Static UI export directory")
     p_ui.add_argument("--open", dest="open_browser", action="store_true",
                       help="Open the UI in the default browser after startup")
+    ui_auth = p_ui.add_mutually_exclusive_group()
+    ui_auth.add_argument("--no-auth", dest="no_auth", action="store_true",
+                         default=None, help="Disable authentication")
+    ui_auth.add_argument("--require-auth", dest="no_auth", action="store_false",
+                         default=None, help="Require authentication even on loopback")
 
     return parser
 
@@ -1096,6 +1101,7 @@ def main():
             port=getattr(args, "port", None),
             frontend=getattr(args, "frontend", None),
             open_browser=getattr(args, "open_browser", False),
+            no_auth=getattr(args, "no_auth", None),
         )
 
     elif args.command in ("consistency", "baseline"):
