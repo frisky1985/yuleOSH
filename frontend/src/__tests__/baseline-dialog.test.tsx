@@ -161,6 +161,36 @@ describe("BaselineDialog", () => {
     expect(result).toHaveTextContent(".osh/evidence/baseline-diff-B1--B2.json");
   });
 
+  it("点击修改文件可展开行级 diff", async () => {
+    fetchMock.mockReturnValueOnce(jsonResponse({ baselines: [B2, B1] }));
+    renderDialog();
+    await screen.findByTestId("baseline-table");
+
+    const patch = [
+      "--- a/requirements/requirements.md",
+      "+++ b/requirements/requirements.md",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+    ].join("\n");
+    fetchMock.mockReturnValueOnce(
+      jsonResponse({
+        diff: {
+          ...DIFF,
+          modified: [
+            { path: "requirements/requirements.md", sha256_from: "a", sha256_to: "b", patch },
+          ],
+        },
+      }),
+    );
+    fireEvent.click(screen.getByTestId("baseline-diff-run"));
+
+    const row = await screen.findByTestId("modified-row-requirements/requirements.md");
+    fireEvent.click(row.querySelector("button")!);
+    expect(await screen.findByTestId("diff-view")).toBeInTheDocument();
+    expect(screen.getByText("+new")).toBeInTheDocument();
+  });
+
   it("只有一个基线时禁用比对", async () => {
     fetchMock.mockReturnValueOnce(jsonResponse({ baselines: [B1] }));
     renderDialog();

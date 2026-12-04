@@ -1073,6 +1073,85 @@ class TestBaselines:
         assert status == 400
         assert resp["ok"] is False
 
+    def test_diff_emits_unified_patch_for_modified_files(self, desktop_api):
+        d = desktop_api
+        pid = self._project(d)
+        from yuleosh.desktop import workspace
+        proj_dir = workspace._project_dir(pid)
+
+        src = proj_dir / "code" / "main.c"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("int main(void){return 0;}\n", encoding="utf-8")
+
+        d.handle_desktop("POST", f"projects/{pid}/baselines", _body({"name": "B1"}), {})
+        src.write_text("int main(void){return 1;}\n", encoding="utf-8")
+        d.handle_desktop("POST", f"projects/{pid}/baselines", _body({"name": "B2"}), {})
+
+        resp, status = d.handle_desktop(
+            "GET", f"projects/{pid}/baselines/diff", None,
+            {"from": ["B1"], "to": ["B2"]},
+        )
+        assert status == 200
+        modified = {m["path"]: m for m in resp["diff"]["modified"]}
+        entry = modified["code/main.c"]
+        assert "patch" in entry
+        patch = entry["patch"]
+        assert patch.startswith("--- a/code/main.c")
+        assert "+++ b/code/main.c" in patch
+        assert "@@" in patch
+        assert "-int main(void){return 0;}" in patch
+        assert "+int main(void){return 1;}" in patch
+        assert "patch_omitted" not in entry
+
+    def test_diff_graceful_when_baseline_lacks_content(self, desktop_api):
+        d = desktop_api
+        pid = self._project(d)
+        import json
+        from yuleosh.desktop import baseline, workspace
+        proj_dir = workspace._project_dir(pid)
+
+        src = proj_dir / "code" / "main.c"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("v1\n", encoding="utf-8")
+        d.handle_desktop("POST", f"projects/{pid}/baselines", _body({"name": "B1"}), {})
+
+        # 模拟旧基线：移除 B1 文件条目中的 content，验证降级而非报错
+        b1_path = baseline._baseline_dir(pid) / "B1.json"
+        data = json.loads(b1_path.read_text(encoding="utf-8"))
+        for f in data["files"]:
+            f.pop("content", None)
+        b1_path.write_text(json.dumps(data), encoding="utf-8")
+
+        src.write_text("v2\n", encoding="utf-8")
+        d.handle_desktop("POST", f"projects/{pid}/baselines", _body({"name": "B2"}), {})
+
+        resp, status = d.handle_desktop(
+            "GET", f"projects/{pid}/baselines/diff", None,
+            {"from": ["B1"], "to": ["B2"]},
+        )
+        assert status == 200
+        entry = next(m for m in resp["diff"]["modified"] if m["path"] == "code/main.c")
+        assert "patch" not in entry
+        assert entry["patch_omitted"] == "baseline content not captured"
+
+    def test_baseline_api_strips_captured_content(self, desktop_api):
+        d = desktop_api
+        pid = self._project(d)
+        from yuleosh.desktop import workspace
+        proj_dir = workspace._project_dir(pid)
+        (proj_dir / "code").mkdir(parents=True, exist_ok=True)
+        (proj_dir / "code" / "main.c").write_text("x\n", encoding="utf-8")
+
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/baselines", _body({"name": "B1"}), {},
+        )
+        assert status == 201
+        assert all("content" not in f for f in resp["baseline"]["files"])
+
+        resp, status = d.handle_desktop("GET", f"projects/{pid}/baselines/B1", None, {})
+        assert status == 200
+        assert all("content" not in f for f in resp["baseline"]["files"])
+
 
 # ── Compliance audit (P5) ──────────────────────────────────────────────────
 

@@ -16,6 +16,7 @@ diffed to produce a change list, which is archived as release evidence::
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import re
@@ -28,6 +29,8 @@ from yuleosh.desktop import workspace
 
 BASELINE_DIR = "baselines"
 IMPACT_EVIDENCE_DIR = Path(".osh") / "evidence"
+# 行级 diff 只在基线里保存小文本文件内容，避免归档膨胀；二进制/超大文件不捕获。
+_MAX_CONTENT_BYTES = 256 * 1024
 
 # 纳入基线的配置项分区。pipeline 下是运行历史，不算配置项，故排除。
 CI_DIRS = ("requirements", "design", "code", "tests", "evidence", "change-requests")
@@ -67,6 +70,59 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _read_text_content(path: Path) -> str | None:
+    """Read a file as UTF-8 text for diff capture, or None if binary/too large/unreadable."""
+    try:
+        if path.stat().st_size > _MAX_CONTENT_BYTES:
+            return None
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in raw:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _with_content(project_id: str, entry: dict) -> dict:
+    """Attach captured text content to a manifest entry when available."""
+    text = _read_text_content(workspace._project_dir(project_id) / entry["path"])
+    if text is None:
+        return entry
+    enriched = dict(entry)
+    enriched["content"] = text
+    return enriched
+
+
+def _unified_patch(old_text: Any, new_text: Any, path: str) -> str | None:
+    """Return a unified diff between two text snapshots, or None if unavailable/identical."""
+    if not isinstance(old_text, str) or not isinstance(new_text, str):
+        return None
+    old_lines = old_text.splitlines()
+    new_lines = new_text.splitlines()
+    if old_lines == new_lines:
+        return None
+    diff = difflib.unified_diff(
+        old_lines,
+        new_lines,
+        fromfile=f"a/{path}",
+        tofile=f"b/{path}",
+        lineterm="",
+    )
+    return "\n".join(diff)
+
+
+def public_baseline(b: dict) -> dict:
+    """Strip captured file content before returning a baseline over the API."""
+    out = dict(b)
+    out["files"] = [
+        {k: v for k, v in f.items() if k != "content"} for f in b.get("files", [])
+    ]
+    return out
+
+
 def _manifest(project_id: str) -> list[dict]:
     proj_dir = workspace._project_dir(project_id)
     files = []
@@ -97,9 +153,13 @@ def create_baseline(project_id: str, body: dict[str, Any] | None = None) -> dict
         raise BaselineConflict(f"Baseline already exists: {name}")
 
     files = _manifest(project_id)
+    # manifest_sha 只基于摘要计算，保持「相同文件状态 → 相同哈希」稳定，
+    # 不受内容捕获与否影响。
     manifest_sha = hashlib.sha256(
         json.dumps(files, sort_keys=True).encode("utf-8")
     ).hexdigest()
+    # 归档时附加文本内容，供后续行级 diff；缺失内容的旧基线仍可正常比对（降级）。
+    files = [_with_content(project_id, f) for f in files]
 
     baseline = {
         "name": name,
@@ -158,16 +218,26 @@ def diff_baselines(project_id: str, from_name: str, to_name: str) -> dict:
     before = load_baseline(project_id, from_name)
     after = load_baseline(project_id, to_name)
 
-    old = {f["path"]: f["sha256"] for f in before["files"]}
-    new = {f["path"]: f["sha256"] for f in after["files"]}
+    old = {f["path"]: f for f in before["files"]}
+    new = {f["path"]: f for f in after["files"]}
 
     added = sorted(set(new) - set(old))
     removed = sorted(set(old) - set(new))
-    modified = [
-        {"path": p, "sha256_from": old[p], "sha256_to": new[p]}
-        for p in sorted(set(old) & set(new))
-        if old[p] != new[p]
-    ]
+    modified: list[dict] = []
+    for p in sorted(set(old) & set(new)):
+        if old[p]["sha256"] == new[p]["sha256"]:
+            continue
+        entry: dict[str, Any] = {
+            "path": p,
+            "sha256_from": old[p]["sha256"],
+            "sha256_to": new[p]["sha256"],
+        }
+        patch = _unified_patch(old[p].get("content"), new[p].get("content"), p)
+        if patch is not None:
+            entry["patch"] = patch
+        else:
+            entry["patch_omitted"] = "baseline content not captured"
+        modified.append(entry)
 
     diff = {
         "from": before["name"],
