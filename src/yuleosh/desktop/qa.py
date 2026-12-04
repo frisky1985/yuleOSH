@@ -22,6 +22,7 @@ Findings that are never closed keep the audit ``open``; an audit is
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from datetime import datetime
@@ -43,6 +44,57 @@ _FINDING_TRANSITIONS = {
 }
 
 SEVERITIES = ("low", "medium", "high", "critical")
+
+# 电子签名覆盖的审计内容：标题、范围、审计员与不符合项。
+# approval / status / updated_at 是签名之后写入的派生字段，必须排除，
+# 否则签名在其自身写入时就会失效。
+_SIGNATURE_EXCLUDED = ("approval", "status", "updated_at")
+
+
+def _content_digest(audit: dict) -> str:
+    """审计内容摘要：签批所绑定的是这一版审计内容。"""
+    content = {k: v for k, v in audit.items() if k not in _SIGNATURE_EXCLUDED}
+    return hashlib.sha256(
+        json.dumps(content, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+
+def _build_signature(audit: dict, actor_id: str, role: str) -> dict:
+    """构造电子签名：记录签批人、角色、时间与内容摘要。"""
+    digest = _content_digest(audit)
+    signed_at = _now()
+    payload = {
+        "audit_id": audit.get("id", ""),
+        "actor_id": actor_id,
+        "role": role,
+        "signed_at": signed_at,
+        "content_sha256": digest,
+    }
+    signature = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return {
+        "actor_id": actor_id,
+        "role": role,
+        "signed_at": signed_at,
+        "content_sha256": digest,
+        "signature": signature,
+    }
+
+
+def signature_state(audit: dict) -> dict:
+    """校验已有签名：未签名 / 有效 / 内容已变更。"""
+    sig = (audit.get("approval") or {}).get("signature") or {}
+    signed = bool(sig.get("signature"))
+    current = _content_digest(audit)
+    valid = bool(signed and sig.get("content_sha256") == current)
+    return {
+        "signed": signed,
+        "signature_valid": valid,
+        "content_changed": bool(signed and not valid),
+        "signer_role": sig.get("role", ""),
+        "signed_at": sig.get("signed_at", ""),
+    }
 
 
 def _qa_dir(project_id: str, create: bool = False) -> Path:
@@ -110,6 +162,7 @@ def list_audits(project_id: str) -> list[dict]:
     for f in sorted(d.glob("qa-audit-*.json")):
         try:
             data = _load(f)
+            sig = signature_state(data)
             audits.append({
                 "id": data["id"],
                 "title": data.get("title", ""),
@@ -119,6 +172,10 @@ def list_audits(project_id: str) -> list[dict]:
                 "date": data.get("date", ""),
                 "status": _audit_status(data),
                 "approved_by": (data.get("approval") or {}).get("approved_by", ""),
+                "signer_role": sig["signer_role"],
+                "signed": sig["signed"],
+                "signature_valid": sig["signature_valid"],
+                "content_changed": sig["content_changed"],
                 "finding_count": len(data.get("findings", [])),
                 "open_findings": sum(
                     1 for fn in data.get("findings", [])
@@ -170,6 +227,7 @@ def get_audit(project_id: str, audit_id: str) -> dict:
         raise FileNotFoundError(f"Audit not found: {audit_id}")
     data = _load(path)
     data["status"] = _audit_status(data)
+    data["signature"] = signature_state(data)
     return data
 
 
@@ -240,6 +298,8 @@ def approve_audit(
     """Record management sign-off and close the audit.
 
     body: ``approver`` (required), optional ``role`` / ``note``.
+    ``actor_id`` / ``signer_role`` 由调用方（桌面 API）注入，用于生成绑定
+    审计内容的电子签名；未提供时退化为无签名批准（兼容历史调用）。
 
     Fail-closed: approval is rejected while any finding is still open, and
     an audit without findings still requires an explicit approver.
@@ -257,12 +317,18 @@ def approve_audit(
     if findings and not all(f.get("status") == "closed" for f in findings):
         raise ValueError("All findings must be closed before approval")
 
-    audit["approval"] = {
+    approval = {
         "approved_by": approver,
         "role": (body.get("role") or "qa_lead").strip(),
         "note": (body.get("note") or "").strip(),
         "approved_at": _now(),
     }
+    actor_id = (body.get("actor_id") or "").strip()
+    if actor_id:
+        approval["signature"] = _build_signature(
+            audit, actor_id, (body.get("signer_role") or "admin").strip()
+        )
+    audit["approval"] = approval
     audit["status"] = _audit_status(audit)
     audit["updated_at"] = _now()
     _save(path, audit)
@@ -303,6 +369,20 @@ def export_report(project_id: str) -> str:
         lines.append(f"- Auditor: {full.get('auditor', '')}")
         lines.append(f"- Scope: {full.get('scope', '')}")
         lines.append(f"- Date: {full.get('date', '')}")
+        approval = full.get("approval") or {}
+        if approval.get("approved_by"):
+            sig = full.get("signature") or {}
+            if sig.get("signature_valid"):
+                validity = "有效"
+            elif sig.get("signed"):
+                validity = "内容已变更，需重签"
+            else:
+                validity = "未签名"
+            lines.append(
+                f"- Approved by: {approval.get('approved_by')} "
+                f"({approval.get('role', '')}) at {approval.get('approved_at', '')}"
+                f" · 签名：{validity}"
+            )
         lines.append("")
         if full.get("findings"):
             lines.append("| Finding | Severity | Status | Description |")
