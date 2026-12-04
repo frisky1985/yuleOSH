@@ -22,6 +22,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api-fetch";
+import { DiffView } from "@/components/desktop/diff-view";
 
 // ─── Types ────────────────────────────────────────────────────────────────
 
@@ -52,7 +53,15 @@ export interface BaselineDiff {
   generated_at: string;
   added: string[];
   removed: string[];
-  modified: Array<{ path: string; sha256_from: string; sha256_to: string }>;
+  modified: Array<{
+    path: string;
+    sha256_from: string;
+    sha256_to: string;
+    /** 行级 unified diff；两端基线都捕获了内容时存在。 */
+    patch?: string;
+    /** 缺少内容时的降级原因。 */
+    patch_omitted?: string;
+  }>;
   summary: { added: number; removed: number; modified: number; total_changes: number };
   evidence_path?: string;
 }
@@ -89,6 +98,7 @@ export function BaselineDialog({ open, onOpenChange, projectId }: BaselineDialog
   const [to, setTo] = useState("");
   const [diff, setDiff] = useState<BaselineDiff | null>(null);
   const [diffing, setDiffing] = useState(false);
+  const [expandedModified, setExpandedModified] = useState<Record<string, boolean>>({});
 
   const [expanded, setExpanded] = useState<Record<string, BaselineDetail | "loading">>({});
   const [expandedOpen, setExpandedOpen] = useState<Record<string, boolean>>({});
@@ -120,6 +130,7 @@ export function BaselineDialog({ open, onOpenChange, projectId }: BaselineDialog
     setDiff(null);
     setExpanded({});
     setExpandedOpen({});
+    setExpandedModified({});
     setError("");
     setNotice("");
     setName("");
@@ -457,10 +468,12 @@ export function BaselineDialog({ open, onOpenChange, projectId }: BaselineDialog
                   <div className="space-y-1 text-[11px]">
                     <DiffGroup title="新增" tone="add" items={diff.added} />
                     <DiffGroup title="删除" tone="remove" items={diff.removed} />
-                    <DiffGroup
-                      title="修改"
-                      tone="modify"
-                      items={diff.modified.map((m) => m.path)}
+                    <ModifiedDiffGroup
+                      items={diff.modified}
+                      expanded={expandedModified}
+                      onToggle={(path) =>
+                        setExpandedModified((s) => ({ ...s, [path]: !s[path] }))
+                      }
                     />
                   </div>
                 )}
@@ -498,6 +511,62 @@ function DiffGroup({
         {items.map((p) => (
           <div key={p}>{p}</div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+interface ModifiedItem {
+  path: string;
+  patch?: string;
+  patch_omitted?: string;
+}
+
+/** 「修改」列表：点击文件展开行级 unified diff；无内容时降级提示。 */
+function ModifiedDiffGroup({
+  items,
+  expanded,
+  onToggle,
+}: {
+  items: ModifiedItem[];
+  expanded: Record<string, boolean>;
+  onToggle: (path: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div>
+      <div className="mb-0.5 text-[#fbbf24]">修改（{items.length}）</div>
+      <div className="space-y-1 pl-2">
+        {items.map((m) => {
+          const open = !!expanded[m.path];
+          return (
+            <div key={m.path} data-testid={`modified-row-${m.path}`}>
+              <button
+                type="button"
+                onClick={() => onToggle(m.path)}
+                className="flex items-center gap-1 font-mono text-[#94a3b8] hover:text-white"
+              >
+                {open ? (
+                  <ChevronDown className="h-3 w-3 text-[#64748b]" />
+                ) : (
+                  <ChevronRight className="h-3 w-3 text-[#64748b]" />
+                )}
+                {m.path}
+              </button>
+              {open && (
+                <div className="mt-1 pl-4">
+                  {m.patch ? (
+                    <DiffView patch={m.patch} />
+                  ) : (
+                    <div className="rounded border border-[#1e293b] px-2 py-1 text-[10px] text-[#64748b]">
+                      该基线未保存文件内容，无法显示行级差异（仅影响此功能上线前创建的基线）。
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

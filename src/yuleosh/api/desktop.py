@@ -2241,7 +2241,7 @@ def _dispatch_baselines(project_id: str, method: str, parts: list,
             if method == "GET":
                 return _json({"ok": True, "baselines": baseline.list_baselines(project_id)})
             if method == "POST":
-                snap = baseline.create_baseline(project_id, data)
+                snap = baseline.public_baseline(baseline.create_baseline(project_id, data))
                 return _json({"ok": True, "baseline": snap}, 201)
             return _json({"ok": False, "error": "Method not allowed"}, 405)
 
@@ -2256,7 +2256,10 @@ def _dispatch_baselines(project_id: str, method: str, parts: list,
             return _json({"ok": True, "diff": diff})
 
         if method == "GET":
-            return _json({"ok": True, "baseline": baseline.load_baseline(project_id, name)})
+            return _json({
+                "ok": True,
+                "baseline": baseline.public_baseline(baseline.load_baseline(project_id, name)),
+            })
         return _json({"ok": False, "error": "Method not allowed"}, 405)
     except FileNotFoundError as e:
         return _json({"ok": False, "error": str(e)}, 404)
