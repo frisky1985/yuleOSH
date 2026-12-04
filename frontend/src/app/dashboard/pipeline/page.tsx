@@ -964,7 +964,7 @@ export default function PipelinePage() {
             </div>
             <CardDescription className="text-xs text-[#64748b] mt-1">
               {stepPanelOpen
-                ? "勾选要运行的阶段（默认全选）；可只跑选中的几项，其余标记为跳过"
+                ? "勾选要运行的阶段（默认全选）；可只跑选中的几项，其余标记为跳过；管理与支持过程默认折叠，点组头展开"
                 : "已收起阶段选择；展开后可勾选特定阶段，或直接点击下方按钮运行/续跑/停止"}
             </CardDescription>
           </CardHeader>
@@ -1016,6 +1016,9 @@ export default function PipelinePage() {
                             <span className="text-[10px] text-[#64748b]">
                               {selectedCount}/{phaseSteps.length}
                             </span>
+                            {collapsed && phase.id === "support" && (
+                              <span className="text-[10px] text-[#64748b]">默认折叠</span>
+                            )}
                             <button
                               type="button"
                               onClick={() => togglePhaseSelection(phaseSteps)}
@@ -1941,6 +1944,9 @@ function CheckpointPanel({
                       )}
                       <span className="font-medium text-[#e2e8f0]">{phase.name}</span>
                       <span className="font-mono text-[10px] text-[#722ed1]">{phase.aspice}</span>
+                      {collapsed && phase.id === "support" && (
+                        <span className="text-[10px] text-[#64748b]">默认折叠</span>
+                      )}
                       <span className="ml-auto text-[10px] text-[#64748b]">
                         {groupFinished}/{phaseSteps.length}
                       </span>
