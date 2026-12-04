@@ -20,7 +20,8 @@ returns an empty list plus a ``note`` — fabricated rows are forbidden.
 Endpoints (mounted at /api/v1/tests in the main server router):
 
     GET /api/v1/tests?project=xxx&layer=unit|integration|qualification
-        — test case listing with pass/fail/skip counts + case names
+        — test case listing with pass/fail/skip counts, case names and
+          structured per-case details (status/duration/message/coverage)
     GET /api/v1/tests/runs?project=xxx
         — execution history across runs (newest first)
     GET /api/v1/tests/coverage?project=xxx
@@ -64,7 +65,11 @@ _STATUS_KEYS = ("status", "verdict", "result")
 _TIME_KEYS = ("timestamp", "updated_at", "created_at", "finished_at", "started_at")
 _DURATION_KEYS = ("duration", "duration_s", "elapsed", "total_time", "time")
 _CASE_KEYS = ("cases", "test_cases", "tests", "results", "case_names")
-_CASE_NAME_KEYS = ("name", "test_name", "tc_name", "case", "title", "id")
+_CASE_NAME_KEYS = ("name", "test_name", "tc_name", "case", "title", "id", "scenario")
+_CASE_STATUS_KEYS = ("status", "result", "verdict", "outcome")
+_CASE_MESSAGE_KEYS = ("message", "error", "reason", "detail", "description")
+_CASE_SOURCE_KEYS = ("source", "file", "file_path", "suite", "classname")
+_MAX_CASE_DETAILS = 2000
 
 
 def _sessions_root() -> Path:
@@ -149,31 +154,136 @@ def _as_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
-def _extract_case_names(data: dict) -> list[str]:
-    """Collect test case names from common result-list shapes.
+def _scenario_title(raw: str) -> str:
+    """Readable title from a raw GIVEN/WHEN/THEN block (first non-empty line)."""
+    first = ""
+    for line in raw.strip().splitlines():
+        if line.strip():
+            first = line.strip()
+            break
+    for prefix in ("### ", "## ", "# "):
+        if first.startswith(prefix):
+            first = first[len(prefix):].strip()
+            break
+    return first[:120] or "unnamed-scenario"
 
-    Accepts both plain string entries and dicts carrying a name-ish key.
-    Order is preserved; duplicates are removed.
+
+def _case_display_name(item: Any) -> str:
+    """Best-effort case name from a string or dict artifact entry."""
+    if isinstance(item, str):
+        return item.strip()
+    if not isinstance(item, dict):
+        return ""
+    name = _first(item, _CASE_NAME_KEYS)
+    if name is not None:
+        return str(name).strip()
+    raw = item.get("raw")
+    if isinstance(raw, str) and raw.strip():
+        return _scenario_title(raw)
+    return ""
+
+
+def _extract_case_details(data: dict) -> list[dict]:
+    """Structured per-case details from real artifact shapes (never fabricated).
+
+    Recognizes the generic case lists (``cases``/``test_cases``/...), the
+    integration ``spec_scenarios`` names, and the qualification
+    ``scenarios`` + ``coverage`` (covered/uncovered) pair.  Plain string
+    entries yield name only — per-case status stays absent so the caller
+    can fall back to the run status explicitly.
     """
-    names: list[str] = []
-    for key in _CASE_KEYS:
-        val = data.get(key)
+    details: list[dict] = []
+    seen: set[str] = set()
+
+    def _add(entry: dict, key: str) -> None:
+        if not key or key in seen:
+            return
+        seen.add(key)
+        details.append(entry)
+
+    # 1) generic case lists + integration scenario names
+    for source_key in _CASE_KEYS + ("spec_scenarios",):
+        val = data.get(source_key)
         if not isinstance(val, list):
             continue
         for item in val:
-            if isinstance(item, str):
-                names.append(item)
-            elif isinstance(item, dict):
-                name = _first(item, _CASE_NAME_KEYS)
-                if name is not None:
-                    names.append(str(name))
-    seen: set[str] = set()
-    unique: list[str] = []
-    for n in names:
-        if n not in seen:
-            seen.add(n)
-            unique.append(n)
-    return unique
+            name = _case_display_name(item)
+            if not name:
+                continue
+            entry: dict[str, Any] = {"name": name}
+            if isinstance(item, dict):
+                status = _first(item, _CASE_STATUS_KEYS)
+                if status is not None:
+                    entry["status"] = str(status)
+                duration = _first(item, _DURATION_KEYS)
+                if duration is not None:
+                    entry["duration"] = _as_float(duration)
+                failure = item.get("failure")
+                msg = _first(item, _CASE_MESSAGE_KEYS)
+                if msg is None and isinstance(failure, dict):
+                    msg = failure.get("message")
+                if msg:
+                    entry["message"] = str(msg)[:1000]
+                if isinstance(failure, dict):
+                    stack = failure.get("stacktrace") or failure.get("stack")
+                    if stack:
+                        entry["stacktrace"] = str(stack)[:2000]
+                source = _first(item, _CASE_SOURCE_KEYS)
+                if source:
+                    entry["source"] = str(source)
+            _add(entry, name)
+
+    # 2) qualification: scenarios + coverage (covered / uncovered by raw text)
+    coverage = data.get("coverage")
+    covered_raw: set[str] = set()
+    uncovered_raw: set[str] = set()
+    if isinstance(coverage, dict):
+        for bucket, target in ((coverage.get("covered"), covered_raw),
+                               (coverage.get("uncovered"), uncovered_raw)):
+            if isinstance(bucket, list):
+                for entry in bucket:
+                    if isinstance(entry, dict) and isinstance(entry.get("raw"), str):
+                        target.add(entry["raw"])
+
+    scenarios = data.get("scenarios")
+    if isinstance(scenarios, list):
+        for item in scenarios:
+            name = _case_display_name(item)
+            if not name:
+                continue
+            raw = item.get("raw") if isinstance(item, dict) else None
+            entry = {"name": name}
+            if isinstance(raw, str):
+                if raw in covered_raw:
+                    entry["covered"] = True
+                elif raw in uncovered_raw:
+                    entry["covered"] = False
+            _add(entry, raw if isinstance(raw, str) and raw else name)
+
+    # 3) coverage entries not present in the scenario list
+    if isinstance(coverage, dict):
+        for bucket, flag in ((coverage.get("covered"), True),
+                             (coverage.get("uncovered"), False)):
+            if not isinstance(bucket, list):
+                continue
+            for item in bucket:
+                if not isinstance(item, dict):
+                    continue
+                raw = item.get("raw")
+                name = _case_display_name(item)
+                if not name and isinstance(raw, str):
+                    name = _scenario_title(raw)
+                if not name:
+                    continue
+                _add({"name": name, "covered": flag},
+                     raw if isinstance(raw, str) and raw else name)
+
+    return details[:_MAX_CASE_DETAILS]
+
+
+def _extract_case_names(data: dict) -> list[str]:
+    """Case names in artifact order (derived from the structured details)."""
+    return [detail["name"] for detail in _extract_case_details(data)]
 
 
 def _parse_test_artifact(path: Path, layer: str) -> Optional[dict]:
@@ -195,6 +305,7 @@ def _parse_test_artifact(path: Path, layer: str) -> Optional[dict]:
     skipped = _as_int(_first(data, _COUNT_KEYS["skipped"], 0))
     total = _as_int(_first(data, _COUNT_KEYS["total"], passed + failed + skipped))
 
+    details = _extract_case_details(data)
     return {
         "layer": layer,
         "status": str(_first(data, _STATUS_KEYS, "unknown")),
@@ -204,7 +315,8 @@ def _parse_test_artifact(path: Path, layer: str) -> Optional[dict]:
         "total": total,
         "duration": _as_float(_first(data, _DURATION_KEYS, 0.0)),
         "updated_at": str(_first(data, _TIME_KEYS, "") or ""),
-        "cases": _extract_case_names(data),
+        "cases": [d["name"] for d in details],
+        "case_details": details,
     }
 
 
@@ -470,7 +582,7 @@ def _tests_cases(query: dict) -> tuple[dict, int]:
                     "updated_at": record["updated_at"],
                     **{k: record[k] for k in
                        ("layer", "status", "passed", "failed", "skipped",
-                        "total", "duration", "cases")},
+                        "total", "duration", "cases", "case_details")},
                 })
 
     runs.sort(key=lambda r: (r["updated_at"], r["run_id"]), reverse=True)

@@ -199,6 +199,65 @@ class TestCases:
         assert run["status"] == "skipped"
         assert run["passed"] == 0 and run["skipped"] == 0
 
+    def test_case_details_structured(self, _isolate):
+        """GIVEN dict cases WHEN /tests THEN per-case status/duration/message kept."""
+        _session(_isolate, "run1")
+        _write(_isolate, ".osh/sessions/run1/c-unit-test.json", {
+            "status": "failed", "passed": 1, "failed": 1, "skipped": 0,
+            "cases": [
+                {"name": "tc_ok", "status": "passed", "duration": 0.01},
+                {"name": "tc_bad", "status": "failed", "duration": 0.02,
+                 "message": "assert failed",
+                 "failure": {"type": "AssertionError", "stacktrace": "trace:1"}},
+            ],
+        })
+        payload, _ = _req("GET", "", query={"layer": "unit"})
+        run = payload["data"]["runs"][0]
+        assert run["cases"] == ["tc_ok", "tc_bad"]
+        details = {d["name"]: d for d in run["case_details"]}
+        assert details["tc_ok"]["status"] == "passed"
+        assert details["tc_ok"]["duration"] == 0.01
+        assert details["tc_bad"]["status"] == "failed"
+        assert details["tc_bad"]["message"] == "assert failed"
+        assert details["tc_bad"]["stacktrace"] == "trace:1"
+
+    def test_case_details_from_integration_spec_scenarios(self, _isolate):
+        """GIVEN integration spec_scenarios WHEN /tests THEN mapped to case names."""
+        _session(_isolate, "run1")
+        _write(_isolate, ".osh/sessions/run1/integration-test.json", {
+            "status": "passed", "passed": 2, "failed": 0, "skipped": 0,
+            "spec_scenarios": ["Scenario: 手动下降", "Scenario: 自动上升"],
+        })
+        payload, _ = _req("GET", "", query={"layer": "integration"})
+        run = payload["data"]["runs"][0]
+        assert run["cases"] == ["Scenario: 手动下降", "Scenario: 自动上升"]
+        # 场景名来自 spec，不含执行状态 —— 不得伪造
+        assert all("status" not in d for d in run["case_details"])
+
+    def test_case_details_qualification_coverage(self, _isolate):
+        """GIVEN qualification scenarios+coverage WHEN /tests THEN covered flag."""
+        _session(_isolate, "run1")
+        covered_raw = "GIVEN 设备在线\nWHEN 请求下降\nTHEN 完成下降"
+        uncovered_raw = "GIVEN 设备离线\nWHEN 请求上升\nTHEN 保持安全"
+        _write(_isolate, ".osh/sessions/run1/test-qualification.json", {
+            "verdict": "partial",
+            "scenarios": [
+                {"raw": covered_raw, "given": ["设备在线"], "when": "请求下降",
+                 "then": ["完成下降"]},
+                {"raw": uncovered_raw, "given": ["设备离线"], "when": "请求上升",
+                 "then": ["保持安全"]},
+            ],
+            "coverage": {
+                "covered": [{"scenario": "s1", "raw": covered_raw,
+                             "test_files": ["tests/t.c"]}],
+                "uncovered": [{"scenario": "s2", "raw": uncovered_raw}],
+            },
+        })
+        payload, _ = _req("GET", "", query={"layer": "qualification"})
+        details = {d["name"]: d for d in payload["data"]["runs"][0]["case_details"]}
+        assert details["GIVEN 设备在线"]["covered"] is True
+        assert details["GIVEN 设备离线"]["covered"] is False
+
     def test_layer_filter_isolates_layers(self, _isolate):
         """GIVEN unit + integration artifacts WHEN layer=unit THEN only unit."""
         _session(_isolate, "run1")
