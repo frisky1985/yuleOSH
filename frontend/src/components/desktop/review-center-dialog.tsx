@@ -242,7 +242,7 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
   );
 
   const reviewed = counts.approved + counts.rejected + counts.needs_revision;
-  const coveragePct = counts.total_files
+  const changedRows = useMemo(() => rows.filter((r) => r.artifact_changed), [rows]);  const coveragePct = counts.total_files
     ? Math.round((reviewed / counts.total_files) * 100)
     : 0;
 
@@ -360,6 +360,29 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
       await load();
     } catch (e) {
       setError((e as Error).message || "删除评审记录失败");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const signRow = async (row: ReviewArtifactRow) => {
+    if (!projectId || working) return;
+    setError("");
+    setNotice("");
+    setWorking(true);
+    try {
+      await apiFetch(`/api/v1/desktop/projects/${projectId}/review`, {
+        method: "POST",
+        body: JSON.stringify({
+          artifact: row.artifact,
+          status: "approved",
+          comment: row.comment || "",
+        }),
+      });
+      await load();
+      setNotice(`已签批 \`${row.artifact}\`（通过）`);
+    } catch (e) {
+      setError((e as Error).message || "签批失败");
     } finally {
       setWorking(false);
     }
@@ -601,6 +624,15 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
           </select>
         </div>
 
+        {changedRows.length > 0 && (
+          <div
+            className="rounded-md border border-[#f59e0b]/30 bg-[#f59e0b]/10 px-3 py-2 text-[11px] text-[#fbbf24]"
+            data-testid="review-resign-banner"
+          >
+            {changedRows.length} 个产物在签批后内容已变更，签名已失效，需重新签批（可点击行内「重签」）。
+          </div>
+        )}
+
         {/* 跨产物列表 */}
         <div className="min-h-0 flex-1 overflow-auto rounded-md border border-[#1e293b]" data-testid="review-table">
           <table className="w-full border-collapse text-[11px]">
@@ -669,18 +701,40 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
                     )}
                   </td>
                   <td className="px-2 py-1">
-                    {row.review_id && (
-                      <button
-                        type="button"
-                        onClick={() => deleteReview(row)}
-                        disabled={working}
-                        title="清除评审记录"
-                        data-testid={`review-delete-${row.artifact}`}
-                        className="text-[#64748b] hover:text-[#f87171] disabled:opacity-50"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    )}
+                    <div className="flex items-center justify-end gap-2">
+                      {!row.signature_valid && (
+                        <button
+                          type="button"
+                          onClick={() => signRow(row)}
+                          disabled={working}
+                          title={
+                            row.artifact_changed
+                              ? "产物在签批后已变更，需重新签批"
+                              : "签批通过该产物"
+                          }
+                          data-testid={`review-sign-${row.artifact}`}
+                          className={`whitespace-nowrap text-[10px] disabled:opacity-50 ${
+                            row.artifact_changed
+                              ? "text-[#fbbf24] hover:text-[#fde68a]"
+                              : "text-[#34d399] hover:text-[#6ee7b7]"
+                          }`}
+                        >
+                          {row.artifact_changed ? "重签" : "签批"}
+                        </button>
+                      )}
+                      {row.review_id && (
+                        <button
+                          type="button"
+                          onClick={() => deleteReview(row)}
+                          disabled={working}
+                          title="清除评审记录"
+                          data-testid={`review-delete-${row.artifact}`}
+                          className="text-[#64748b] hover:text-[#f87171] disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
