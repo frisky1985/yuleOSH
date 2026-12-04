@@ -1005,8 +1005,8 @@ class TestBaselines:
         assert status == 200
         diff = resp["diff"]
         assert "code/src/main.c" in [m["path"] for m in diff["modified"]]
-        assert "tests/test_new.c" in diff["added"]
-        assert "evidence/obsolete.txt" in diff["removed"]
+        assert "tests/test_new.c" in [a["path"] for a in diff["added"]]
+        assert "evidence/obsolete.txt" in [r["path"] for r in diff["removed"]]
         assert diff["summary"]["total_changes"] == 3
 
         evidence = proj_dir / ".osh" / "evidence" / "baseline-diff-B1--B2.json"
@@ -1133,6 +1133,94 @@ class TestBaselines:
         entry = next(m for m in resp["diff"]["modified"] if m["path"] == "code/main.c")
         assert "patch" not in entry
         assert entry["patch_omitted"] == "baseline content not captured"
+
+    def test_diff_emits_patch_for_added_and_removed_files(self, desktop_api):
+        d = desktop_api
+        pid = self._project(d)
+        from yuleosh.desktop import workspace
+        proj_dir = workspace._project_dir(pid)
+
+        old = proj_dir / "evidence" / "old.txt"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text("gone\n", encoding="utf-8")
+        d.handle_desktop("POST", f"projects/{pid}/baselines", _body({"name": "B1"}), {})
+
+        old.unlink()
+        new = proj_dir / "tests" / "new.c"
+        new.parent.mkdir(parents=True, exist_ok=True)
+        new.write_text("// new\n", encoding="utf-8")
+        d.handle_desktop("POST", f"projects/{pid}/baselines", _body({"name": "B2"}), {})
+
+        resp, status = d.handle_desktop(
+            "GET", f"projects/{pid}/baselines/diff", None,
+            {"from": ["B1"], "to": ["B2"]},
+        )
+        assert status == 200
+        added = {a["path"]: a for a in resp["diff"]["added"]}
+        removed = {r["path"]: r for r in resp["diff"]["removed"]}
+
+        a = added["tests/new.c"]
+        assert a["patch"].startswith("--- a/tests/new.c")
+        assert "+++ b/tests/new.c" in a["patch"]
+        assert "+// new" in a["patch"]
+        assert "patch_omitted" not in a
+
+        r = removed["evidence/old.txt"]
+        assert r["patch"].startswith("--- a/evidence/old.txt")
+        assert "+++ b/evidence/old.txt" in r["patch"]
+        assert "-gone" in r["patch"]
+        assert "patch_omitted" not in r
+
+    def test_diff_added_removed_graceful_when_content_missing(self, desktop_api):
+        d = desktop_api
+        pid = self._project(d)
+        import json
+        from yuleosh.desktop import baseline, workspace
+        proj_dir = workspace._project_dir(pid)
+
+        gone = proj_dir / "evidence" / "a.txt"
+        gone.parent.mkdir(parents=True, exist_ok=True)
+        gone.write_text("x\n", encoding="utf-8")
+        d.handle_desktop("POST", f"projects/{pid}/baselines", _body({"name": "B1"}), {})
+
+        # 模拟旧基线：移除内容后再删除文件
+        b1_path = baseline._baseline_dir(pid) / "B1.json"
+        data = json.loads(b1_path.read_text(encoding="utf-8"))
+        for f in data["files"]:
+            f.pop("content", None)
+        b1_path.write_text(json.dumps(data), encoding="utf-8")
+        gone.unlink()
+        d.handle_desktop("POST", f"projects/{pid}/baselines", _body({"name": "B2"}), {})
+
+        resp, status = d.handle_desktop(
+            "GET", f"projects/{pid}/baselines/diff", None,
+            {"from": ["B1"], "to": ["B2"]},
+        )
+        assert status == 200
+        r = next(x for x in resp["diff"]["removed"] if x["path"] == "evidence/a.txt")
+        assert "patch" not in r
+        assert r["patch_omitted"] == "baseline content not captured"
+
+    def test_diff_marks_empty_added_file(self, desktop_api):
+        d = desktop_api
+        pid = self._project(d)
+        from yuleosh.desktop import workspace
+        proj_dir = workspace._project_dir(pid)
+
+        d.handle_desktop("POST", f"projects/{pid}/baselines", _body({"name": "B1"}), {})
+        empty = proj_dir / "tests" / "empty.c"
+        empty.parent.mkdir(parents=True, exist_ok=True)
+        empty.write_text("", encoding="utf-8")
+        d.handle_desktop("POST", f"projects/{pid}/baselines", _body({"name": "B2"}), {})
+
+        resp, status = d.handle_desktop(
+            "GET", f"projects/{pid}/baselines/diff", None,
+            {"from": ["B1"], "to": ["B2"]},
+        )
+        assert status == 200
+        a = next(x for x in resp["diff"]["added"] if x["path"] == "tests/empty.c")
+        assert "patch" not in a
+        assert a["patch_omitted"] == "empty file"
 
     def test_baseline_api_strips_captured_content(self, desktop_api):
         d = desktop_api

@@ -47,21 +47,25 @@ export interface BaselineDetail extends BaselineListItem {
   files: BaselineFile[];
 }
 
+export interface DiffFileEntry {
+  path: string;
+  /** 单侧文件（新增/删除）的摘要。 */
+  sha256?: string;
+  sha256_from?: string;
+  sha256_to?: string;
+  /** 行级 unified diff；基线捕获了内容时存在。 */
+  patch?: string;
+  /** 缺少内容或空文件时的降级原因。 */
+  patch_omitted?: string;
+}
+
 export interface BaselineDiff {
   from: string;
   to: string;
   generated_at: string;
-  added: string[];
-  removed: string[];
-  modified: Array<{
-    path: string;
-    sha256_from: string;
-    sha256_to: string;
-    /** 行级 unified diff；两端基线都捕获了内容时存在。 */
-    patch?: string;
-    /** 缺少内容时的降级原因。 */
-    patch_omitted?: string;
-  }>;
+  added: DiffFileEntry[];
+  removed: DiffFileEntry[];
+  modified: DiffFileEntry[];
   summary: { added: number; removed: number; modified: number; total_changes: number };
   evidence_path?: string;
 }
@@ -98,7 +102,7 @@ export function BaselineDialog({ open, onOpenChange, projectId }: BaselineDialog
   const [to, setTo] = useState("");
   const [diff, setDiff] = useState<BaselineDiff | null>(null);
   const [diffing, setDiffing] = useState(false);
-  const [expandedModified, setExpandedModified] = useState<Record<string, boolean>>({});
+  const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
 
   const [expanded, setExpanded] = useState<Record<string, BaselineDetail | "loading">>({});
   const [expandedOpen, setExpandedOpen] = useState<Record<string, boolean>>({});
@@ -130,7 +134,7 @@ export function BaselineDialog({ open, onOpenChange, projectId }: BaselineDialog
     setDiff(null);
     setExpanded({});
     setExpandedOpen({});
-    setExpandedModified({});
+    setExpandedFiles({});
     setError("");
     setNotice("");
     setName("");
@@ -466,13 +470,34 @@ export function BaselineDialog({ open, onOpenChange, projectId }: BaselineDialog
                   </div>
                 ) : (
                   <div className="space-y-1 text-[11px]">
-                    <DiffGroup title="新增" tone="add" items={diff.added} />
-                    <DiffGroup title="删除" tone="remove" items={diff.removed} />
-                    <ModifiedDiffGroup
-                      items={diff.modified}
-                      expanded={expandedModified}
+                    <FileDiffGroup
+                      title="新增"
+                      tone="add"
+                      testIdPrefix="added"
+                      items={diff.added}
+                      expanded={expandedFiles}
                       onToggle={(path) =>
-                        setExpandedModified((s) => ({ ...s, [path]: !s[path] }))
+                        setExpandedFiles((s) => ({ ...s, [path]: !s[path] }))
+                      }
+                    />
+                    <FileDiffGroup
+                      title="删除"
+                      tone="remove"
+                      testIdPrefix="removed"
+                      items={diff.removed}
+                      expanded={expandedFiles}
+                      onToggle={(path) =>
+                        setExpandedFiles((s) => ({ ...s, [path]: !s[path] }))
+                      }
+                    />
+                    <FileDiffGroup
+                      title="修改"
+                      tone="modify"
+                      testIdPrefix="modified"
+                      items={diff.modified}
+                      expanded={expandedFiles}
+                      onToggle={(path) =>
+                        setExpandedFiles((s) => ({ ...s, [path]: !s[path] }))
                       }
                     />
                   </div>
@@ -492,14 +517,21 @@ export function BaselineDialog({ open, onOpenChange, projectId }: BaselineDialog
   );
 }
 
-function DiffGroup({
+/** 单组差异（新增/删除/修改）：点击文件展开行级 unified diff；无内容时降级提示。 */
+function FileDiffGroup({
   title,
   tone,
+  testIdPrefix,
   items,
+  expanded,
+  onToggle,
 }: {
   title: string;
   tone: "add" | "remove" | "modify";
-  items: string[];
+  testIdPrefix: string;
+  items: DiffFileEntry[];
+  expanded: Record<string, boolean>;
+  onToggle: (path: string) => void;
 }) {
   if (items.length === 0) return null;
   const color =
@@ -507,40 +539,11 @@ function DiffGroup({
   return (
     <div>
       <div className={`mb-0.5 ${color}`}>{title}（{items.length}）</div>
-      <div className="max-h-32 space-y-0.5 overflow-y-auto scrollbar-dark pl-2 font-mono text-[#94a3b8]">
-        {items.map((p) => (
-          <div key={p}>{p}</div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-interface ModifiedItem {
-  path: string;
-  patch?: string;
-  patch_omitted?: string;
-}
-
-/** 「修改」列表：点击文件展开行级 unified diff；无内容时降级提示。 */
-function ModifiedDiffGroup({
-  items,
-  expanded,
-  onToggle,
-}: {
-  items: ModifiedItem[];
-  expanded: Record<string, boolean>;
-  onToggle: (path: string) => void;
-}) {
-  if (items.length === 0) return null;
-  return (
-    <div>
-      <div className="mb-0.5 text-[#fbbf24]">修改（{items.length}）</div>
-      <div className="space-y-1 pl-2">
+      <div className="max-h-80 space-y-1 overflow-y-auto scrollbar-dark pl-2 pr-1">
         {items.map((m) => {
           const open = !!expanded[m.path];
           return (
-            <div key={m.path} data-testid={`modified-row-${m.path}`}>
+            <div key={m.path} data-testid={`${testIdPrefix}-row-${m.path}`}>
               <button
                 type="button"
                 onClick={() => onToggle(m.path)}
@@ -559,7 +562,9 @@ function ModifiedDiffGroup({
                     <DiffView patch={m.patch} />
                   ) : (
                     <div className="rounded border border-[#1e293b] px-2 py-1 text-[10px] text-[#64748b]">
-                      该基线未保存文件内容，无法显示行级差异（仅影响此功能上线前创建的基线）。
+                      {m.patch_omitted === "empty file"
+                        ? "空文件，无内容行可显示。"
+                        : "该基线未保存文件内容，无法显示行级差异（仅影响此功能上线前创建的基线）。"}
                     </div>
                   )}
                 </div>

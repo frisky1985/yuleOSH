@@ -114,6 +114,28 @@ def _unified_patch(old_text: Any, new_text: Any, path: str) -> str | None:
     return "\n".join(diff)
 
 
+def _single_side_patch(path: str, entry: dict, *, added: bool) -> dict:
+    """Build a diff entry for a file that exists on only one side.
+
+    ``added`` files diff against empty content (all lines show as additions);
+    removed files diff against empty content on the new side (all deletions).
+    """
+    out: dict[str, Any] = {"path": path, "sha256": entry["sha256"]}
+    if "content" not in entry:
+        out["patch_omitted"] = "baseline content not captured"
+        return out
+    content = entry["content"]
+    if content == "":
+        out["patch_omitted"] = "empty file"
+        return out
+    patch = _unified_patch("", content, path) if added else _unified_patch(content, "", path)
+    if patch is None:
+        out["patch_omitted"] = "baseline content not captured"
+    else:
+        out["patch"] = patch
+    return out
+
+
 def public_baseline(b: dict) -> dict:
     """Strip captured file content before returning a baseline over the API."""
     out = dict(b)
@@ -221,8 +243,12 @@ def diff_baselines(project_id: str, from_name: str, to_name: str) -> dict:
     old = {f["path"]: f for f in before["files"]}
     new = {f["path"]: f for f in after["files"]}
 
-    added = sorted(set(new) - set(old))
-    removed = sorted(set(old) - set(new))
+    added = [
+        _single_side_patch(p, new[p], added=True) for p in sorted(set(new) - set(old))
+    ]
+    removed = [
+        _single_side_patch(p, old[p], added=False) for p in sorted(set(old) - set(new))
+    ]
     modified: list[dict] = []
     for p in sorted(set(old) & set(new)):
         if old[p]["sha256"] == new[p]["sha256"]:
