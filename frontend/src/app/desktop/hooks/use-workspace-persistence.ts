@@ -53,6 +53,7 @@ export function useWorkspacePersistence(): WorkspacePersistenceState {
   const restoredRef = useRef<PersistedWorkspaceState>({});
   const [persistReady, setPersistReady] = useState(false);
 
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     const saved = loadWorkspaceState();
     restoredRef.current = saved;
@@ -75,6 +76,7 @@ export function useWorkspacePersistence(): WorkspacePersistenceState {
     }
     setPersistReady(true);
   }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
     if (!persistReady) return;

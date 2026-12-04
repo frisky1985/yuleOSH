@@ -199,6 +199,7 @@ export function useReviewWorkspace({
     }
   };
 
+  /* eslint-disable react-hooks/set-state-in-effect */
   // 切换工程时自动加载评审记录
   useEffect(() => {
     if (activeId) loadReviews();
@@ -219,6 +220,7 @@ export function useReviewWorkspace({
       window.clearInterval(tick);
     };
   }, [lastBulk]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   // 产物树评审标记：每个文件取最新一条评审结果，映射成状态色。
   const reviewTones = useMemo(() => reviewToneByArtifact(reviews), [reviews]);

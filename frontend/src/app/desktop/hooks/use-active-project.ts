@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import { useEffect } from "react";
 import type { Dispatch, SetStateAction } from "react";
 
 import { apiFetch } from "@/lib/api-fetch";
@@ -14,6 +14,17 @@ import type {
 
 interface HistoryRef {
   current: { list: string[]; index: number };
+}
+
+/** 在产物树中查找目标路径（dfs），供工程切换与深链接复用。 */
+function findArtifactPath(node: TreeNode | null | undefined, target: string): string | null {
+  if (!node) return null;
+  if (node.type === "file" && node.path === target) return node.path;
+  for (const c of node.children || []) {
+    const hit = findArtifactPath(c, target);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 /**
@@ -59,16 +70,6 @@ export function useActiveProjectWorkspace({
 }): {
   findArtifactPath: (node: TreeNode | null | undefined, target: string) => string | null;
 } {
-  const findArtifactPath = useCallback((node: TreeNode | null | undefined, target: string): string | null => {
-    if (!node) return null;
-    if (node.type === "file" && node.path === target) return node.path;
-    for (const c of node.children || []) {
-      const hit = findArtifactPath(c, target);
-      if (hit) return hit;
-    }
-    return null;
-  }, []);
-
   useEffect(() => {
     if (!activeId) return;
     let cancelled = false;
@@ -129,7 +130,6 @@ export function useActiveProjectWorkspace({
     return () => { cancelled = true; };
   }, [
     activeId,
-    findArtifactPath,
     historyRef,
     restoredRef,
     setActiveProject,

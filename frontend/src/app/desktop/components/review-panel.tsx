@@ -123,6 +123,7 @@ export function ReviewPanel({
             onClick={onUndoBulk}
             data-testid="bulk-undo-button"
             className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border border-[#f59e0b]/40 text-[#fbbf24] bg-[#f59e0b]/10 hover:bg-[#f59e0b]/20 animate-pulse">
+            {/* eslint-disable-next-line react-hooks/purity */}
             ↶ 撤销上一批 ({Math.max(0, Math.ceil((lastBulk.ts + BULK_UNDO_WINDOW_MS - Date.now()) / 1000))}s)
           </button>
         )}

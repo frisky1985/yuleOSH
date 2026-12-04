@@ -27,16 +27,7 @@ import {
   sectionOf,
   type TreeNode,
 } from "@/lib/artifact-sections";
-import {
-  REVIEW_TONES,
-  countReviewTones,
-  latestReviewByArtifact,
-  reviewCoverage,
-  reviewToneByArtifact,
-  staleArtifactsByTree,
-  type ReviewFilter,
-  type ReviewTone,
-} from "@/lib/review-status";
+import { reviewCoverage, type ReviewFilter } from "@/lib/review-status";
 import { CodeBlock } from "@/components/code-block";
 import type { ProjectLite, TemplateApplyResult } from "@/components/desktop/project-wizard-dialog";
 import type { ProjectRef } from "@/components/desktop/project-actions-menu";
@@ -257,7 +248,7 @@ export default function DesktopWorkspacePage() {
     } catch (e) {
       console.error("Failed to load projects", e);
     }
-  }, []);
+  }, [setActiveId]);
 
   useEffect(() => {
     loadProjects();
@@ -950,7 +941,7 @@ export default function DesktopWorkspacePage() {
       } catch { /* 非法深链接忽略 */ }
     });
     return () => { offOpen?.(); offLink?.(); };
-  }, []);
+  }, [setActiveId]);
 
   // 产物树加载后消费深链接：打开目标文件并定位到行
   useEffect(() => {
