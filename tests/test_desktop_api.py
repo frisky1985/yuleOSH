@@ -1549,11 +1549,14 @@ class TestComplianceAudit:
         assert resp["summary"]["with_test_coverage"] == 1
         assert resp["gate"]["total_requirements"] == 2
 
-    def test_get_before_run_returns_404(self, desktop_api):
+    def test_get_before_run_returns_empty_state(self, desktop_api):
+        """尚未审计时返回 200 空态，而不是把「暂无结果」当成错误。"""
         d = desktop_api
         pid = self._project(d)
         resp, status = d.handle_desktop("GET", f"projects/{pid}/compliance", None, {})
-        assert status == 404
+        assert status == 200
+        assert resp["summary"] is None
+        assert isinstance(resp["documents"], list)
 
     def test_get_after_run_returns_summary(self, desktop_api):
         d = desktop_api

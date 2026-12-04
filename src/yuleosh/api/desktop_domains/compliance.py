@@ -41,10 +41,12 @@ def _dispatch_compliance(project_id: str, method: str, parts: list, body: Any) -
             return _json({"ok": False, "error": "Method not allowed"}, 405)
         summary = audit.get_latest_summary(project_id)
         if summary is None:
+            # 查询成功但尚未审计：返回 200 空态，避免前端把「暂无结果」当成错误。
             return _json({
-                "ok": False,
-                "error": "No audit summary yet. POST /compliance/run first.",
-            }, 404)
+                "ok": True,
+                "summary": None,
+                "documents": _compliance_documents(project_id),
+            })
         return _json({
             "ok": True,
             "summary": summary,

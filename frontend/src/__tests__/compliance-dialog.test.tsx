@@ -103,7 +103,7 @@ describe("coverageLight", () => {
 describe("ComplianceDialog", () => {
   it("无审计结果时展示空态与证据文档清单", async () => {
     fetchMock.mockReturnValueOnce(
-      jsonResponse({ ok: false, error: "No audit summary yet. POST /compliance/run first." }, 404),
+      jsonResponse({ ok: true, summary: null, documents: DOCS }),
     );
     fetchMock.mockReturnValueOnce(jsonResponse({ ok: true, documents: DOCS, missing: ["risk-register", "project-plan"] }));
 
@@ -113,7 +113,7 @@ describe("ComplianceDialog", () => {
     expect(await screen.findByTestId("compliance-documents")).toBeInTheDocument();
     expect(screen.getByTestId("compliance-generate-docs")).toHaveTextContent("2");
     expect(screen.getByTestId("compliance-doc-risk-register")).toBeInTheDocument();
-    // 404 表示「尚未审计」，不应作为错误展示
+    // 200 + summary=null 表示「尚未审计」，不应作为错误展示
     expect(screen.queryByTestId("compliance-error")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
@@ -129,7 +129,7 @@ describe("ComplianceDialog", () => {
 
   it("运行审计后渲染总体状态、过程域红黄绿与缺失证据", async () => {
     fetchMock.mockReturnValueOnce(
-      jsonResponse({ ok: false, error: "No audit summary yet." }, 404),
+      jsonResponse({ ok: true, summary: null, documents: DOCS }),
     );
     fetchMock.mockReturnValueOnce(jsonResponse({ ok: true, documents: DOCS, missing: [] }));
     renderDialog();

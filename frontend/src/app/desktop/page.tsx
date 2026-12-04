@@ -852,7 +852,7 @@ export default function DesktopWorkspacePage() {
   useEffect(() => {
     if (!activeId) { setComplianceGaps(0); return; }
     let alive = true;
-    apiFetch<{ summary: { bp_summary?: { total: number; passed: number } } }>(
+    apiFetch<{ summary: { bp_summary?: { total: number; passed: number } } | null }>(
       `/api/v1/desktop/projects/${activeId}/compliance`,
     )
       .then((r) => {
