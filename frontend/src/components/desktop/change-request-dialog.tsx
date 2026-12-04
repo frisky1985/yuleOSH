@@ -34,6 +34,13 @@ export interface CrHistoryEntry {
   author: string;
   comment: string;
   at: string;
+  signature?: {
+    actor_id: string;
+    role: string;
+    signed_at: string;
+    content_sha256: string;
+    signature: string;
+  };
 }
 
 export interface CrRequirementImpact {
@@ -67,6 +74,13 @@ export interface ChangeRequest {
   status: CrStatus;
   impact: CrImpact | null;
   history: CrHistoryEntry[];
+  signature?: {
+    signed: boolean;
+    signature_valid: boolean;
+    content_changed: boolean;
+    signer_role: string;
+    signed_at: string;
+  };
   created_at: string;
   updated_at: string;
 }
@@ -457,8 +471,21 @@ export function ChangeRequestDialog({ open, onOpenChange, projectId }: ChangeReq
                 </section>
 
                 <section className="rounded-md border border-[#1e293b] p-3">
-                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">
-                    流转历史
+                  <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">
+                    <span>流转历史</span>
+                    {selected.signature?.signed && (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] normal-case ${
+                          selected.signature.signature_valid
+                            ? "border-[#10b981]/40 bg-[#10b981]/10 text-[#34d399]"
+                            : "border-[#ef4444]/40 bg-[#ef4444]/10 text-[#f87171]"
+                        }`}
+                      >
+                        {selected.signature.signature_valid
+                          ? `签批签名有效（${selected.signature.signer_role}）`
+                          : "内容已变更，需重签"}
+                      </span>
+                    )}
                   </div>
                   <div className="space-y-1.5" data-testid="cr-history">
                     {selected.history.map((h, i) => (
@@ -470,6 +497,11 @@ export function ChangeRequestDialog({ open, onOpenChange, projectId }: ChangeReq
                             {STATUS_META[h.to as CrStatus]?.label ?? h.to}
                             <span className="ml-2 text-[#475569]">{h.author}</span>
                             <span className="ml-2 text-[#475569]">{fmtTime(h.at)}</span>
+                            {h.signature && (
+                              <span className="ml-2 text-[#34d399]">
+                                已签名（{h.signature.role}）
+                              </span>
+                            )}
                           </div>
                           {h.comment && (
                             <div className="truncate text-[#64748b]">{h.comment}</div>

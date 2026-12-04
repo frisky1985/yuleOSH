@@ -22,14 +22,13 @@ Findings that are never closed keep the audit ``open``; an audit is
 
 from __future__ import annotations
 
-import hashlib
 import json
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from yuleosh.desktop import workspace
+from yuleosh.desktop import signature as signing, workspace
 
 QA_DIR = Path(".osh") / "ci"
 
@@ -51,50 +50,10 @@ SEVERITIES = ("low", "medium", "high", "critical")
 _SIGNATURE_EXCLUDED = ("approval", "status", "updated_at")
 
 
-def _content_digest(audit: dict) -> str:
-    """审计内容摘要：签批所绑定的是这一版审计内容。"""
-    content = {k: v for k, v in audit.items() if k not in _SIGNATURE_EXCLUDED}
-    return hashlib.sha256(
-        json.dumps(content, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
-
-
-def _build_signature(audit: dict, actor_id: str, role: str) -> dict:
-    """构造电子签名：记录签批人、角色、时间与内容摘要。"""
-    digest = _content_digest(audit)
-    signed_at = _now()
-    payload = {
-        "audit_id": audit.get("id", ""),
-        "actor_id": actor_id,
-        "role": role,
-        "signed_at": signed_at,
-        "content_sha256": digest,
-    }
-    signature = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
-    return {
-        "actor_id": actor_id,
-        "role": role,
-        "signed_at": signed_at,
-        "content_sha256": digest,
-        "signature": signature,
-    }
-
-
 def signature_state(audit: dict) -> dict:
     """校验已有签名：未签名 / 有效 / 内容已变更。"""
-    sig = (audit.get("approval") or {}).get("signature") or {}
-    signed = bool(sig.get("signature"))
-    current = _content_digest(audit)
-    valid = bool(signed and sig.get("content_sha256") == current)
-    return {
-        "signed": signed,
-        "signature_valid": valid,
-        "content_changed": bool(signed and not valid),
-        "signer_role": sig.get("role", ""),
-        "signed_at": sig.get("signed_at", ""),
-    }
+    sig = (audit.get("approval") or {}).get("signature")
+    return signing.state(sig, audit, _SIGNATURE_EXCLUDED)
 
 
 def _qa_dir(project_id: str, create: bool = False) -> Path:
@@ -325,8 +284,9 @@ def approve_audit(
     }
     actor_id = (body.get("actor_id") or "").strip()
     if actor_id:
-        approval["signature"] = _build_signature(
-            audit, actor_id, (body.get("signer_role") or "admin").strip()
+        approval["signature"] = signing.build(
+            "qa-audit", str(audit.get("id", "")), audit, _SIGNATURE_EXCLUDED,
+            actor_id, (body.get("signer_role") or "admin").strip(),
         )
     audit["approval"] = approval
     audit["status"] = _audit_status(audit)
