@@ -38,6 +38,10 @@ export interface QaAuditRow {
   date: string;
   status: AuditStatus;
   approved_by: string;
+  signer_role: string;
+  signed: boolean;
+  signature_valid: boolean;
+  content_changed: boolean;
   finding_count: number;
   open_findings: number;
 }
@@ -63,6 +67,14 @@ export interface QaApproval {
   approved_at: string;
 }
 
+export interface QaSignatureState {
+  signed: boolean;
+  signature_valid: boolean;
+  content_changed: boolean;
+  signer_role: string;
+  signed_at: string;
+}
+
 export interface QaAudit {
   id: string;
   title: string;
@@ -72,6 +84,7 @@ export interface QaAudit {
   date: string;
   status: AuditStatus;
   approval: QaApproval | null;
+  signature?: QaSignatureState;
   findings: QaFinding[];
   created_at: string;
   updated_at: string;
@@ -159,6 +172,29 @@ function FindingStatusBadge({ status }: { status: FindingStatus }) {
   return (
     <span className={`rounded-full border px-2 py-0.5 text-[10px] ${meta.cls}`}>
       {meta.label}
+    </span>
+  );
+}
+
+/** 签批电子签名状态：签名绑定审计内容，内容变更即失效。 */
+function SignatureBadge({ state }: { state?: QaSignatureState }) {
+  if (!state?.signed) {
+    return (
+      <span className="rounded-full border border-[#475569]/40 bg-[#475569]/10 px-2 py-0.5 text-[10px] text-[#94a3b8]">
+        未签名
+      </span>
+    );
+  }
+  if (state.signature_valid) {
+    return (
+      <span className="rounded-full border border-[#10b981]/40 bg-[#10b981]/10 px-2 py-0.5 text-[10px] text-[#34d399]">
+        签名有效
+      </span>
+    );
+  }
+  return (
+    <span className="rounded-full border border-[#ef4444]/40 bg-[#ef4444]/10 px-2 py-0.5 text-[10px] text-[#f87171]">
+      内容已变更，需重签
     </span>
   );
 }
@@ -275,6 +311,10 @@ export function QaAuditDialog({ open, onOpenChange, projectId }: QaAuditDialogPr
               title: next.title,
               status: next.status,
               approved_by: next.approval?.approved_by ?? "",
+              signer_role: next.signature?.signer_role ?? a.signer_role,
+              signed: next.signature?.signed ?? a.signed,
+              signature_valid: next.signature?.signature_valid ?? a.signature_valid,
+              content_changed: next.signature?.content_changed ?? a.content_changed,
               finding_count: next.findings.length,
               open_findings: next.findings.filter((f) => f.status !== "closed").length,
             }
@@ -325,6 +365,10 @@ export function QaAuditDialog({ open, onOpenChange, projectId }: QaAuditDialogPr
           date: data.audit.date,
           status: data.audit.status,
           approved_by: "",
+          signer_role: "",
+          signed: false,
+          signature_valid: false,
+          content_changed: false,
           finding_count: data.audit.findings?.length ?? 0,
           open_findings: (data.audit.findings ?? []).filter((f) => f.status !== "closed").length,
         },
@@ -637,9 +681,17 @@ export function QaAuditDialog({ open, onOpenChange, projectId }: QaAuditDialogPr
 
                   {audit.approval?.approved_by ? (
                     <div className="mt-2 rounded border border-[#10b981]/30 bg-[#10b981]/10 px-2 py-1.5 text-[11px] text-[#34d399]">
-                      已由 {audit.approval.approved_by}（{audit.approval.role || "qa_lead"}）批准于{" "}
-                      {fmtTime(audit.approval.approved_at)}
-                      {audit.approval.note ? ` · ${audit.approval.note}` : ""}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>
+                          已由 {audit.approval.approved_by}（
+                          {audit.signature?.signer_role || audit.approval.role || "qa_lead"}）批准于{" "}
+                          {fmtTime(audit.approval.approved_at)}
+                        </span>
+                        <SignatureBadge state={audit.signature} />
+                      </div>
+                      {audit.approval.note ? (
+                        <div className="mt-0.5 text-[10px] text-[#64748b]">{audit.approval.note}</div>
+                      ) : null}
                     </div>
                   ) : (
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">

@@ -1690,6 +1690,103 @@ class TestQAWorkflow:
         content = Path(resp["path"]).read_text(encoding="utf-8")
         assert aid in content
 
+    def test_approval_records_electronic_signature(self, desktop_api):
+        """管理批准写入绑定审计内容的电子签名。"""
+        d = desktop_api
+        pid = self._project(d)
+        aid = d.handle_desktop(
+            "POST", f"projects/{pid}/qa", _body({"title": "Audit"}), {},
+        )[0]["audit"]["id"]
+
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/qa/{aid}/approve",
+            _body({"approver": "qa-lead", "role": "qa_lead"}), {},
+        )
+        assert status == 200
+        sig = resp["audit"]["approval"]["signature"]
+        assert sig["actor_id"] == "local-dev"
+        assert sig["role"] == "admin"
+        assert resp["audit"]["signature"]["signature_valid"] is True
+
+        detail = d.handle_desktop("GET", f"projects/{pid}/qa/{aid}", None, {})[0]["audit"]
+        assert detail["signature"]["signed"] is True
+        assert detail["signature"]["signature_valid"] is True
+        assert detail["signature"]["content_changed"] is False
+
+        row = next(
+            a for a in d.handle_desktop("GET", f"projects/{pid}/qa", None, {})[0]["audits"]
+            if a["id"] == aid
+        )
+        assert row["signed"] is True
+        assert row["signature_valid"] is True
+
+    def test_signature_invalidated_when_audit_content_changes(self, desktop_api):
+        """签批后审计内容被改动 → 签名失效（需重签）。"""
+        d = desktop_api
+        pid = self._project(d)
+        aid = d.handle_desktop(
+            "POST", f"projects/{pid}/qa", _body({"title": "Audit"}), {},
+        )[0]["audit"]["id"]
+        d.handle_desktop(
+            "POST", f"projects/{pid}/qa/{aid}/approve",
+            _body({"approver": "qa-lead"}), {},
+        )
+
+        d.handle_desktop(
+            "POST", f"projects/{pid}/qa/{aid}/findings",
+            _body({"description": "late finding"}), {},
+        )
+
+        detail = d.handle_desktop("GET", f"projects/{pid}/qa/{aid}", None, {})[0]["audit"]
+        assert detail["signature"]["signed"] is True
+        assert detail["signature"]["signature_valid"] is False
+        assert detail["signature"]["content_changed"] is True
+
+        row = next(
+            a for a in d.handle_desktop("GET", f"projects/{pid}/qa", None, {})[0]["audits"]
+            if a["id"] == aid
+        )
+        assert row["content_changed"] is True
+        assert row["signature_valid"] is False
+
+    def test_approval_requires_approver_role(self, desktop_api, monkeypatch):
+        from yuleosh.api import desktop
+        d = desktop_api
+        pid = self._project(d)
+        aid = d.handle_desktop(
+            "POST", f"projects/{pid}/qa", _body({"title": "Audit"}), {},
+        )[0]["audit"]["id"]
+        body = _body({"approver": "someone"})
+
+        # developer 不能签批质量结论
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-dev", "role": "developer", "email": "dev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/qa/{aid}/approve", body, {}, handler=object(),
+        )
+        assert status == 403
+        assert "QA 审计签批" in resp["error"]
+
+        # 启用认证但无有效身份 → fail closed
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: None)
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/qa/{aid}/approve", body, {}, handler=object(),
+        )
+        assert status == 401
+
+        # reviewer 可签批，签名人来自登录身份
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-rev", "role": "reviewer", "email": "rev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/qa/{aid}/approve", body, {}, handler=object(),
+        )
+        assert status == 200
+        sig = resp["audit"]["approval"]["signature"]
+        assert sig["actor_id"] == "u-rev"
+        assert sig["role"] == "reviewer"
+
 
 # ── Issue / problem-resolution workflow (SUP.9 / P8) ───────────────────────
 

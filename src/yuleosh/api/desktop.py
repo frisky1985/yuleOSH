@@ -604,7 +604,7 @@ def _dispatch_projects(method: str, parts: list, body: Any, query: dict,
     # /api/v1/desktop/projects/{id}/qa/{audit_id}/findings/{fid}/transition (POST 状态迁移)
     # /api/v1/desktop/projects/{id}/qa/export                (GET 导出报告)
     if sub == "qa":
-        return _dispatch_qa(project_id, method, parts[2:], body)
+        return _dispatch_qa(project_id, method, parts[2:], body, handler=handler)
 
     # 问题解决管理（SUP.9 最小闭环）
     # /api/v1/desktop/projects/{id}/issues              (GET 列表 / POST 新建)
@@ -1674,7 +1674,8 @@ def _dispatch_issues(project_id: str, method: str, parts: list, body: Any) -> tu
 
 # ── QA audit handlers (SUP.1 / P7) ─────────────────────────────────────────
 
-def _dispatch_qa(project_id: str, method: str, parts: list, body: Any) -> tuple:
+def _dispatch_qa(project_id: str, method: str, parts: list, body: Any,
+                 handler=None) -> tuple:
     """Handle /projects/{id}/qa[/{audit_id}[/findings[/{fid}/transition]]]."""
     try:
         workspace._load_meta(project_id)
@@ -1711,10 +1712,18 @@ def _dispatch_qa(project_id: str, method: str, parts: list, body: Any) -> tuple:
 
         if sub == "approve":
             if method == "POST":
-                return _json({
-                    "ok": True,
-                    "audit": qa.approve_audit(project_id, audit_id, data),
-                })
+                # 管理批准是质量结论的最终签批：需要可归责身份、角色门禁，
+                # 并把签名绑定到当前审计内容（审计被改动后签名失效）。
+                user = _desktop_user(handler)
+                denied = _authorize_review_action(user, "approve", "QA 审计签批")
+                if denied:
+                    return denied
+                payload = dict(data)
+                payload["actor_id"] = str((user or {}).get("user_id") or "local")
+                payload["signer_role"] = str((user or {}).get("role") or "admin")
+                audit = qa.approve_audit(project_id, audit_id, payload)
+                audit["signature"] = qa.signature_state(audit)
+                return _json({"ok": True, "audit": audit})
             return _json({"ok": False, "error": "Method not allowed"}, 405)
 
         if sub == "findings":
