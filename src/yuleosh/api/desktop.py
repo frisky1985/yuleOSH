@@ -12,6 +12,7 @@ filesystem workspace managed by :mod:`yuleosh.desktop.workspace`.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import logging
 import os
@@ -457,7 +458,7 @@ def handle_desktop(method: str, path_tail: str, body: Any, query: dict,
     resource = parts[0] if parts else ""
 
     if resource == "projects":
-        return _dispatch_projects(method, parts[1:], body, query)
+        return _dispatch_projects(method, parts[1:], body, query, handler=handler)
     if resource == "project-templates":
         if method == "GET":
             return _json({"ok": True, "templates": templates.list_project_templates()})
@@ -486,7 +487,8 @@ def handle_desktop(method: str, path_tail: str, body: Any, query: dict,
     return _json({"ok": False, "error": f"Unknown desktop resource: {resource}"}, 404)
 
 
-def _dispatch_projects(method: str, parts: list, body: Any, query: dict) -> tuple:
+def _dispatch_projects(method: str, parts: list, body: Any, query: dict,
+                       handler=None) -> tuple:
     if not parts:
         # /api/v1/desktop/projects
         if method == "GET":
@@ -577,20 +579,22 @@ def _dispatch_projects(method: str, parts: list, body: Any, query: dict) -> tupl
     if sub == "review":
         rev_id = parts[2] if len(parts) > 2 else ""
         sub_action = parts[2] if len(parts) > 2 else ""
+        # 签批类写操作需要可归责的登录身份；列表/导出保持只读可访问。
+        user = _desktop_user(handler) if method in ("POST", "DELETE") else None
         if sub_action == "bulk" and method == "POST":
             if len(parts) > 3 and parts[3] == "undo":
-                return _bulk_undo_reviews(project_id, body)
-            return _bulk_reviews(project_id, body)
+                return _bulk_undo_reviews(project_id, body, user=user)
+            return _bulk_reviews(project_id, body, user=user)
         if sub_action == "export" and method == "GET":
             return _export_reviews(project_id)
         if rev_id and method == "GET":
             return _get_review(project_id, rev_id)
         if rev_id and method == "DELETE":
-            return _delete_review(project_id, rev_id)
+            return _delete_review(project_id, rev_id, user=user)
         if not rev_id and method == "GET":
-            return _list_reviews(project_id)
+            return _list_reviews(project_id, user=_desktop_user(handler))
         if not rev_id and method == "POST":
-            return _add_review(project_id, body)
+            return _add_review(project_id, body, user=user)
         return _json({"ok": False, "error": "Method not allowed"}, 405)
 
     # 质量保证审计（SUP.1 最小闭环）
@@ -2382,7 +2386,126 @@ def _save_reviews(project_id: str, data: dict) -> None:
     p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _add_review(project_id: str, body: Any) -> tuple:
+# ── Approval role gate + electronic signature ─────────────────────────────
+#
+# 评审「通过 / 退回 / 需修改」是对产物的审批决策，必须具备两项属性：
+#   1. 角色门禁：只有 review.approve / review.reject 权限的角色可签批
+#      （RBAC 单一事实来源 rbac/model.py，admin / reviewer / quality_manager）；
+#   2. 电子签名：记录签批人、角色、时间与被签批产物的 SHA-256。产物在签批后
+#      被改动时，签名即失效（与 evidence/signoff.py 的「先签后改」判定一致）。
+
+# 决策 → RBAC 动作。needs_revision 同为评审结论，按 approve 档校验。
+_REVIEW_DECISION_ACTION = {
+    "approved": "approve",
+    "rejected": "reject",
+    "needs_revision": "approve",
+}
+
+
+def _desktop_user(handler) -> Optional[dict]:
+    """Resolve the acting user for desktop governance actions.
+
+    - 无 HTTP handler（进程内调用 / 测试）→ 本地管理员：调用方是受信宿主进程。
+    - 本地免登录模式（桌面端默认）→ local-dev 管理员。
+    - 启用认证 → 必须提供可校验的 Bearer/cookie 身份，否则返回 None（fail closed）。
+    """
+    if handler is None:
+        from yuleosh.api.middleware import _resolve_local_dev_user
+        return _resolve_local_dev_user()
+
+    from yuleosh.ui.auth import AUTH_ENABLED
+    if not AUTH_ENABLED:
+        from yuleosh.api.middleware import _resolve_local_dev_user
+        return _resolve_local_dev_user()
+
+    from yuleosh.api.middleware import _extract_token
+    from yuleosh.ui.auth_extended import verify_token
+
+    token = _extract_token(getattr(handler, "headers", {}) or {})
+    return verify_token(token) if token else None
+
+
+def _authorize_review_action(user: Optional[dict], action: str,
+                             what: str) -> Optional[tuple]:
+    """Return an error response when ``user`` may not ``action`` on reviews."""
+    if not user:
+        return _json({
+            "ok": False,
+            "error": f"需要登录身份才能{what}（操作必须可归责到具体责任人）",
+        }, 401)
+
+    from yuleosh.rbac.model import check_role
+
+    if not check_role(user, "review", action):
+        role = str(user.get("role") or "unknown")
+        return _json({
+            "ok": False,
+            "error": f"当前角色 {role} 无{what}权限（需要 admin / reviewer / quality_manager）",
+            "role": role,
+            "required_roles": ["admin", "reviewer", "quality_manager"],
+        }, 403)
+    return None
+
+
+def _authorize_review_decision(user: Optional[dict], status: str) -> Optional[tuple]:
+    """Return an error response when ``user`` may not record ``status``; else None."""
+    action = _REVIEW_DECISION_ACTION.get(status, "approve")
+    return _authorize_review_action(user, action, "评审签批")
+
+
+def _review_actor(user: Optional[dict], fallback: str = "") -> str:
+    if not user:
+        return (fallback or "local").strip()
+    return str(user.get("email") or user.get("user_id") or fallback or "local").strip()
+
+
+def _artifact_sha256(path: Path) -> str:
+    """SHA-256 of the artifact content; empty string when unreadable/missing."""
+    try:
+        if not path.is_file():
+            return ""
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return ""
+
+
+def _review_signature(project_id: str, artifact: str, status: str,
+                      comment: str, user: Optional[dict]) -> dict:
+    """Build the signature fields persisted on a review decision.
+
+    签名摘要覆盖决策内容与被签批产物的内容摘要，使「签的是哪一版」可验证。
+    """
+    proj_dir = workspace._project_dir(project_id)
+    digest = _artifact_sha256(proj_dir / artifact)
+    signed_at = datetime.now().isoformat()
+    actor_id = str((user or {}).get("user_id") or "local")
+    role = str((user or {}).get("role") or "admin")
+    payload = {
+        "artifact": artifact,
+        "status": status,
+        "comment": comment,
+        "actor_id": actor_id,
+        "role": role,
+        "signed_at": signed_at,
+        "artifact_sha256": digest,
+    }
+    signature = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return {
+        "actor_id": actor_id,
+        "role": role,
+        "signed_at": signed_at,
+        "artifact_sha256": digest,
+        "signature": signature,
+    }
+
+
+def _add_review(project_id: str, body: Any, user: Optional[dict] = None) -> tuple:
     """Create a new review entry.
 
     body fields:
@@ -2404,6 +2527,10 @@ def _add_review(project_id: str, body: Any) -> tuple:
     if status not in _REVIEW_STATUS:
         return _json({"ok": False, "error": f"status must be one of {_REVIEW_STATUS}"}, 400)
 
+    denied = _authorize_review_decision(user, status)
+    if denied is not None:
+        return denied
+
     # 防路径穿越：artifact 必须在已知产物目录下
     proj_dir = workspace._project_dir(project_id)
     target = (proj_dir / artifact).resolve()
@@ -2417,10 +2544,12 @@ def _add_review(project_id: str, body: Any) -> tuple:
         "artifact": artifact,
         "status": status,
         "comment": comment,
-        "author": author,
+        # 签批人来自已校验的登录身份，客户端自报的 author 仅在无身份时兜底。
+        "author": _review_actor(user, author),
         "created_at": datetime.now().isoformat(),
         "line_start": data.get("line_start"),
         "line_end": data.get("line_end"),
+        **_review_signature(project_id, artifact, status, comment, user),
     }
 
     store = _load_reviews(project_id)
@@ -2432,7 +2561,7 @@ def _add_review(project_id: str, body: Any) -> tuple:
     return _json({"ok": True, "review": entry}, 201)
 
 
-def _list_reviews(project_id: str) -> tuple:
+def _list_reviews(project_id: str, user: Optional[dict] = None) -> tuple:
     """List reviews plus the cross-artifact review coverage.
 
     Beyond the raw review entries this returns one row per artifact file so the
@@ -2456,10 +2585,16 @@ def _list_reviews(project_id: str) -> tuple:
     for r in reviews:
         latest.setdefault(r["artifact"], r)
 
+    proj_dir = workspace._project_dir(project_id)
     files = _iter_project_files(project_id)
     artifacts: list[dict] = []
     for path in files:
         rev = latest.get(path)
+        signed_digest = (rev or {}).get("artifact_sha256") or ""
+        current_digest = _artifact_sha256(proj_dir / path) if rev else ""
+        signature_valid = bool(
+            signed_digest and current_digest and signed_digest == current_digest
+        )
         artifacts.append({
             "artifact": path,
             "section": _review_section(path),
@@ -2468,6 +2603,13 @@ def _list_reviews(project_id: str) -> tuple:
             "comment": rev.get("comment", "") if rev else "",
             "author": rev.get("author", "") if rev else "",
             "reviewed_at": rev.get("created_at") if rev else None,
+            # 电子签名：签名绑定了签批时的产物摘要，产物变更即失效。
+            "role": rev.get("role", "") if rev else "",
+            "signed": bool(signed_digest),
+            "signature_valid": signature_valid,
+            "artifact_changed": bool(
+                signed_digest and current_digest and signed_digest != current_digest
+            ),
         })
     section_counts: dict[str, dict] = {}
     for row in artifacts:
@@ -2486,6 +2628,11 @@ def _list_reviews(project_id: str) -> tuple:
         "unreviewed": sum(1 for a in artifacts if a["status"] == "unreviewed"),
     }
 
+    # 仅做能力探测，不走 check_role（避免只读访问触发「RBAC DENIED」误告警）。
+    from yuleosh.rbac.model import Role, get_role_from_user_info
+    can_approve = bool(user) and Role(get_role_from_user_info(user)).can(
+        "review", "approve"
+    )
     return _json({
         "ok": True,
         "reviews": reviews,
@@ -2494,6 +2641,20 @@ def _list_reviews(project_id: str) -> tuple:
         "sections": [section_counts[k] for k in sorted(section_counts)],
         "counts": counts,
         "total": len(reviews),
+        # 当前签批身份：前端据此展示签名人并提前禁用无权限的审批操作。
+        "actor": {
+            "name": _review_actor(user),
+            "role": str((user or {}).get("role") or ""),
+            "can_approve": can_approve,
+        },
+        "signature_summary": {
+            "signed": sum(1 for a in artifacts if a["signed"]),
+            "valid": sum(1 for a in artifacts if a["signature_valid"]),
+            "invalid": sum(
+                1 for a in artifacts if a["signed"] and not a["signature_valid"]
+            ),
+            "unsigned": sum(1 for a in artifacts if not a["signed"]),
+        },
     })
 
 
@@ -2505,7 +2666,10 @@ def _get_review(project_id: str, rev_id: str) -> tuple:
     return _json({"ok": True, "review": rev})
 
 
-def _delete_review(project_id: str, rev_id: str) -> tuple:
+def _delete_review(project_id: str, rev_id: str, user: Optional[dict] = None) -> tuple:
+    denied = _authorize_review_action(user, "approve", "删除评审记录")
+    if denied is not None:
+        return denied
     store = _load_reviews(project_id)
     if rev_id not in store["reviews"]:
         return _json({"ok": False, "error": "Review not found"}, 404)
@@ -2515,7 +2679,7 @@ def _delete_review(project_id: str, rev_id: str) -> tuple:
     return _json({"ok": True})
 
 
-def _bulk_reviews(project_id: str, body: Any) -> tuple:
+def _bulk_reviews(project_id: str, body: Any, user: Optional[dict] = None) -> tuple:
     """批量给多个产物打同一个评审标签。
 
     body 字段:
@@ -2533,6 +2697,10 @@ def _bulk_reviews(project_id: str, body: Any) -> tuple:
 
     if status not in _REVIEW_STATUS:
         return _json({"ok": False, "error": f"status must be one of {_REVIEW_STATUS}"}, 400)
+
+    denied = _authorize_review_decision(user, status)
+    if denied is not None:
+        return denied
 
     all_files = _iter_project_files(project_id)
 
@@ -2581,7 +2749,14 @@ def _bulk_reviews(project_id: str, body: Any) -> tuple:
     # touched 快照：返回给前端做「撤销上一批」，逐项记录还原所需信息。
     touched: list[dict] = []
 
+    actor = _review_actor(user)
     for artifact in targets:
+        prior = store["reviews"].get(existing_by_artifact.get(artifact, ""))
+        # 空批注不覆盖旧批注，签名也必须覆盖最终落盘的批注内容。
+        effective_comment = comment or (prior.get("comment", "") if prior else "")
+        signature = _review_signature(
+            project_id, artifact, status, effective_comment, user
+        )
         if artifact in existing_by_artifact:
             # 同一文件已有评审记录 — 更新而非重复创建
             rid = existing_by_artifact[artifact]
@@ -2591,12 +2766,20 @@ def _bulk_reviews(project_id: str, body: Any) -> tuple:
                 "artifact": artifact,
                 "prev_status": existing.get("status"),
                 "prev_comment": existing.get("comment", ""),
+                "prev_author": existing.get("author", ""),
+                "prev_role": existing.get("role", ""),
+                "prev_actor_id": existing.get("actor_id", ""),
+                "prev_signed_at": existing.get("signed_at", ""),
+                "prev_artifact_sha256": existing.get("artifact_sha256", ""),
+                "prev_signature": existing.get("signature", ""),
                 "is_new": False,
             })
             existing["status"] = status
             if comment:
                 existing["comment"] = comment
+            existing["author"] = actor
             existing["created_at"] = datetime.now().isoformat()
+            existing.update(signature)
             skipped += 1
             continue
         rid = _secrets.token_hex(6)
@@ -2605,8 +2788,9 @@ def _bulk_reviews(project_id: str, body: Any) -> tuple:
             "artifact": artifact,
             "status": status,
             "comment": comment,
-            "author": "local",
+            "author": actor,
             "created_at": datetime.now().isoformat(),
+            **signature,
         }
         store.setdefault("index", []).append(rid)
         touched.append({
@@ -2629,7 +2813,7 @@ def _bulk_reviews(project_id: str, body: Any) -> tuple:
     })
 
 
-def _bulk_undo_reviews(project_id: str, body: Any) -> tuple:
+def _bulk_undo_reviews(project_id: str, body: Any, user: Optional[dict] = None) -> tuple:
     """撤销最近一次批量评审：还原被更新条目的状态/批注，并删除批量新建的条目。
 
     body 字段:
@@ -2642,6 +2826,10 @@ def _bulk_undo_reviews(project_id: str, body: Any) -> tuple:
     touched = data.get("touched") or []
     if not isinstance(touched, list):
         return _json({"ok": False, "error": "touched must be a list"}, 400)
+
+    denied = _authorize_review_action(user, "approve", "撤销评审记录")
+    if denied is not None:
+        return denied
 
     store = _load_reviews(project_id)
     reviews = store.setdefault("reviews", {})
@@ -2662,6 +2850,17 @@ def _bulk_undo_reviews(project_id: str, body: Any) -> tuple:
                 reviews[rid]["status"] = prev_status
             if "prev_comment" in item:
                 reviews[rid]["comment"] = item.get("prev_comment") or ""
+            # 撤销批量签批：连同电子签名一起还原到上一版，避免留下
+            # 「状态已回滚、签名却指向新决策」的不一致证据。
+            for key in ("author", "role", "actor_id", "signed_at",
+                        "artifact_sha256", "signature"):
+                prev_key = f"prev_{key}"
+                if prev_key not in item:
+                    continue
+                if item.get(prev_key) in (None, ""):
+                    reviews[rid].pop(key, None)
+                else:
+                    reviews[rid][key] = item.get(prev_key)
             restored += 1
 
     store["index"] = [x for x in store.get("index", []) if x in reviews]
@@ -2699,6 +2898,17 @@ def _export_reviews(project_id: str) -> tuple:
     all_files = _iter_project_files(project_id)
     unreviewed = [p for p in all_files if p not in reviewed_artifacts]
 
+    # 电子签名有效性：签名绑定签批时的产物摘要，产物变更即失效。
+    sig = {"valid": 0, "invalid": 0, "unsigned": 0}
+    for r in reviews:
+        signed_digest = r.get("artifact_sha256") or ""
+        if not signed_digest:
+            sig["unsigned"] += 1
+        elif _artifact_sha256(proj_dir / r["artifact"]) == signed_digest:
+            sig["valid"] += 1
+        else:
+            sig["invalid"] += 1
+
     # 生成 Markdown
     lines = [
         f"# 评审报告 — {proj_name}",
@@ -2706,6 +2916,7 @@ def _export_reviews(project_id: str) -> tuple:
         f"> 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  ",
         f"> 评审总数：{len(reviews)}  ✅ 通过 {summary['approved']}  ❌ 退回 {summary['rejected']}  🔍 修改 {summary['needs_revision']}",
         f"> 覆盖：已评审 {len(reviewed_artifacts)}/{len(all_files)} 个产物，未评审 {len(unreviewed)} 个",
+        f"> 电子签名：有效 {sig['valid']} · 失效 {sig['invalid']} · 未签名 {sig['unsigned']}",
         "",
         "## 概览",
         "",
@@ -2725,10 +2936,21 @@ def _export_reviews(project_id: str) -> tuple:
         lines.extend([f"## {sec}", ""])
         for r in sec_reviews:
             tag = {"approved": "✅ 通过", "rejected": "❌ 退回", "needs_revision": "🔍 修改"}.get(r.get("status"), r.get("status"))
+            signed_digest = r.get("artifact_sha256") or ""
+            if not signed_digest:
+                sig_tag = "未签名"
+            elif _artifact_sha256(proj_dir / r["artifact"]) == signed_digest:
+                sig_tag = "签名有效"
+            else:
+                sig_tag = "签名失效（产物已变更）"
             lines.append(f"- **`{r['artifact']}`** — {tag}  ")
             if r.get("comment"):
                 lines.append(f"  > {r['comment']}  ")
-            lines.append(f"  _by {r.get('author', 'local')} · {r.get('created_at', '').replace('T', ' ')}_  ")
+            role = f"（{r.get('role')}）" if r.get("role") else ""
+            lines.append(
+                f"  _by {r.get('author', 'local')}{role} · "
+                f"{r.get('created_at', '').replace('T', ' ')} · {sig_tag}_  "
+            )
             lines.append("")
 
     if unreviewed:
@@ -2750,6 +2972,7 @@ def _export_reviews(project_id: str) -> tuple:
         "content": content,
         "total": len(reviews),
         "summary": summary,
+        "signature_summary": sig,
         "reviewed_files": len(reviewed_artifacts),
         "unreviewed_files": len(unreviewed),
         "total_files": len(all_files),
