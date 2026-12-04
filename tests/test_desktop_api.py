@@ -2575,6 +2575,30 @@ class TestQualityGates:
         assert review["status"] == "failed"
         assert "驳回 1" in review["detail"]
 
+    def test_stale_signature_blocks_review_gate(self, desktop_api):
+        d = desktop_api
+        # 先构造四门全绿的项目（评审已签批且产物未变）
+        pid = self._green_project(d)
+        resp, _ = d.handle_desktop("GET", f"projects/{pid}/quality-gates", None, {})
+        assert self._gate(resp, "review")["status"] == "passed"
+
+        # 签批后修改产物 → 绑定摘要失效，门禁不能继续算通过
+        self._write(pid, "code/main.c",
+                    "// @req REQ-001\nint main(void){return 1;}\n")
+
+        resp, status = d.handle_desktop(
+            "GET", f"projects/{pid}/quality-gates", None, {},
+        )
+        assert status == 200
+        review = self._gate(resp, "review")
+        assert review["status"] == "stale"
+        assert "产物变更" in review["detail"]
+        assert any(
+            m["label"] == "签批失效" and m["value"] == 1
+            for m in review["metrics"]
+        )
+        assert resp["overall"] == "unverified"
+
     def test_failed_test_report_fails_test_gate(self, desktop_api):
         d = desktop_api
         pid = self._green_project(d)

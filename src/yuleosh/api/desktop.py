@@ -1939,12 +1939,31 @@ def _quality_review_gate(project_id: str) -> dict:
         if status in counts:
             counts[status] += 1
 
+    # 电子签名失效：最新一次「通过」绑定的产物摘要与当前内容不一致时，
+    # 该签批不能作为放行证据（先签后改）。按产物取最新评审，避免历史记录误判。
+    proj_dir = workspace._project_dir(project_id)
+    latest: dict[str, dict] = {}
+    for r in sorted(reviews, key=lambda x: str(x.get("created_at") or "")):
+        artifact = str(r.get("artifact") or "")
+        if artifact:
+            latest[artifact] = r
+    stale = 0
+    for artifact, r in latest.items():
+        if str(r.get("status") or "") != "approved":
+            continue
+        signed_digest = str(r.get("artifact_sha256") or "")
+        if signed_digest and _artifact_sha256(proj_dir / artifact) != signed_digest:
+            stale += 1
+
     total = len(reviews)
     if not total:
         status, detail = "not-run", "尚无评审记录"
     elif counts["rejected"] or counts["needs_revision"]:
         status = "failed"
         detail = f"驳回 {counts['rejected']} / 需修改 {counts['needs_revision']}"
+    elif stale:
+        status = "stale"
+        detail = f"{stale} 项通过签批因产物变更失效，需重新评审"
     else:
         status, detail = "passed", f"{counts['approved']} 项评审全部通过"
     return {
@@ -1955,6 +1974,7 @@ def _quality_review_gate(project_id: str) -> dict:
         "metrics": [
             {"label": "评审总数", "value": total},
             {"label": "通过", "value": counts["approved"]},
+            {"label": "签批失效", "value": stale},
             {"label": "需修改", "value": counts["needs_revision"]},
             {"label": "驳回", "value": counts["rejected"]},
         ],
