@@ -5,6 +5,8 @@ import { apiFetch } from "@/lib/api-fetch";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  ChevronDown,
+  ChevronRight,
   FlaskConical,
   History,
   Info,
@@ -25,6 +27,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { buildCaseRows, type CaseDetail } from "@/lib/test-cases";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -49,11 +52,13 @@ interface TestRunsResponse {
   note?: string | null;
 }
 
-/** GET /api/v1/tests?layer=xxx — run records carrying flattened case names. */
+/** GET /api/v1/tests?layer=xxx — run records carrying case names + details. */
 interface TestCaseRun extends TestRunItem {
   name: string;
   total: number;
   cases: string[];
+  /** 结构化逐用例明细；旧产物可能缺失。 */
+  case_details?: CaseDetail[];
 }
 
 interface TestCasesResponse {
@@ -170,6 +175,8 @@ export default function TestsPage() {
   const [casesNote, setCasesNote] = useState<string | null>(null);
   const [casesLoading, setCasesLoading] = useState(true);
   const [casesError, setCasesError] = useState("");
+  // 逐用例展开状态，key 见 buildCaseRows().key
+  const [expandedCases, setExpandedCases] = useState<Record<string, boolean>>({});
 
   // ── Load runs (execution history) + coverage ─────────────────────────────
   const loadAll = useCallback(async () => {
@@ -203,6 +210,7 @@ export default function TestsPage() {
       );
       setCaseRuns(res.runs || []);
       setCasesNote(res.note ?? null);
+      setExpandedCases({});
     } catch (err) {
       setCasesError(errMessage(err));
       setCaseRuns([]);
@@ -239,16 +247,8 @@ export default function TestsPage() {
     return map;
   }, [runs]);
 
-  // flatten per-run case names into table rows (status inherited from the run)
-  const caseRows = useMemo(() => {
-    const rows: { name: string; status: string; runId: string }[] = [];
-    for (const r of caseRuns) {
-      for (const name of r.cases || []) {
-        rows.push({ name, status: r.status, runId: r.run_id });
-      }
-    }
-    return rows;
-  }, [caseRuns]);
+  // 逐用例行：优先使用 case_details 的结构化字段，缺失时回退纯名字
+  const caseRows = useMemo(() => buildCaseRows(caseRuns), [caseRuns]);
 
   const historyRows = runs.slice(0, 10);
   const isEmptyRuns = !loading && runs.length === 0;
@@ -409,36 +409,103 @@ export default function TestsPage() {
               ) : (
                 <div>
                   {/* Table header */}
-                  <div className="grid grid-cols-[1fr_auto_auto] gap-3 px-4 py-2 text-xs text-[#64748b] border-b border-[#1e293b]">
+                  <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 px-4 py-2 text-xs text-[#64748b] border-b border-[#1e293b]">
                     <span>用例名</span>
                     <span className="w-20">状态</span>
+                    <span className="w-16">覆盖</span>
                     <span className="w-32 text-right">所属 Run</span>
                   </div>
                   <div className="divide-y divide-[#1e293b]/60">
-                    {caseRows.map((row, i) => {
+                    {caseRows.map((row) => {
                       const meta = statusMeta(row.status);
+                      const open = !!expandedCases[row.key];
                       return (
-                        <div
-                          key={`${row.runId}-${row.name}-${i}`}
-                          className="grid grid-cols-[1fr_auto_auto] gap-3 px-4 py-2.5 items-center"
-                        >
-                          <span className="text-sm text-[#e2e8f0] truncate">{row.name}</span>
-                          <div className="w-20">
-                            <Badge
-                              variant="outline"
-                              className="border-transparent"
-                              style={{
-                                color: meta.color,
-                                background: `${meta.color}1f`,
-                                borderColor: `${meta.color}4d`,
-                              }}
-                            >
-                              {meta.label}
-                            </Badge>
-                          </div>
-                          <span className="w-32 text-right text-[10px] text-[#64748b] truncate">
-                            {row.runId}
-                          </span>
+                        <div key={row.key}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedCases((s) => ({ ...s, [row.key]: !s[row.key] }))
+                            }
+                            className="w-full grid grid-cols-[1fr_auto_auto_auto] gap-3 px-4 py-2.5 items-center text-left hover:bg-[#0b1020]"
+                          >
+                            <span className="flex items-center gap-1 min-w-0 text-sm text-[#e2e8f0]">
+                              {open ? (
+                                <ChevronDown className="w-3 h-3 shrink-0 text-[#64748b]" />
+                              ) : (
+                                <ChevronRight className="w-3 h-3 shrink-0 text-[#64748b]" />
+                              )}
+                              <span className="truncate">{row.name}</span>
+                            </span>
+                            <span className="w-20 flex items-center gap-1">
+                              <Badge
+                                variant="outline"
+                                className="border-transparent"
+                                style={{
+                                  color: meta.color,
+                                  background: `${meta.color}1f`,
+                                  borderColor: `${meta.color}4d`,
+                                }}
+                              >
+                                {meta.label}
+                              </Badge>
+                              {row.inherited && (
+                                <span
+                                  title="该用例未提供独立状态，展示的是整次 run 的状态"
+                                  className="text-[9px] text-[#475569]"
+                                >
+                                  run
+                                </span>
+                              )}
+                            </span>
+                            <span className="w-16 text-[10px]">
+                              {row.covered === undefined ? (
+                                <span className="text-[#475569]">—</span>
+                              ) : row.covered ? (
+                                <span className="text-[#34d399]">已覆盖</span>
+                              ) : (
+                                <span className="text-[#fbbf24]">未覆盖</span>
+                              )}
+                            </span>
+                            <span className="w-32 text-right text-[10px] text-[#64748b] truncate">
+                              {row.runId}
+                            </span>
+                          </button>
+
+                          {open && (
+                            <div className="space-y-1.5 px-4 pb-3 pl-9 text-[11px] text-[#94a3b8]">
+                              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                                <span>层级：{layerLabel(row.layer)}</span>
+                                <span>
+                                  Run：<span className="font-mono">{row.runId}</span>
+                                </span>
+                                <span>
+                                  状态：{meta.label}
+                                  {row.inherited ? "（沿用 run）" : ""}
+                                </span>
+                                {row.duration !== undefined && (
+                                  <span>耗时：{row.duration.toFixed(3)}s</span>
+                                )}
+                                {row.covered !== undefined && (
+                                  <span>覆盖：{row.covered ? "已覆盖" : "未覆盖"}</span>
+                                )}
+                                {row.source && (
+                                  <span>
+                                    来源：<span className="font-mono">{row.source}</span>
+                                  </span>
+                                )}
+                              </div>
+                              {row.message && (
+                                <div className="whitespace-pre-wrap break-words rounded border border-[#1e293b] bg-[#0b1020] px-2 py-1 text-[#f87171]">
+                                  {row.message}
+                                </div>
+                              )}
+                              {row.stacktrace && (
+                                <pre className="max-h-40 overflow-auto scrollbar-dark whitespace-pre rounded border border-[#1e293b] bg-[#0a0e17] px-2 py-1 text-[10px] text-[#64748b]">
+                                  {row.stacktrace}
+                                </pre>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
