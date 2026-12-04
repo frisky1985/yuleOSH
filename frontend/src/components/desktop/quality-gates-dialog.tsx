@@ -76,6 +76,37 @@ export interface QualityGatesReport {
   latest_run: LatestRunGateDetail;
 }
 
+export interface SignoffGate {
+  gate: string;
+  signed: boolean;
+  reason?: string;
+  reviewer?: string;
+  role?: string;
+  signed_at?: string;
+  tag?: string;
+  history: {
+    reviewer: string;
+    role: string;
+    decision: string;
+    signed_at: string;
+    comment?: string;
+    artifact: string;
+  }[];
+  recommendation: {
+    path: string;
+    verdict: string;
+    generated_by: string;
+    blocking_items: string[];
+    generated_at: string;
+  } | null;
+  suggested_artifact: string;
+}
+
+export interface SignoffReport {
+  required: boolean;
+  gates: Record<string, SignoffGate>;
+}
+
 interface QualityGatesDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -179,12 +210,40 @@ function fmtTime(iso?: string | null): string {
 /** 桌面端质量门禁看板：追溯 / 评审 / CI / 测试四类门禁 + 最近一次运行的门禁明细。 */
 export function QualityGatesDialog({ open, onOpenChange, projectId }: QualityGatesDialogProps) {
   const [report, setReport] = useState<QualityGatesReport | null>(null);
+  const [signoffs, setSignoffs] = useState<SignoffReport | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, { artifact: string; comment: string }>>({});
+  const [signing, setSigning] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  const loadSignoffs = useCallback(async () => {
+    if (!projectId) {
+      setSignoffs(null);
+      return;
+    }
+    try {
+      const data = await apiFetch<SignoffReport & { ok: boolean }>(
+        `/api/v1/desktop/projects/${projectId}/signoffs`,
+      );
+      setSignoffs(data);
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const [gate, view] of Object.entries(data.gates || {})) {
+          if (!next[gate]) {
+            next[gate] = { artifact: view.suggested_artifact || "", comment: "" };
+          }
+        }
+        return next;
+      });
+    } catch {
+      setSignoffs(null);
+    }
+  }, [projectId]);
 
   const load = useCallback(async () => {
     if (!projectId) {
       setReport(null);
+      setSignoffs(null);
       return;
     }
     setLoading(true);
@@ -200,7 +259,34 @@ export function QualityGatesDialog({ open, onOpenChange, projectId }: QualityGat
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+    await loadSignoffs();
+  }, [projectId, loadSignoffs]);
+
+  const sign = async (gate: string, decision: "approved" | "rejected") => {
+    if (!projectId || signing) return;
+    const draft = drafts[gate] || { artifact: "", comment: "" };
+    if (!draft.artifact.trim()) {
+      setError(`${gate} 需要填写要签批的基线产物路径`);
+      return;
+    }
+    setSigning(gate);
+    setError("");
+    try {
+      await apiFetch(`/api/v1/desktop/projects/${projectId}/signoffs/${gate}`, {
+        method: "POST",
+        body: JSON.stringify({
+          artifact: draft.artifact.trim(),
+          comment: draft.comment.trim(),
+          decision,
+        }),
+      });
+      await loadSignoffs();
+    } catch (e) {
+      setError((e as Error).message || "基线签批失败");
+    } finally {
+      setSigning("");
+    }
+  };
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开弹窗即拉取门禁报告，保持既有「打开即加载」行为；改为渲染期派生需引入异步数据层。
@@ -219,7 +305,8 @@ export function QualityGatesDialog({ open, onOpenChange, projectId }: QualityGat
             <Gauge className="w-5 h-5 text-[#1677ff]" /> 质量门禁看板
           </DialogTitle>
           <DialogDescription className="text-[#64748b]">
-            汇总追溯 / 评审 / CI / 测试四类门禁，并展示最近一次流水线的门禁通过情况。
+            汇总追溯 / 评审 / CI / 测试四类门禁，并展示最近一次流水线的门禁通过情况；
+            G1/G2 基线放行须由具名责任人电子签批。
           </DialogDescription>
         </DialogHeader>
 
@@ -326,6 +413,113 @@ export function QualityGatesDialog({ open, onOpenChange, projectId }: QualityGat
                     </div>
                   );
                 })}
+              </section>
+
+              {/* ── G1/G2 基线签批 ───────────────────────────────────── */}
+              <section
+                className="rounded-md border border-[#1e293b] bg-[#0b1020] p-2.5"
+                data-testid="signoff-board"
+              >
+                <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#64748b]">
+                  G1 / G2 基线签批
+                  {signoffs?.required && (
+                    <span className="rounded border border-[#1677ff]/30 bg-[#1677ff]/10 px-1.5 py-0.5 text-[10px] font-normal normal-case text-[#60a5fa]">
+                      CL2/CL3 必签
+                    </span>
+                  )}
+                </div>
+                {!signoffs ? (
+                  <div className="py-2 text-center text-[11px] text-[#64748b]">
+                    暂无签批数据
+                  </div>
+                ) : (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {Object.values(signoffs.gates).map((g) => {
+                      const draft = drafts[g.gate] || { artifact: "", comment: "" };
+                      return (
+                        <div
+                          key={g.gate}
+                          data-testid={`signoff-gate-${g.gate}`}
+                          className="rounded border border-[#1e293b] p-2"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[11px] text-[#e2e8f0]">
+                              {g.gate}
+                            </span>
+                            <span
+                              className={`ml-auto rounded-full border px-2 py-0.5 text-[10px] ${
+                                g.signed
+                                  ? "border-[#10b981]/40 bg-[#10b981]/10 text-[#34d399]"
+                                  : "border-[#f59e0b]/40 bg-[#f59e0b]/10 text-[#fbbf24]"
+                              }`}
+                            >
+                              {g.signed ? "签批有效" : "待签批"}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-[10px] text-[#94a3b8]">
+                            {g.signed
+                              ? `签批人 ${g.reviewer}（${g.role}） · ${fmtTime(g.signed_at)}`
+                              : g.reason || "尚无人工签批"}
+                          </div>
+                          {g.recommendation && (
+                            <div className="mt-1 text-[10px] text-[#64748b]">
+                              agent 预审：{g.recommendation.verdict}
+                              {g.recommendation.blocking_items.length > 0
+                                ? ` · 阻断 ${g.recommendation.blocking_items.length} 项`
+                                : ""}
+                            </div>
+                          )}
+                          <div className="mt-1.5 space-y-1">
+                            <input
+                              value={draft.artifact}
+                              onChange={(e) =>
+                                setDrafts((prev) => ({
+                                  ...prev,
+                                  [g.gate]: { ...draft, artifact: e.target.value },
+                                }))
+                              }
+                              placeholder="基线产物路径"
+                              data-testid={`signoff-artifact-${g.gate}`}
+                              className="h-7 w-full rounded border border-[#1e293b] bg-[#111827] px-2 font-mono text-[10px] text-[#e2e8f0]"
+                            />
+                            <div className="flex gap-1">
+                              <input
+                                value={draft.comment}
+                                onChange={(e) =>
+                                  setDrafts((prev) => ({
+                                    ...prev,
+                                    [g.gate]: { ...draft, comment: e.target.value },
+                                  }))
+                                }
+                                placeholder="签批说明（可选）"
+                                data-testid={`signoff-comment-${g.gate}`}
+                                className="h-7 min-w-0 flex-1 rounded border border-[#1e293b] bg-[#111827] px-2 text-[10px] text-[#e2e8f0]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => sign(g.gate, "approved")}
+                                disabled={Boolean(signing)}
+                                data-testid={`signoff-approve-${g.gate}`}
+                                className="rounded bg-[#10b981] px-2 text-[10px] text-white disabled:opacity-40"
+                              >
+                                {signing === g.gate ? "签批中…" : "批准"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => sign(g.gate, "rejected")}
+                                disabled={Boolean(signing)}
+                                data-testid={`signoff-reject-${g.gate}`}
+                                className="rounded border border-[#ef4444]/40 px-2 text-[10px] text-[#f87171] disabled:opacity-40"
+                              >
+                                退回
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </section>
 
               {/* ── 最近一次流水线门禁 ───────────────────────────────── */}

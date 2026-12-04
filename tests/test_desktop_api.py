@@ -1313,6 +1313,120 @@ class TestBaselines:
 
 # ── Compliance audit (P5) ──────────────────────────────────────────────────
 
+class TestSignoffs:
+    def _project(self, d):
+        return d.handle_desktop(
+            "POST", "projects", _body({"name": "SIGNOFF"}), {},
+        )[0]["project"]["id"]
+
+    def _artifact(self, pid, rel="requirements/requirements.md",
+                  text="# Requirements\n"):
+        from yuleosh.desktop import workspace
+        p = workspace._project_dir(pid) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return rel
+
+    def test_status_when_unsigned(self, desktop_api):
+        d = desktop_api
+        pid = self._project(d)
+        self._artifact(pid)
+        resp, status = d.handle_desktop("GET", f"projects/{pid}/signoffs", None, {})
+        assert status == 200
+        assert set(resp["gates"]) == {"G1", "G2"}
+        assert resp["gates"]["G1"]["signed"] is False
+        assert resp["gates"]["G1"]["suggested_artifact"] == "requirements/requirements.md"
+        assert resp["gates"]["G1"]["history"] == []
+        assert resp["gates"]["G1"]["recommendation"] is None
+
+    def test_record_signoff_and_invalidate_on_change(self, desktop_api):
+        d = desktop_api
+        pid = self._project(d)
+        rel = self._artifact(pid)
+
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/signoffs/G1",
+            _body({"artifact": rel, "comment": "baseline frozen"}), {},
+        )
+        assert status == 201
+        assert resp["record"]["reviewer"] == "local-dev@yuleosh.local"
+        assert resp["record"]["role"] == "admin"
+        assert resp["record"]["decision"] == "approved"
+        assert resp["status"]["signed"] is True
+
+        resp, status = d.handle_desktop("GET", f"projects/{pid}/signoffs/G1", None, {})
+        assert status == 200
+        assert resp["signed"] is True
+        assert len(resp["history"]) == 1
+
+        # 先签后改 → 摘要不一致，签名失效。
+        self._artifact(pid, rel, text="# Requirements changed\n")
+        resp, status = d.handle_desktop("GET", f"projects/{pid}/signoffs/G1", None, {})
+        assert resp["signed"] is False
+        assert "digest mismatch" in resp["reason"]
+
+    def test_signoff_requires_reviewer_role(self, desktop_api, monkeypatch):
+        from yuleosh.api import desktop
+        d = desktop_api
+        pid = self._project(d)
+        rel = self._artifact(pid)
+        body = _body({"artifact": rel})
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-dev", "role": "developer", "email": "dev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/signoffs/G1", body, {}, handler=object(),
+        )
+        assert status == 403
+        assert "基线签批" in resp["error"]
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: None)
+        _, status = d.handle_desktop(
+            "POST", f"projects/{pid}/signoffs/G1", body, {}, handler=object(),
+        )
+        assert status == 401
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-rev", "role": "reviewer", "email": "rev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/signoffs/G1", body, {}, handler=object(),
+        )
+        assert status == 201
+        assert resp["record"]["reviewer"] == "rev@example.com"
+        assert resp["record"]["role"] == "reviewer"
+
+    def test_signoff_rejects_bad_gate_or_artifact(self, desktop_api):
+        d = desktop_api
+        pid = self._project(d)
+        self._artifact(pid)
+
+        _, status = d.handle_desktop(
+            "POST", f"projects/{pid}/signoffs/G3", _body({"artifact": "x"}), {},
+        )
+        assert status == 400
+
+        _, status = d.handle_desktop(
+            "POST", f"projects/{pid}/signoffs/G1", _body({}), {},
+        )
+        assert status == 400
+
+        _, status = d.handle_desktop(
+            "POST", f"projects/{pid}/signoffs/G1",
+            _body({"artifact": "../outside.txt"}), {},
+        )
+        assert status == 400
+
+        _, status = d.handle_desktop(
+            "POST", f"projects/{pid}/signoffs/G1",
+            _body({"artifact": "requirements/missing.md"}), {},
+        )
+        assert status == 400
+
+
+# ── Compliance audit (P5) ──────────────────────────────────────────────────
+
 class TestComplianceAudit:
     def _project(self, d):
         return d.handle_desktop("POST", "projects", _body({"name": "P5"}), {})[0]["project"]["id"]
