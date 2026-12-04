@@ -4,7 +4,6 @@
  */
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 
 jest.mock("@/lib/api", () => ({
@@ -20,7 +19,7 @@ jest.mock("@/lib/api", () => ({
 // 固定同一个 router 实例，便于断言跳转
 jest.mock("next/navigation", () => {
   const router = { push: jest.fn(), replace: jest.fn() };
-  return { useRouter: () => router };
+  return { useRouter: () => router, __router: router };
 });
 
 jest.mock("lucide-react", () => {
@@ -43,7 +42,8 @@ import RegisterPage from "@/app/register/page";
 
 const mockedSignin = api.auth.signin as jest.Mock;
 const mockedCreateOrg = api.auth.createOrg as jest.Mock;
-const router = useRouter() as unknown as { push: jest.Mock };
+const router = (jest.requireMock("next/navigation") as { __router: { push: jest.Mock } })
+  .__router;
 
 function fillForm(password: string) {
   fireEvent.change(screen.getByPlaceholderText("你的姓名"), { target: { value: "张三" } });

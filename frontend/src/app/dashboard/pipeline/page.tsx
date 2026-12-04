@@ -1620,7 +1620,7 @@ function GenerationProgress({ steps }: { steps: StepRecord[] }) {
           <Activity2 />
           生成进度
           <span className="text-[#64748b]">
-            {steps.length} 阶段 · 累计耗时 {totalDur.toFixed(2)}s
+            {steps.length} 步 · 累计耗时 {totalDur.toFixed(2)}s
           </span>
         </span>
         <ChevronDown className={`w-3 h-3 transition-transform ${open ? "rotate-180" : ""}`} />
