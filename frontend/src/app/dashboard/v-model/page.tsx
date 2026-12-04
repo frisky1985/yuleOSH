@@ -12,6 +12,16 @@ import {
 } from "@/components/ui/card";
 import { VModelDiagram } from "@/components/dashboard/v-model-diagram";
 import type { ASPICEStatusResponse, OverviewResponse } from "@/lib/api";
+import { FALLBACK_PHASES, type PipelinePhase } from "@/lib/pipeline-phases";
+
+/** /api/v1/pipeline/steps 返回的步骤（与 Pipeline 页同源） */
+interface PipelineStepDef {
+  key: string;
+  name: string;
+  agent: string;
+  phase?: string;
+  aspice?: string;
+}
 
 // ─── Status helpers ──────────────────────────────────────────────────────
 
@@ -77,15 +87,23 @@ export default function VModelPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // 与 Pipeline 页共用同一份步骤/阶段映射，避免两页各维护一套过程口径
+  const [steps, setSteps] = useState<PipelineStepDef[]>([]);
+  const [phases, setPhases] = useState<PipelinePhase[]>(FALLBACK_PHASES);
 
   const fetchData = useCallback(async () => {
     await Promise.all([
       apiFetch<ASPICEStatusResponse>("/api/v1/dashboard-v2/aspice-status"),
       apiFetch<OverviewResponse>("/api/v1/dashboard-v2/overview"),
+      apiFetch<{ steps?: PipelineStepDef[]; phases?: PipelinePhase[] }>(
+        "/api/v1/pipeline/steps"
+      ).catch(() => ({ steps: [], phases: [] })),
     ])
-      .then(([aspiceData, overviewData]) => {
+      .then(([aspiceData, overviewData, stepsData]) => {
         setAspice(aspiceData);
         setOverview(overviewData);
+        setSteps(stepsData.steps || []);
+        if (stepsData.phases?.length) setPhases(stepsData.phases);
       })
       .catch((e: unknown) => {
         setError(e instanceof Error ? e.message : "Failed to load data");
@@ -109,6 +127,9 @@ export default function VModelPage() {
   const selectedStatus = selected && aspice?.families
     ? aspice.families[selected.split(".")[0]]?.status
     : undefined;
+  // 该过程域在流水线里实际执行的步骤（同一份 /pipeline/steps 映射）
+  const selectedSteps = selected ? steps.filter((s) => s.aspice === selected) : [];
+  const phaseName = (id?: string) => phases.find((p) => p.id === id)?.name ?? id ?? "";
 
   return (
     <div className="space-y-6 p-6">
@@ -246,7 +267,34 @@ export default function VModelPage() {
                   </ul>
                 </div>
 
-                {/* Family dimensions if available */}
+                {/* 流水线实际步骤：与 Pipeline 页共用同一份映射 */}
+                <div>
+                  <div className="text-xs font-bold text-[#94a3b8] mb-2">
+                    流水线步骤（{selectedSteps.length}）
+                  </div>
+                  {selectedSteps.length === 0 ? (
+                    <div className="text-xs text-[#64748b]">
+                      该过程域暂无对应的流水线步骤
+                    </div>
+                  ) : (
+                    <ul className="space-y-1">
+                      {selectedSteps.map((s) => (
+                        <li
+                          key={s.key}
+                          className="flex items-center gap-2 rounded border border-[#1e293b] bg-[#0a0e17] px-2 py-1 text-xs"
+                        >
+                          <span className="font-mono text-[10px] text-[#64748b] shrink-0">
+                            {s.key}
+                          </span>
+                          <span className="text-[#e2e8f0] truncate">{s.name}</span>
+                          <span className="ml-auto text-[10px] text-[#722ed1] shrink-0">
+                            {phaseName(s.phase)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
                 {aspice?.families && (() => {
                   const familyKey = selected.split(".")[0];
                   const family = aspice.families[familyKey];

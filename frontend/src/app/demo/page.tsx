@@ -1,6 +1,7 @@
 'use client';
 
-import { useReducer, useEffect, useCallback } from 'react';
+import { useReducer, useEffect, useCallback, useMemo } from 'react';
+import { groupSteps } from '@/lib/pipeline-phases';
 
 /* ─── Types ─── */
 
@@ -9,6 +10,9 @@ interface StepDef {
   key: string;
   agent: string;
   name: string;
+  /** 展示用阶段（后端 /pipeline/steps 下发），不参与执行 */
+  phase?: string;
+  aspice?: string;
 }
 
 interface Step extends StepDef {
@@ -50,6 +54,25 @@ const STEP_ICONS: Record<string, string> = {
   'review-mmio':        '🔢',
   'test-qualification': '🏁',
   'final-report':       '📊',
+  'sys-requirements':   '📐',
+  'sys-architecture':   '🏛️',
+  'sys-verification':   '🧭',
+  'sys-integration':    '🧩',
+  'sys-validation':     '🎯',
+  'sys-req-review':     '👁️',
+  'development-review': '📝',
+  'codegen-deploy':     '📦',
+  'claude-review':      '🤝',
+  'test-case-gen':      '🧾',
+  'test-codegen':       '🧪',
+  'verify-loop':        '🔁',
+  'qemu-verify':        '🖥️',
+  'review-critical-safety': '🛑',
+  'fault-injection':    '💥',
+  'val-validation':     '✅',
+  'val-review':         '🔍',
+  'spl2-release':       '🚀',
+  'spl2-review':        '🔍',
 };
 
 const OUTRO_SUMMARIES: Record<string, string> = {
@@ -135,6 +158,14 @@ function steplize(defs: StepDef[]): Step[] {
   }));
 }
 
+/** demo 只播放 V 模型主链；支撑过程（MAN/SUP/...）仍保留在真实流水线中执行。 */
+function toDemoSteps(defs: StepDef[]): StepDef[] {
+  const hasPhase = defs.some((d) => d.phase);
+  const main = hasPhase ? defs.filter((d) => d.phase !== 'support') : defs;
+  const list = main.length > 0 ? main : defs;
+  return list.map((d, i) => ({ ...d, index: i + 1 }));
+}
+
 function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'SET_DEFS':
@@ -183,14 +214,13 @@ export default function DemoPage() {
     fetch('/api/v1/pipeline/steps')
       .then((r) => r.json())
       .then((data) => {
-        if (data.ok && data.data) {
-          dispatch({ type: 'SET_DEFS', stepDefs: data.data.steps });
-        } else {
-          // Fallback: use hardcoded list
-          dispatch({ type: 'SET_DEFS', stepDefs: FALLBACK_STEPS });
-        }
+        const steps: StepDef[] = data?.ok && data.data?.steps?.length
+          ? data.data.steps
+          : FALLBACK_STEPS;
+        dispatch({ type: 'SET_DEFS', stepDefs: toDemoSteps(steps) });
       })
       .catch(() => {
+        // 离线预览：用与后端主链一致的兜底清单（不再手工维护陈旧的 28 步）
         dispatch({ type: 'SET_DEFS', stepDefs: FALLBACK_STEPS });
       });
   }, []);
@@ -217,7 +247,7 @@ export default function DemoPage() {
         dispatch({
           type: 'MARK_COMPLETED',
           index: currentStep,
-          summary: OUTRO_SUMMARIES[steps[currentStep].key] || '',
+          summary: OUTRO_SUMMARIES[steps[currentStep].key] || '阶段产物已生成并归档。',
         });
         currentStep++;
         gapTimer = setTimeout(scheduleNext, 200);
@@ -243,6 +273,8 @@ export default function DemoPage() {
   const progress = steps.length > 0
     ? Math.round(((completed + currentlyRunning) / steps.length) * 100)
     : 0;
+  // 按 V 模型 / ASPICE 阶段分组展示（阶段顺序由后端映射决定）
+  const stepGroups = useMemo(() => groupSteps(steps), [steps]);
 
   return (
     <main className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-950 to-black text-white">
@@ -293,40 +325,56 @@ export default function DemoPage() {
               </span>
             </div>
 
-            <div className="space-y-2 mb-12">
-              {steps.map((step) => (
-                <div
-                  key={step.key}
-                  className={`rounded-xl border p-3 transition-all duration-500 ${
-                    step.status === 'completed'
-                      ? 'bg-green-900/20 border-green-700/50 text-green-300'
-                      : step.status === 'running'
-                      ? 'bg-blue-900/20 border-blue-500 text-blue-300'
-                      : 'bg-gray-800/30 border-gray-700/30 text-gray-500'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-xl">{getIcon(step.key)}</span>
-                    <div className="flex-1">
-                      <div className="font-medium text-sm flex items-center gap-2">
-                        <span className="text-gray-400">#{step.index}</span>
-                        <span>{step.name}</span>
-                        <span className="text-xs text-gray-500">({step.agent})</span>
-                      </div>
-                      {step.summary && (
-                        <div className="text-xs mt-1 opacity-70">{step.summary}</div>
-                      )}
+            <div className="space-y-6 mb-12">
+              {stepGroups.map(({ phase: stepPhase, steps: phaseSteps }) => {
+                const phaseDone = phaseSteps.filter((s) => s.status === 'completed').length;
+                return (
+                  <section key={stepPhase.id}>
+                    <div className="flex items-center gap-2 mb-2 px-1">
+                      <span className="text-sm font-semibold text-gray-200">{stepPhase.name}</span>
+                      <span className="text-[11px] font-mono text-purple-400/80">{stepPhase.aspice}</span>
+                      <span className="ml-auto text-[11px] text-gray-500">
+                        {phaseDone}/{phaseSteps.length}
+                      </span>
                     </div>
-                    <div className="text-right text-sm">
-                      {step.status === 'completed' && '✅'}
-                      {step.status === 'running' && (
-                        <span className="inline-block w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
-                      )}
-                      {step.status === 'pending' && '⏸️'}
+                    <div className="space-y-2">
+                      {phaseSteps.map((step) => (
+                        <div
+                          key={step.key}
+                          className={`rounded-xl border p-3 transition-all duration-500 ${
+                            step.status === 'completed'
+                              ? 'bg-green-900/20 border-green-700/50 text-green-300'
+                              : step.status === 'running'
+                              ? 'bg-blue-900/20 border-blue-500 text-blue-300'
+                              : 'bg-gray-800/30 border-gray-700/30 text-gray-500'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className="text-xl">{getIcon(step.key)}</span>
+                            <div className="flex-1">
+                              <div className="font-medium text-sm flex items-center gap-2">
+                                <span className="text-gray-400">#{step.index}</span>
+                                <span>{step.name}</span>
+                                <span className="text-xs text-gray-500">({step.agent})</span>
+                              </div>
+                              {step.summary && (
+                                <div className="text-xs mt-1 opacity-70">{step.summary}</div>
+                              )}
+                            </div>
+                            <div className="text-right text-sm">
+                              {step.status === 'completed' && '✅'}
+                              {step.status === 'running' && (
+                                <span className="inline-block w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
+                              )}
+                              {step.status === 'pending' && '⏸️'}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  </div>
-                </div>
-              ))}
+                  </section>
+                );
+              })}
             </div>
 
             {phase === 'complete' && (
@@ -374,35 +422,45 @@ function getIcon(stepKey: string): string {
   return STEP_ICONS[stepKey] || '📌';
 }
 
-/* ─── Fallback steps (used when backend unavailable) ─── */
+/* ─── Fallback steps（后端不可用时使用）───
+ * 只保留 V 模型主链，phase/aspice 与后端 step_phases 映射保持一致；
+ * 真实步骤清单以 /api/v1/pipeline/steps 为准。
+ */
 
 const FALLBACK_STEPS: StepDef[] = [
-  { index: 1,  key: 'spec-check',          agent: '小明', name: 'OpenSpec 合规检查' },
-  { index: 2,  key: 'super-analysis',      agent: '小明', name: 'S.U.P.E.R 启动分析' },
-  { index: 3,  key: 'prd',                 agent: 'Hermes', name: '产品需求分析' },
-  { index: 4,  key: 'prd-review',          agent: '小马', name: 'PRD 质量审查' },
-  { index: 5,  key: 'architecture',        agent: 'Claude', name: '架构设计' },
-  { index: 6,  key: 'arch-review',         agent: '小克', name: '架构审查' },
-  { index: 7,  key: 'development',         agent: 'Claude', name: '开发计划与代码实现' },
-  { index: 8,  key: 'devplan-review',      agent: '小克', name: '开发计划审查' },
-  { index: 9,  key: 'internal-code-review',agent: '小克', name: '代码实现预审' },
-  { index: 10, key: 'test-planning',       agent: 'Claude', name: '测试规划' },
-  { index: 11, key: 'self-test',           agent: 'Claude', name: '自测验证' },
-  { index: 12, key: 'self-test-review',    agent: '小克', name: '自测结果审查' },
-  { index: 13, key: 'c-unit-test',         agent: '小克', name: 'C 单元测试 (Unity)' },
-  { index: 14, key: 'integration-test',    agent: '小克', name: '接口集成测试' },
-  { index: 15, key: 'code-review',         agent: 'Hermes', name: '集成代码审查' },
-  { index: 16, key: 'misra-review',        agent: '小马', name: 'MISRA 合规审查' },
-  { index: 17, key: 'coverage-review',     agent: '小马', name: '测试覆盖审查' },
-  { index: 18, key: 'review-linker',       agent: '小克', name: '链接脚本审查' },
-  { index: 19, key: 'review-startup',      agent: '小克', name: '启动代码审查' },
-  { index: 20, key: 'review-rtos',         agent: '小克', name: 'RTOS 配置审查' },
-  { index: 21, key: 'review-memory',       agent: '小克', name: '内存安全审查' },
-  { index: 22, key: 'review-bsp',          agent: '小克', name: 'BSP 板级支持包验证' },
-  { index: 23, key: 'review-build',        agent: '小克', name: '编译输出验证' },
-  { index: 24, key: 'review-power',        agent: '小克', name: '低功耗审查' },
-  { index: 25, key: 'review-stack',        agent: '小克', name: '堆栈使用分析' },
-  { index: 26, key: 'review-mmio',         agent: '小克', name: 'MMIO 配置审查' },
-  { index: 27, key: 'test-qualification',  agent: '小明', name: '合格性测试' },
-  { index: 28, key: 'final-report',        agent: '小明', name: '最终报告' },
+  { index: 1,  key: 'sys-requirements',      agent: '小明',   name: '系统需求获取 (SYS.1)',                  phase: 'sys',     aspice: 'SYS.1' },
+  { index: 2,  key: 'sys-architecture',      agent: 'Claude', name: '系统架构设计 (SYS.2)',                  phase: 'sys',     aspice: 'SYS.2' },
+  { index: 3,  key: 'sys-verification',      agent: '小克',   name: '系统验证规划 (SYS.3)',                  phase: 'sys',     aspice: 'SYS.3' },
+  { index: 4,  key: 'sys-integration',       agent: '小克',   name: '系统集成测试规划 (SYS.4)',              phase: 'sys',     aspice: 'SYS.4' },
+  { index: 5,  key: 'sys-validation',        agent: '小明',   name: '系统确认 (SYS.5)',                      phase: 'sys',     aspice: 'SYS.5' },
+  { index: 6,  key: 'sys-req-review',        agent: '小克',   name: '系统需求/架构评审 (确定性门禁)',        phase: 'sys',     aspice: 'SYS.2' },
+  { index: 7,  key: 'spec-check',            agent: '小明',   name: 'OpenSpec 合规检查',                     phase: 'swe1',    aspice: 'SWE.1' },
+  { index: 8,  key: 'super-analysis',        agent: '小明',   name: 'S.U.P.E.R 启动分析',                    phase: 'swe1',    aspice: 'SWE.1' },
+  { index: 9,  key: 'prd',                   agent: 'Hermes', name: '产品需求分析',                          phase: 'swe1',    aspice: 'SWE.1' },
+  { index: 10, key: 'prd-review',            agent: '小马',   name: 'PRD 质量审查',                          phase: 'swe1',    aspice: 'SWE.1' },
+  { index: 11, key: 'architecture',          agent: 'Claude', name: '架构设计',                              phase: 'swe2',    aspice: 'SWE.2' },
+  { index: 12, key: 'arch-review',           agent: '小克',   name: '架构审查',                              phase: 'swe2',    aspice: 'SWE.2' },
+  { index: 13, key: 'development',           agent: 'Claude', name: '开发计划与代码实现',                    phase: 'swe3',    aspice: 'SWE.3' },
+  { index: 14, key: 'development-review',    agent: '小克',   name: '开发产物审查',                          phase: 'swe3',    aspice: 'SWE.3' },
+  { index: 15, key: 'codegen-deploy',        agent: '小明',   name: '代码产物部署',                          phase: 'swe3',    aspice: 'SWE.3' },
+  { index: 16, key: 'internal-code-review',  agent: '小克',   name: '代码实现预审',                          phase: 'swe3',    aspice: 'SWE.3' },
+  { index: 17, key: 'claude-review',         agent: 'Claude', name: 'Claude 方案评审 (外部 agent)',          phase: 'swe3',    aspice: 'SWE.3' },
+  { index: 18, key: 'test-planning',         agent: 'Claude', name: '测试规划',                              phase: 'swe4',    aspice: 'SWE.4' },
+  { index: 19, key: 'test-case-gen',         agent: '小克',   name: '结构化测试用例生成 (RTM)',              phase: 'swe4',    aspice: 'SWE.4' },
+  { index: 20, key: 'test-codegen',          agent: '小克',   name: '单元测试代码生成 (SWE.4 覆盖证据)',      phase: 'swe4',    aspice: 'SWE.4' },
+  { index: 21, key: 'verify-loop',           agent: '小克',   name: '自测 + Codex 验证 + 自测审查 (合并)',    phase: 'swe4',    aspice: 'SWE.4' },
+  { index: 22, key: 'c-unit-test',           agent: '小克',   name: 'C 单元测试 (Unity)',                    phase: 'swe4',    aspice: 'SWE.4' },
+  { index: 23, key: 'code-review',           agent: '小克',   name: '集成代码审查 + 嵌入式专项 (合并超集)',   phase: 'swe5',    aspice: 'SWE.5' },
+  { index: 24, key: 'misra-review',          agent: '小马',   name: 'MISRA 合规审查',                        phase: 'swe5',    aspice: 'SWE.5' },
+  { index: 25, key: 'integration-test',      agent: '小克',   name: '接口集成测试',                          phase: 'swe5',    aspice: 'SWE.5' },
+  { index: 26, key: 'qemu-verify',           agent: '小克',   name: 'QEMU 仿真 + 覆盖率门禁 (合并)',          phase: 'swe5',    aspice: 'SWE.5' },
+  { index: 27, key: 'coverage-review',       agent: '小马',   name: '测试覆盖审查',                          phase: 'swe5',    aspice: 'SWE.5' },
+  { index: 28, key: 'review-critical-safety', agent: '小明',  name: '关键安全异常阻塞检查 (P0 GATE)',        phase: 'swe5',    aspice: 'SWE.5' },
+  { index: 29, key: 'fault-injection',       agent: '小克',   name: '故障注入测试 (SWE.5/SWE.6)',            phase: 'swe5',    aspice: 'SWE.5' },
+  { index: 30, key: 'test-qualification',    agent: '小明',   name: '合格性测试',                            phase: 'swe6',    aspice: 'SWE.6' },
+  { index: 31, key: 'val-validation',        agent: '小明',   name: '产品确认计划/报告 (VAL.1)',             phase: 'val',     aspice: 'VAL.1' },
+  { index: 32, key: 'val-review',            agent: '小克',   name: '产品确认评审 (确定性门禁)',              phase: 'val',     aspice: 'VAL.1' },
+  { index: 33, key: 'spl2-release',          agent: '小仓',   name: '产品发布清单 (SPL.2)',                  phase: 'release', aspice: 'SPL.2' },
+  { index: 34, key: 'spl2-review',           agent: '小克',   name: '发布评审 (确定性门禁)',                  phase: 'release', aspice: 'SPL.2' },
+  { index: 35, key: 'final-report',          agent: '小明',   name: '最终报告',                              phase: 'release', aspice: 'SPL.2' },
 ];
