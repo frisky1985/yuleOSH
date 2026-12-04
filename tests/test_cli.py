@@ -709,9 +709,9 @@ class TestMainDispatcher:
                 mc.assert_called_once()
 
     def test_ui(self, main_module):
-        # ui.server may not exist - just verify it doesn't crash other things
+        # ui 现在统一走共用 launcher，最终调用 http_app.main
         with patch.object(sys, "argv", ["yuleosh", "ui"]):
-            with patch("yuleosh.ui.server.main") as mock_ui_main:
+            with patch("yuleosh.ui.http_app.main") as mock_ui_main:
                 try:
                     main_module.main()
                 except (SystemExit, Exception):

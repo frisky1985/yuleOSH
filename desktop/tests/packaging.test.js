@@ -44,7 +44,7 @@ jest.mock('electron', () => {
 const originalResourcesPath = process.resourcesPath;
 process.resourcesPath = '/mock/resources';
 
-const main = require('../main');
+const ServerManager = require('../server-manager');
 const builderConfigText = fs.readFileSync(
   path.resolve(__dirname, '..', 'electron-builder.yml'),
   'utf8'
@@ -56,7 +56,8 @@ afterAll(() => {
 
 describe('AC-1.3.2 — 生产打包资源路径', () => {
   test('打包模式下前端目录指向 resources/frontend-out', () => {
-    expect(main.FRONTEND_OUT_DIR).toBe(path.join('/mock/resources', 'frontend-out'));
+    const sm = new ServerManager();
+    expect(sm.frontendDir).toBe(path.join('/mock/resources', 'frontend-out'));
   });
 
   test('extraResources 目标与运行时路径一致', () => {
