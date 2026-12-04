@@ -86,6 +86,7 @@ import { IssueTrackerDialog } from "@/components/desktop/issue-tracker-dialog";
 import { QaAuditDialog } from "@/components/desktop/qa-audit-dialog";
 import { ProjectMgmtDialog } from "@/components/desktop/project-mgmt-dialog";
 import { ReviewCenterDialog } from "@/components/desktop/review-center-dialog";
+import { BulkReviewConfirmDialog } from "@/components/desktop/bulk-review-confirm-dialog";
 import { GovernanceMenu } from "@/components/desktop/governance-menu";
 import type { GovernanceKey } from "@/components/desktop/governance-menu";
 import { CommandPalette } from "@/components/desktop/command-palette";
@@ -209,6 +210,9 @@ function notifyDesktop(title: string, body: string) {
   }
 }
 
+/** 批量评审后「撤销上一批」入口的可见窗口（毫秒）。 */
+const BULK_UNDO_WINDOW_MS = 15_000;
+
 // ─── Page ─────────────────────────────────────────────────────────────────
 
 export default function DesktopWorkspacePage() {
@@ -298,6 +302,27 @@ export default function DesktopWorkspacePage() {
   const [showPm, setShowPm] = useState(false);
   const [showReviews, setShowReviews] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
+
+  // ── 批量评审：二次确认 + 撤销上一批 ──────────────────────────────────
+  const [bulkConfirm, setBulkConfirm] = useState<{
+    scope: "section" | "all";
+    section?: string;
+    status: "approved" | "rejected" | "needs_revision";
+    label: string;
+  } | null>(null);
+  const [lastBulk, setLastBulk] = useState<{
+    touched: Array<{
+      id: string;
+      artifact: string;
+      prev_status: string | null;
+      prev_comment: string;
+      is_new: boolean;
+    }>;
+    label: string;
+    ts: number;
+  } | null>(null);
+  // 驱动撤销倒计时的刷新节拍
+  const [, setUndoTick] = useState(0);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -732,20 +757,67 @@ export default function DesktopWorkspacePage() {
     }
   };
 
-  const bulkReview = async (scope: "section" | "all", section?: string,
-                            status: "approved" | "rejected" | "needs_revision" = "approved") => {
-    if (!activeId) return;
+  const bulkReview = (scope: "section" | "all", section?: string,
+                     status: "approved" | "rejected" | "needs_revision" = "approved") => {
+    // 一键全过/退回前先二次确认，避免误操作；确认后由 executeBulk 真正打标。
+    const label =
+      scope === "all"
+        ? "全部产物"
+        : section
+          ? sectionMeta(section)?.label ?? section
+          : "未命名分区";
+    setBulkConfirm({ scope, section, status, label });
+  };
+
+  const executeBulk = async () => {
+    if (!bulkConfirm || !activeId) return;
+    const { scope, section, status, label } = bulkConfirm;
+    setBulkConfirm(null);
     try {
       const payload: Record<string, string> = { scope, status };
       if (scope === "section" && section) payload.section = section;
-      const r = await apiFetch<{ created: number; updated: number }>(
+      const r = await apiFetch<{
+        created: number;
+        updated: number;
+        touched?: Array<{
+          id: string;
+          artifact: string;
+          prev_status: string | null;
+          prev_comment: string;
+          is_new: boolean;
+        }>;
+      }>(
         `/api/v1/desktop/projects/${activeId}/review/bulk`,
         { method: "POST", body: JSON.stringify(payload) },
       );
       await loadReviews();
-      pushAssistant(`✅ 批量评审完成：创建 ${r.created} 条，更新 ${r.updated} 条。`);
+      if (r.touched && r.touched.length > 0) {
+        setLastBulk({ touched: r.touched, label, ts: Date.now() });
+      }
+      pushAssistant(
+        `✅ 批量评审完成：创建 ${r.created} 条，更新 ${r.updated} 条。` +
+          (r.touched?.length ? " 可点击「撤销上一批」回退。" : ""),
+      );
     } catch (e) {
       pushAssistant(`批量评审失败: ${(e as Error).message}`);
+    }
+  };
+
+  const undoLastBulk = async () => {
+    if (!lastBulk || !activeId) return;
+    const snapshot = lastBulk;
+    setLastBulk(null);
+    try {
+      await apiFetch(
+        `/api/v1/desktop/projects/${activeId}/review/bulk/undo`,
+        { method: "POST", body: JSON.stringify({ touched: snapshot.touched }) },
+      );
+      await loadReviews();
+      pushAssistant(`↶ 已撤销「${snapshot.label}」的上一批批量评审。`);
+    } catch (e) {
+      pushAssistant(`撤销批量评审失败: ${(e as Error).message}`);
+      // 撤销失败时恢复入口，允许重试
+      setLastBulk(snapshot);
     }
   };
 
@@ -768,6 +840,22 @@ export default function DesktopWorkspacePage() {
   useEffect(() => {
     if (activeId) loadReviews();
   }, [activeId, loadReviews]);
+
+  // 撤销入口：窗口结束后自动隐藏；每秒刷新节拍以更新倒计时显示。
+  useEffect(() => {
+    if (!lastBulk) return;
+    const remaining = lastBulk.ts + BULK_UNDO_WINDOW_MS - Date.now();
+    if (remaining <= 0) {
+      setLastBulk(null);
+      return;
+    }
+    const expire = window.setTimeout(() => setLastBulk(null), remaining);
+    const tick = window.setInterval(() => setUndoTick((n) => n + 1), 1000);
+    return () => {
+      window.clearTimeout(expire);
+      window.clearInterval(tick);
+    };
+  }, [lastBulk]);
 
   // 产物树评审标记：每个文件取最新一条评审结果，映射成状态色。
   const reviewTones = useMemo(() => reviewToneByArtifact(reviews), [reviews]);
@@ -2351,6 +2439,14 @@ export default function DesktopWorkspacePage() {
                     className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border border-[#10b981]/30 text-[#6ee7b7] hover:bg-[#10b981]/15">
                     ✅ 全过全部
                   </button>
+                  {lastBulk && (
+                    <button
+                      onClick={() => void undoLastBulk()}
+                      data-testid="bulk-undo-button"
+                      className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border border-[#f59e0b]/40 text-[#fbbf24] bg-[#f59e0b]/10 hover:bg-[#f59e0b]/20 animate-pulse">
+                      ↶ 撤销上一批 ({Math.max(0, Math.ceil((lastBulk.ts + BULK_UNDO_WINDOW_MS - Date.now()) / 1000))}s)
+                    </button>
+                  )}
                   <button
                     onClick={exportReviews}
                     className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border border-[#64748b]/40 text-[#94a3b8] hover:bg-[#1e293b] ml-auto">
@@ -2518,6 +2614,15 @@ export default function DesktopWorkspacePage() {
         onOpenChange={setShowReviews}
         projectId={activeId}
         initialStatusFilter={reviewInitialFilter}
+      />
+
+      {/* ── 批量评审二次确认（防误触一键全过/退回） ────────────────────── */}
+      <BulkReviewConfirmDialog
+        open={!!bulkConfirm}
+        onOpenChange={(next) => !next && setBulkConfirm(null)}
+        scopeLabel={bulkConfirm?.label ?? ""}
+        status={bulkConfirm?.status ?? "approved"}
+        onConfirm={() => void executeBulk()}
       />
 
       {/* ── 用户区 Dialog（与 dashboard 共用） ────────────────────────── */}
