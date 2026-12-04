@@ -852,7 +852,7 @@ class TestMainDispatchTails:
                 mc.assert_called_once()
 
     def test_ui_dispatch(self, main_module):
-        with patch("yuleosh.ui.server.main") as mc:
+        with patch("yuleosh.ui.http_app.main") as mc:
             with patch.object(sys, "argv", ["yuleosh", "ui"]):
                 main_module.main()
                 mc.assert_called_once()

@@ -33,6 +33,7 @@ class ServerManager extends EventEmitter {
     this.port = options.port || DEFAULT_PORT;
     this.pythonCmd = options.pythonCmd || 'python3';
     this.backendDir = options.backendDir || this._resolveBackendDir();
+    this.frontendDir = options.frontendDir || this._resolveFrontendDir();
     this.process = null;
     this.logger = options.logger || null;
     this._healthTimer = null;
@@ -165,6 +166,51 @@ class ServerManager extends EventEmitter {
   }
 
   /**
+   * 解析前端静态导出目录，交给后端同源提供（不再由 Electron 另起静态服务）。
+   *
+   * 开发模式: 仓库内 frontend/out
+   * 生产模式: resources/frontend-out（electron-builder extraResources）
+   *
+   * @returns {string}
+   */
+  _resolveFrontendDir() {
+    const isDev = process.env.ELECTRON_DEV === 'true';
+    let packaged = false;
+    try {
+      const { app } = require('electron');
+      packaged = Boolean(app && app.isPackaged);
+    } catch {
+      // 普通 Node（jest/脚本）下没有 electron 模块
+    }
+    if (!isDev && packaged && process.resourcesPath) {
+      return path.join(process.resourcesPath, 'frontend-out');
+    }
+    return path.resolve(__dirname, '..', 'frontend', 'out');
+  }
+
+  /**
+   * 构造后端子进程环境变量。start() 与 _restart() 共用，避免两套漂移。
+   *
+   * @returns {NodeJS.ProcessEnv}
+   */
+  _buildEnv() {
+    const env = {
+      ...process.env,
+      OSH_PORT: String(this.port),
+      PYTHONUNBUFFERED: '1',
+      OSH_HOME: this._resolveOshHome(),
+      YULEOSH_AUTH_DISABLED: '1',
+      YULEOSH_DESKTOP_MODE: '1',
+    };
+    // 仅当导出目录真实存在时才覆盖——否则让后端按自身规则探测，
+    // 避免开发机未构建前端时把明确的“目录缺失”变成静默 500。
+    if (this.frontendDir && fs.existsSync(this.frontendDir)) {
+      env.YULEOSH_FRONTEND_DIR = this.frontendDir;
+    }
+    return env;
+  }
+
+  /**
    * 解析后端启动命令。
    *
    * 优先级：
@@ -212,17 +258,9 @@ class ServerManager extends EventEmitter {
 
     const oshHome = this._resolveOshHome();
 
-    // Desktop local mode: disable multi-tenant auth (the desktop app is a
-    // single-user local tool) and enable the desktop workspace API. The
-    // web SaaS stack keeps auth enabled when running outside the desktop.
-    const env = {
-      ...process.env,
-      OSH_PORT: String(this.port),
-      PYTHONUNBUFFERED: '1',
-      OSH_HOME: oshHome,
-      YULEOSH_AUTH_DISABLED: '1',
-      YULEOSH_DESKTOP_MODE: '1',
-    };
+    // Desktop local mode env (auth disabled, desktop API enabled) — shared
+    // with _restart() via _buildEnv(), including YULEOSH_FRONTEND_DIR.
+    const env = this._buildEnv();
 
     console.log(`[ServerManager] Starting Python backend...`);
     console.log(`[ServerManager]   Command: ${command} ${args.join(' ')}`);
@@ -465,19 +503,9 @@ class ServerManager extends EventEmitter {
    */
   async _restart() {
     this._startupFailed = false;
-    const oshHome = this._resolveOshHome();
 
-    // Desktop local mode: disable multi-tenant auth (the desktop app is a
-    // single-user local tool) and enable the desktop workspace API. The
-    // web SaaS stack keeps auth enabled when running outside the desktop.
-    const env = {
-      ...process.env,
-      OSH_PORT: String(this.port),
-      PYTHONUNBUFFERED: '1',
-      OSH_HOME: oshHome,
-      YULEOSH_AUTH_DISABLED: '1',
-      YULEOSH_DESKTOP_MODE: '1',
-    };
+    // Desktop local mode env, shared with start() via _buildEnv().
+    const env = this._buildEnv();
 
     const { command, args } = this._resolveCommand();
 

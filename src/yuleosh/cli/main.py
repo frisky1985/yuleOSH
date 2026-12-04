@@ -619,7 +619,12 @@ def _build_parser() -> argparse.ArgumentParser:
     build_loop_subparser(sub)
 
     # ui
-    sub.add_parser("ui", help="Start the web dashboard")
+    p_ui = sub.add_parser("ui", help="Start the web dashboard")
+    p_ui.add_argument("--host", default=None, help="Bind host (default: 127.0.0.1)")
+    p_ui.add_argument("--port", type=int, default=None, help="Bind port (default: 8080)")
+    p_ui.add_argument("--frontend", default=None, help="Static UI export directory")
+    p_ui.add_argument("--open", dest="open_browser", action="store_true",
+                      help="Open the UI in the default browser after startup")
 
     return parser
 
@@ -1085,8 +1090,13 @@ def main():
             sys.exit(1)
 
     elif args.command == "ui":
-        from yuleosh.ui.server import main as ui_main
-        ui_main()
+        from yuleosh.ui.launcher import run as ui_run
+        ui_run(
+            host=getattr(args, "host", None),
+            port=getattr(args, "port", None),
+            frontend=getattr(args, "frontend", None),
+            open_browser=getattr(args, "open_browser", False),
+        )
 
     elif args.command in ("consistency", "baseline"):
         # consistency / baseline 子命令通过 set_defaults(func=...) 绑定处理函数

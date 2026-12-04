@@ -137,16 +137,12 @@ describe('AC-1.x — 窗口管理', () => {
     expect(opts.webPreferences.nodeIntegration).toBe(false);
   });
 
-  test('AC-1.3.1: 前端构建目录存在或给出明确构建提示', async () => {
-    const desktopDir = path.resolve(__dirname, '..');
-    const expectedOutDir = path.resolve(desktopDir, '..', 'frontend', 'out');
-    const fs = require('fs');
-    if (fs.existsSync(expectedOutDir)) {
-      expect(fs.existsSync(path.join(expectedOutDir, 'index.html'))).toBe(true);
-      return;
-    }
-    // 仓库源码目录通常不含构建产物：应 fail-fast 并提示构建命令
-    await expect(main.startLocalFileServer()).rejects.toThrow('Frontend build not found');
+  test('AC-1.3.1: 前端导出目录由 ServerManager 统一解析', () => {
+    const ServerManager = require('../server-manager');
+    const sm = new ServerManager();
+    expect(sm.frontendDir).toBe(
+      path.resolve(__dirname, '..', '..', 'frontend', 'out'),
+    );
   });
 });
 
@@ -368,13 +364,6 @@ describe('AC-2.5 — 渲染进程恢复与安全响应头', () => {
       'deep-link',
       'yuleosh://open?project=p1&file=code/a.c&line=3',
     );
-  });
-
-  test('静态资源带安全响应头，HTML 额外带 CSP', () => {
-    expect(main.SECURITY_HEADERS['X-Content-Type-Options']).toBe('nosniff');
-    expect(main.SECURITY_HEADERS['X-Frame-Options']).toBe('DENY');
-    expect(main.HTML_CSP).toContain("default-src 'self'");
-    expect(main.HTML_CSP).toContain("frame-ancestors 'none'");
   });
 });
 

@@ -6,18 +6,17 @@
  * 职责:
  *   - Electron 应用生命周期管理
  *   - BrowserWindow 创建/管理
- *   - 内嵌静态文件服务器 (生产模式)
  *   - 应用菜单
  *   - IPC 通信
  *   - 协调 ServerManager + TrayManager
+ *
+ * 静态 UI 与 /api 由 Python 后端同源提供（共用 launcher），主进程不再
+ * 启动 Node 静态文件服务器 —— Electron 只是可选外壳。
  */
 
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session, Notification } = require('electron');
 const path = require('path');
-const http = require('http');
 const fs = require('fs');
-const url = require('url');
-const { pathToFileURL } = url;
 
 const ServerManager = require('./server-manager');
 const TrayManager = require('./tray');
@@ -31,14 +30,6 @@ const DEV_MODE = process.env.ELECTRON_DEV === 'true';
 const IS_TEST = process.env.NODE_ENV === 'test';
 const DEV_SERVER_PORT = 3000;
 const BACKEND_PORT = 18788;
-const LOCAL_SERVER_PORT = 18789; // 用于生产模式静态文件服务
-
-// 打包后前端静态资源位于 resources/frontend-out (见 electron-builder.yml
-// extraResources)；未打包时使用仓库内 frontend/out。
-const FRONTEND_OUT_DIR = app && app.isPackaged
-  ? path.join(process.resourcesPath, 'frontend-out')
-  : path.resolve(__dirname, '..', 'frontend', 'out');
-const FRONTEND_FILE_URL = pathToFileURL(FRONTEND_OUT_DIR).href;
 
 // ─── 状态 ────────────────────────────────────────────
 
@@ -51,9 +42,6 @@ let serverManager = null;
 /** @type {import('./tray')|null} */
 let trayManager = null;
 
-/** @type {http.Server|null} */
-let localFileServer = null;
-
 /** 防止 before-quit 重复执行清理 */
 let shutdownStarted = false;
 
@@ -65,25 +53,6 @@ let appLogger = null;
 
 /** 渲染进程崩溃重载次数上限，避免崩溃循环 */
 let rendererCrashCount = 0;
-
-/** 静态资源安全响应头 */
-const SECURITY_HEADERS = {
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-  'X-Frame-Options': 'DENY',
-};
-
-/** HTML 页面 CSP：Next.js 静态导出包含内联 hydration 脚本，故保留 unsafe-inline */
-const HTML_CSP = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:*",
-  "frame-ancestors 'none'",
-  "base-uri 'self'",
-].join('; ');
 
 function logMain(level, message) {
   if (appLogger && typeof appLogger[level] === 'function') {
@@ -341,194 +310,6 @@ async function openCreateProject() {
   return result.filePath;
 }
 
-// ─── 静态文件服务器 (生产模式) ────────────────────────
-
-/**
- * 启动本地 HTTP 服务器，提供 frontend/out/ 静态文件
- * 处理 Next.js assetPrefix "/yuleOSH" 路径映射
- * @returns {Promise<number>} 服务器端口号
- */
-function startLocalFileServer() {
-  return new Promise((resolve, reject) => {
-    // 检查前端构建目录是否存在
-    if (!fs.existsSync(FRONTEND_OUT_DIR)) {
-      reject(new Error(
-        `Frontend build not found at ${FRONTEND_OUT_DIR}\n` +
-        `Run 'cd frontend && npm run build' first`
-      ));
-      return;
-    }
-
-    const server = http.createServer((req, res) => {
-      const parsedUrl = url.parse(req.url, true);
-      let filePath = parsedUrl.pathname;
-
-      // Proxy /api/* and /api/v1/* to the Python backend (port 18788).
-      // The desktop UI uses relative API paths (apiFetch), so the static
-      // server must forward them to the backend instead of trying to serve
-      // them as files.
-      if (filePath.startsWith('/api/')) {
-        const proxyPort = serverManager ? serverManager.port : BACKEND_PORT;
-        const proxyReq = http.request({
-          host: '127.0.0.1',
-          port: proxyPort,
-          path: req.url,
-          method: req.method,
-          headers: req.headers,
-        }, (proxyRes) => {
-          res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
-          proxyRes.pipe(res);
-        });
-        proxyReq.on('error', () => {
-          res.writeHead(502, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Backend unreachable' }));
-        });
-        req.pipe(proxyReq);
-        return;
-      }
-
-      // 处理 assetPrefix: 将 /yuleOSH/* → 去掉前缀
-      if (filePath.startsWith('/yuleOSH/')) {
-        filePath = filePath.slice('/yuleOSH'.length);
-      }
-
-      // 默认首页
-      if (filePath === '/' || filePath === '') {
-        filePath = '/index.html';
-      }
-
-      // ── Path traversal protection ────────────────────────────────────
-      // Resolve the full path and verify it stays within FRONTEND_OUT_DIR.
-      const fullPath = path.resolve(path.join(FRONTEND_OUT_DIR, filePath));
-      if (!fullPath.startsWith(path.resolve(FRONTEND_OUT_DIR))) {
-        res.writeHead(403, { 'Content-Type': 'text/plain' });
-        res.end('Forbidden');
-        return;
-      }
-
-      // 检查文件是否存在
-      fs.stat(fullPath, (err, stats) => {
-        if (err || !stats.isFile()) {
-          // If it's a directory, try serving its index.html (Next.js static
-          // export generates /desktop/index.html, /dashboard/index.html, etc.)
-          if (!err && stats.isDirectory()) {
-            const dirIndex = path.join(fullPath, 'index.html');
-            const resolvedDirIndex = path.resolve(dirIndex);
-            if (resolvedDirIndex.startsWith(path.resolve(FRONTEND_OUT_DIR)) && fs.existsSync(dirIndex)) {
-              serveFile(res, resolvedDirIndex);
-              return;
-            }
-          }
-          // SPA fallback: 对 HTML 路由, 返回 index.html
-          if (!filePath.includes('.')) {
-            const indexPath = path.join(FRONTEND_OUT_DIR, 'index.html');
-            // Also protect SPA fallback path
-            const resolvedIndex = path.resolve(indexPath);
-            if (!resolvedIndex.startsWith(path.resolve(FRONTEND_OUT_DIR))) {
-              res.writeHead(403, { 'Content-Type': 'text/plain' });
-              res.end('Forbidden');
-              return;
-            }
-            serveFile(res, resolvedIndex);
-          } else {
-            res.writeHead(404, { 'Content-Type': 'text/plain' });
-            res.end('Not Found');
-          }
-          return;
-        }
-
-        serveFile(res, fullPath);
-      });
-    });
-
-    server.on('error', (err) => {
-      if (ended) return;
-      if (err.code === 'EADDRINUSE' && port < LOCAL_SERVER_PORT + 10) {
-        port += 1;
-        console.warn(`[FileServer] Port in use, trying ${port}`);
-        server.listen(port);
-      } else {
-        ended = true;
-        reject(err);
-      }
-    });
-
-    server.on('listening', () => {
-      if (ended) return;
-      ended = true;
-      const addr = server.address();
-      localFileServer = server;
-      console.log(`[FileServer] Serving frontend on http://localhost:${addr.port}`);
-      resolve(addr.port);
-    });
-
-    let port = LOCAL_SERVER_PORT;
-    let ended = false;
-    server.listen(port);
-  });
-}
-
-/**
- * 关闭本地静态文件服务器（退出流程与测试共用）
- * @returns {Promise<void>}
- */
-function stopLocalFileServer() {
-  return new Promise((resolve) => {
-    if (!localFileServer) {
-      resolve();
-      return;
-    }
-    localFileServer.close(() => {
-      localFileServer = null;
-      resolve();
-    });
-  });
-}
-
-/**
- * 发送文件内容
- */
-function serveFile(res, fullPath) {
-  const ext = path.extname(fullPath).toLowerCase();
-  const mimeTypes = {
-    '.html': 'text/html; charset=utf-8',
-    '.js': 'application/javascript; charset=utf-8',
-    '.css': 'text/css; charset=utf-8',
-    '.json': 'application/json; charset=utf-8',
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.svg': 'image/svg+xml',
-    '.ico': 'image/x-icon',
-    '.woff': 'font/woff',
-    '.woff2': 'font/woff2',
-    '.ttf': 'font/ttf',
-    '.txt': 'text/plain; charset=utf-8',
-    '.map': 'application/json',
-  };
-
-  const contentType = mimeTypes[ext] || 'application/octet-stream';
-
-  fs.readFile(fullPath, (err, data) => {
-    if (err) {
-      res.writeHead(500, { 'Content-Type': 'text/plain' });
-      res.end('Internal Server Error');
-      return;
-    }
-    const headers = {
-      ...SECURITY_HEADERS,
-      'Content-Type': contentType,
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'max-age=31536000',
-    };
-    if (ext === '.html') {
-      headers['Content-Security-Policy'] = HTML_CSP;
-    }
-    res.writeHead(200, headers);
-    res.end(data);
-  });
-}
-
 // ─── 创建窗口 ────────────────────────────────────────
 
 // 窗口位置/尺寸持久化：记住上次退出时的大小，避免每次启动都重置为 1280x860。
@@ -640,9 +421,7 @@ async function createWindow() {
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     const currentUrl = mainWindow.webContents.getURL();
     const isLocalhost = /^http:\/\/(localhost|127\.0\.0\.1):\d+(\/|$)/.test(targetUrl);
-    const isLocal = targetUrl === currentUrl
-      || targetUrl.startsWith(FRONTEND_FILE_URL)
-      || isLocalhost;
+    const isLocal = targetUrl === currentUrl || isLocalhost;
     if (!isLocal) {
       event.preventDefault();
       if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
@@ -727,18 +506,12 @@ async function loadFrontend() {
     console.log(`[Main] Make sure to run 'cd frontend && npm run dev' first`);
     await mainWindow.loadURL(devUrl);
   } else {
-    // 生产模式: 加载本地静态文件服务器的桌面工作台
-    try {
-      const port = await startLocalFileServer();
-      const url = `http://localhost:${port}/desktop`;
-      console.log(`[Main] PROD mode — loading from ${url}`);
-      await mainWindow.loadURL(url);
-    } catch (err) {
-      console.error(`[Main] Failed to start file server: ${err.message}`);
-      // 显示错误页面
-      showErrorPage(err.message);
-      throw err;
-    }
+    // 生产模式: Python 后端同源提供 /yuleOSH/* 静态 UI 与 /api/*。
+    // 不再由主进程另起静态文件服务器 + 反代，两套实现已收敛为一套。
+    const port = serverManager ? serverManager.port : BACKEND_PORT;
+    const url = `http://127.0.0.1:${port}/yuleOSH/desktop/`;
+    console.log(`[Main] PROD mode — loading from ${url}`);
+    await mainWindow.loadURL(url);
   }
 }
 
@@ -1282,15 +1055,7 @@ app.on('before-quit', async (event) => {
     trayManager.destroy();
   }
 
-  // 3. 关闭静态文件服务器
-  if (localFileServer) {
-    await new Promise((resolve) => {
-      localFileServer.close(resolve);
-    });
-    console.log('[Main] File server stopped');
-  }
-
-  // 4. 退出应用
+  // 3. 退出应用
   app.exit(0);
 });
 
@@ -1303,11 +1068,6 @@ module.exports = {
   buildAppMenu,
   openProjectDialog,
   openCreateProject,
-  startLocalFileServer,
-  stopLocalFileServer,
-  SECURITY_HEADERS,
-  HTML_CSP,
-  FRONTEND_OUT_DIR,
   extractDeepLink,
   handleDeepLink,
 };

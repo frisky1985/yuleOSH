@@ -31,9 +31,20 @@ _ASSET_PREFIXES = ("yuleOSH/",)
 def _static_export_dir() -> Optional[Path]:
     """Locate the Next.js export dir (frontend/out/), or None when absent.
 
+    ``YULEOSH_FRONTEND_DIR`` is the single override used by the desktop shell
+    (packaged UI lives in ``resources/frontend-out``) and by the shared
+    launcher (``--frontend``).  When it is set but missing we return None
+    instead of silently serving a different checkout — a stale path is a
+    deployment error and should surface as "Static files not found".
+
     TD-004: OSH_HOME / _REPO_ROOT are read lazily via the server module so
     ``mock.patch("yuleosh.ui.server.OSH_HOME", ...)`` keeps working.
     """
+    override = os.environ.get("YULEOSH_FRONTEND_DIR")
+    if override:
+        override_dir = Path(override).expanduser()
+        return override_dir if override_dir.is_dir() else None
+
     from yuleosh.ui import server as _server
     OSH_HOME = _server.OSH_HOME
     _REPO_ROOT = _server._REPO_ROOT
