@@ -18,6 +18,15 @@ from pathlib import Path
 from yuleosh.desktop import workspace
 
 
+# Provider → env vars consumed by the LLM provider implementations.
+_LLM_KEY_ENVS: dict[str, tuple] = {
+    "deepseek": ("DEEPSEEK_API_KEY", "LLM_API_KEY"),
+    "openai": ("OPENAI_API_KEY", "LLM_API_KEY"),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+    "mock": (),
+}
+
+
 def _json(data: dict, status: int = 200):
     return data, status
 
