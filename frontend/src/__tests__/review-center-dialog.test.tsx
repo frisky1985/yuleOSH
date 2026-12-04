@@ -306,6 +306,31 @@ describe("ReviewCenterDialog", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("逐文件签批并提示产物变更需重签", async () => {
+    fetchMock
+      .mockReturnValueOnce(jsonResponse(LIST_BODY))
+      .mockReturnValueOnce(jsonResponse({ review: { id: "r3" } }, 201))
+      .mockReturnValueOnce(jsonResponse(LIST_BODY));
+    renderDialog();
+    await screen.findByTestId("review-row-tests/test_main.c");
+
+    expect(screen.getByTestId("review-resign-banner")).toHaveTextContent("需重新签批");
+    // 已签且签名有效 → 不显示签批按钮；变更失效 → 显示重签
+    expect(screen.queryByTestId("review-sign-code/main.c")).toBeNull();
+    expect(screen.getByTestId("review-sign-tests/test_main.c")).toHaveTextContent("重签");
+
+    fireEvent.click(screen.getByTestId("review-sign-tests/test_main.c"));
+
+    expect(await screen.findByTestId("review-notice")).toHaveTextContent("已签批");
+    const call = callMatching(
+      (path, init) => path.endsWith("/review") && init?.method === "POST",
+    )!;
+    expect(JSON.parse((call[1] as RequestInit).body as string)).toMatchObject({
+      artifact: "tests/test_main.c",
+      status: "approved",
+    });
+  });
+
   it("当前角色无签批权限时禁用批量签批", async () => {
     fetchMock.mockReturnValueOnce(
       jsonResponse({
