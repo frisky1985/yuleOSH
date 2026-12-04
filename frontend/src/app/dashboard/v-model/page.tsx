@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/card";
 import { VModelDiagram } from "@/components/dashboard/v-model-diagram";
 import type { ASPICEStatusResponse, OverviewResponse } from "@/lib/api";
+import { type PipelineStep } from "@/lib/pipeline-steps";
 
 // ─── Status helpers ──────────────────────────────────────────────────────
 
@@ -77,6 +78,9 @@ export default function VModelPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Pipeline 步骤定义（同一份元数据），用于详情面板的过程域↔步骤追溯；
+  // 拉取失败不影响页面主体，仅详情面板不显示映射。
+  const [pipelineSteps, setPipelineSteps] = useState<PipelineStep[]>([]);
 
   const fetchData = useCallback(async () => {
     await Promise.all([
@@ -105,7 +109,24 @@ export default function VModelPage() {
     void fetchData();
   }, [fetchData]);
 
+  // 单独拉取步骤定义，失败时静默降级（不阻塞主面板）
+  useEffect(() => {
+    apiFetch<{ steps?: PipelineStep[] }>("/api/v1/pipeline/steps")
+      .then((d) => setPipelineSteps(Array.isArray(d?.steps) ? d.steps : []))
+      .catch(() => setPipelineSteps([]));
+  }, []);
+
   const selectedInfo = selected ? NODE_INFO[selected] : null;
+  const selectedFamily = selected?.split(".")[0] ?? "";
+  // 所选节点 → Pipeline 步骤映射：优先精确匹配 aspice_process（如 SWE.1），
+  // 否则按过程族匹配宽泛标注（如 SYS.x → aspice_process "SYS"）。
+  const mappedSteps = selected
+    ? pipelineSteps.filter(
+        (s) =>
+          s.aspice_process === selected ||
+          (!!selectedFamily && s.aspice_process === selectedFamily),
+      )
+    : [];
   const selectedStatus = selected && aspice?.families
     ? aspice.families[selected.split(".")[0]]?.status
     : undefined;
@@ -139,12 +160,21 @@ export default function VModelPage() {
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <Card className="border-[#1e293b] bg-[#111827]">
             <CardHeader className="pb-1 pt-3 px-4">
-              <CardDescription className="text-xs">合规总分</CardDescription>
+              <CardDescription className="text-xs">工程证据健康度</CardDescription>
             </CardHeader>
             <CardContent className="pt-0 px-4 pb-3">
-              <div className="text-2xl font-bold" style={{ color: dimensionColor(overview.compliance_score >= 80 ? "good" : overview.compliance_score >= 60 ? "warning" : "critical") }}>
-                {overview.compliance_score.toFixed(1)}
-              </div>
+              {(() => {
+                const score = overview.compliance_score;
+                const known = typeof score === "number" && Number.isFinite(score);
+                const color = known
+                  ? dimensionColor(score >= 80 ? "good" : score >= 60 ? "warning" : "critical")
+                  : "#64748b";
+                return (
+                  <div className="text-2xl font-bold" style={{ color }}>
+                    {known ? score.toFixed(1) : "未知"}
+                  </div>
+                );
+              })()}
             </CardContent>
           </Card>
           {overview.dimensions.map((dim) => (
@@ -174,6 +204,10 @@ export default function VModelPage() {
           ))}
         </div>
       )}
+
+      <p className="text-[11px] text-[#64748b] -mt-2">
+        工程证据健康度为内部审核准备度参考，不构成 ASPICE 能力等级或正式评估结论。
+      </p>
 
       {/* Main content: V-diagram + detail panel */}
       <div className="grid lg:grid-cols-3 gap-6">
@@ -244,6 +278,42 @@ export default function VModelPage() {
                       </li>
                     ))}
                   </ul>
+                </div>
+
+                {/* Pipeline 证据步骤：所选 ASPICE 过程域映射到的 Pipeline 步骤（同一份 step 元数据） */}
+                <div>
+                  <div className="text-xs font-bold text-[#94a3b8] mb-2">
+                    Pipeline 证据步骤
+                    <span className="ml-1 font-normal text-[#64748b]">({mappedSteps.length})</span>
+                  </div>
+                  {mappedSteps.length === 0 ? (
+                    <div className="text-xs text-[#64748b]">本过程域暂无直接映射的 Pipeline 步骤</div>
+                  ) : (
+                    <ul className="space-y-1">
+                      {[...mappedSteps]
+                        .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+                        .map((s) => (
+                          <li key={s.key} className="text-xs text-[#cbd5e1] flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#722ed1] shrink-0" />
+                            <span className="font-mono text-[10px] text-[#64748b] shrink-0">{s.key}</span>
+                            <span className="truncate flex-1">{s.name}</span>
+                            {s.gate && (
+                              <span className="text-[10px] text-[#94a3b8] border border-[#334155] rounded px-1 py-0.5 shrink-0">
+                                {s.gate}
+                              </span>
+                            )}
+                            {s.is_custom && (
+                              <span className="text-[10px] text-[#f59e0b] border border-[#f59e0b]/40 rounded px-1 py-0.5 shrink-0">
+                                自定义
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                    </ul>
+                  )}
+                  <div className="text-[10px] text-[#475569] mt-1.5">
+                    映射基于步骤所属门禁的 ASPICE 过程域标注，仅作追溯参考，不代表 BP 达标。
+                  </div>
                 </div>
 
                 {/* Family dimensions if available */}

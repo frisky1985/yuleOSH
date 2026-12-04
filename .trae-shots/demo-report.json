@@ -1,0 +1,43 @@
+{
+  "demo_running": {
+    "clicked": true,
+    "console_errors": [],
+    "step_count_text": null,
+    "shows_progress": true,
+    "phase_headers": [
+      {
+        "name": "系统层",
+        "count": 1
+      },
+      {
+        "name": "需求与架构",
+        "count": 1
+      },
+      {
+        "name": "实现与方案评审",
+        "count": 1
+      },
+      {
+        "name": "测试规划与单元验证",
+        "count": 1
+      },
+      {
+        "name": "集成与安全门禁",
+        "count": 1
+      },
+      {
+        "name": "合格性与确认",
+        "count": 1
+      },
+      {
+        "name": "管理与专项工程",
+        "count": 1
+      },
+      {
+        "name": "支持过程与发布",
+        "count": 1
+      }
+    ],
+    "body_head": "yuleOSH Pipeline Demo\n\nAI 驱动的嵌入式开发全流程 — 从需求到证据包，104 步一键自动化\n\n3/104 步骤完成\n⏳ 运行中...\n系统层\n6 步\n📌\n#1\n系统需求获取 (SYS.1)\n(小明)\n✅\n📌\n#2\n系统架构设计 (SYS.2)\n(Claude)\n✅\n📌\n#3\n系统验证规划 (SYS.3)\n(小克)\n✅\n📌\n#4\n系统集成测试规划 (SYS.4)\n(小克)\n📌\n#5\n系统确认 (SYS.5)\n(小明)\n⏸️\n📌\n#6\n系统需求/架构评审 (确定性门禁)\n(小克)\n⏸️\n需求与架构\n6 步\n📋\n#7\nOpenSpec 合规检查\n(小明)\n⏸️\n🤖\n#8\nS.U.P.E.R 启动分析\n(小明)\n⏸️\n📄\n#9\n产品需求分析\n(Hermes)\n⏸️\n👁️\n#10\nPRD 质量审查\n(小马)\n⏸️\n🏗️\n#11\n架构设计\n(Claude"
+  }
+}

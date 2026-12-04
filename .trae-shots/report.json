@@ -1,0 +1,96 @@
+{
+  "pipeline": {
+    "url": "http://127.0.0.1:8080/dashboard/pipeline/",
+    "console_errors": [
+      "Failed to load resource: the server responded with a status of 501 (Unsupported method ('HEAD'))"
+    ],
+    "phase_headers": [
+      {
+        "name": "系统层",
+        "count": 1
+      },
+      {
+        "name": "需求与架构",
+        "count": 1
+      },
+      {
+        "name": "实现与方案评审",
+        "count": 1
+      },
+      {
+        "name": "测试规划与单元验证",
+        "count": 1
+      },
+      {
+        "name": "集成与安全门禁",
+        "count": 1
+      },
+      {
+        "name": "合格性与确认",
+        "count": 1
+      },
+      {
+        "name": "管理与专项工程",
+        "count": 1
+      },
+      {
+        "name": "支持过程与发布",
+        "count": 1
+      }
+    ],
+    "has_run_board": false
+  },
+  "demo": {
+    "console_errors": [
+      "steps-timeout"
+    ],
+    "phase_headers": [
+      {
+        "name": "系统层",
+        "count": 0
+      },
+      {
+        "name": "需求与架构",
+        "count": 0
+      },
+      {
+        "name": "实现与方案评审",
+        "count": 0
+      },
+      {
+        "name": "测试规划与单元验证",
+        "count": 0
+      },
+      {
+        "name": "集成与安全门禁",
+        "count": 0
+      },
+      {
+        "name": "合格性与确认",
+        "count": 0
+      },
+      {
+        "name": "管理与专项工程",
+        "count": 0
+      },
+      {
+        "name": "支持过程与发布",
+        "count": 0
+      }
+    ],
+    "shows_load_error": false
+  },
+  "vmodel": {
+    "clicked": true,
+    "console_errors": [
+      "Failed to load resource: the server responded with a status of 501 (Unsupported method ('HEAD'))"
+    ],
+    "has_health_label": true,
+    "has_score_725": true,
+    "has_disclaimer": true,
+    "has_pipeline_steps_section": true,
+    "has_trace_note": true,
+    "has_custom_badge": false,
+    "body_head": "yuleOSH\n概览\n合规与交付\n工程执行\n管理\nL\nlocal-dev\n决策视角\nASPICE V-Model\n\nV 模型全流程可视化 — 需求 → 开发 → 测试验证闭环\n\n刷新数据\n工程证据健康度\n72.5\n覆盖率\n78\n20%\n测试通过率\n92\n20%\nMISRA 合规\n85\n20%\n可追溯性\n60\n20%\n\n工程证据健康度为内部审核准备度参考，不构成 ASPICE 能力等级或正式评估结论。\n\nV 模型流程图\n点击节点查看详细状态 · 虚线箭头表示验证追溯关系\n追溯\n追溯\n追溯\n追溯\n追溯\nG0\nG1\nG3\nG5\nG7\nG10\nSYS.1\n需求获取\nSYS.2\n系统需求\nSystem Requirements Analysis\nSYS.3\n系统架构\nSystem Architectural Design\nSWE.1\n软件需求\nSoftware Requirements Analysis\nSWE.2\n软件架构\nSoftware Architectural Design\nSWE.3\n详细设计\nSoftware Detailed Design\nSWE.4\n单元测试\nSoftware "
+  }
+}

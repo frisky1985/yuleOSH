@@ -1,15 +1,12 @@
 'use client';
 
-import { useReducer, useEffect, useCallback } from 'react';
+import { useReducer, useEffect, useCallback, useState } from 'react';
+import { groupByPhase, type PipelineStep } from '@/lib/pipeline-steps';
 
 /* ─── Types ─── */
 
-interface StepDef {
-  index: number;
-  key: string;
-  agent: string;
-  name: string;
-}
+// 步骤定义复用共享模块类型（含 phase/gate/aspice_process 元数据，用于阶段分组展示）
+type StepDef = PipelineStep;
 
 interface Step extends StepDef {
   status: 'pending' | 'running' | 'completed';
@@ -177,22 +174,21 @@ function reducer(state: State, action: Action): State {
 export default function DemoPage() {
   const [state, dispatch] = useReducer(reducer, undefined, initState);
   const { phase, steps } = state;
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   /* ── Fetch pipeline steps from backend ── */
   useEffect(() => {
     fetch('/api/v1/pipeline/steps')
       .then((r) => r.json())
       .then((data) => {
-        if (data.ok && data.data) {
+        if (data.ok && Array.isArray(data.data?.steps) && data.data.steps.length > 0) {
           dispatch({ type: 'SET_DEFS', stepDefs: data.data.steps });
+          setLoadError(null);
         } else {
-          // Fallback: use hardcoded list
-          dispatch({ type: 'SET_DEFS', stepDefs: FALLBACK_STEPS });
+          setLoadError('后端未返回可用的步骤定义');
         }
       })
-      .catch(() => {
-        dispatch({ type: 'SET_DEFS', stepDefs: FALLBACK_STEPS });
-      });
+      .catch(() => setLoadError('后端不可用，无法加载演示步骤'));
   }, []);
 
   /* ── Pipeline runner ── */
@@ -258,7 +254,15 @@ export default function DemoPage() {
 
         {phase === 'idle' && steps.length === 0 && (
           <div className="text-center py-10">
-            <div className="animate-pulse text-gray-500">加载步骤定义中...</div>
+            {loadError ? (
+              <div className="text-gray-400">
+                <div className="text-3xl mb-3">⚠️</div>
+                <div className="text-red-400 mb-2">{loadError}</div>
+                <div className="text-sm text-gray-500">启动后端服务后刷新页面即可加载真实步骤定义。</div>
+              </div>
+            ) : (
+              <div className="animate-pulse text-gray-500">加载步骤定义中...</div>
+            )}
           </div>
         )}
 
@@ -293,37 +297,50 @@ export default function DemoPage() {
               </span>
             </div>
 
-            <div className="space-y-2 mb-12">
-              {steps.map((step) => (
-                <div
-                  key={step.key}
-                  className={`rounded-xl border p-3 transition-all duration-500 ${
-                    step.status === 'completed'
-                      ? 'bg-green-900/20 border-green-700/50 text-green-300'
-                      : step.status === 'running'
-                      ? 'bg-blue-900/20 border-blue-500 text-blue-300'
-                      : 'bg-gray-800/30 border-gray-700/30 text-gray-500'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-xl">{getIcon(step.key)}</span>
-                    <div className="flex-1">
-                      <div className="font-medium text-sm flex items-center gap-2">
-                        <span className="text-gray-400">#{step.index}</span>
-                        <span>{step.name}</span>
-                        <span className="text-xs text-gray-500">({step.agent})</span>
+            <div className="space-y-5 mb-12">
+              {groupByPhase(steps).map((group) => (
+                <div key={group.id}>
+                  <div className="flex items-center gap-2 mb-2">
+                    <span className="text-xs font-semibold text-blue-300/80 uppercase tracking-wide">
+                      {group.name}
+                    </span>
+                    <span className="text-xs text-gray-600">{group.steps.length} 步</span>
+                    <div className="flex-1 h-px bg-gray-800" />
+                  </div>
+                  <div className="space-y-2">
+                    {group.steps.map((step) => (
+                      <div
+                        key={step.key}
+                        className={`rounded-xl border p-3 transition-all duration-500 ${
+                          step.status === 'completed'
+                            ? 'bg-green-900/20 border-green-700/50 text-green-300'
+                            : step.status === 'running'
+                            ? 'bg-blue-900/20 border-blue-500 text-blue-300'
+                            : 'bg-gray-800/30 border-gray-700/30 text-gray-500'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-xl">{getIcon(step.key)}</span>
+                          <div className="flex-1">
+                            <div className="font-medium text-sm flex items-center gap-2">
+                              <span className="text-gray-400">#{step.index}</span>
+                              <span>{step.name}</span>
+                              <span className="text-xs text-gray-500">({step.agent})</span>
+                            </div>
+                            {step.summary && (
+                              <div className="text-xs mt-1 opacity-70">{step.summary}</div>
+                            )}
+                          </div>
+                          <div className="text-right text-sm">
+                            {step.status === 'completed' && '✅'}
+                            {step.status === 'running' && (
+                              <span className="inline-block w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
+                            )}
+                            {step.status === 'pending' && '⏸️'}
+                          </div>
+                        </div>
                       </div>
-                      {step.summary && (
-                        <div className="text-xs mt-1 opacity-70">{step.summary}</div>
-                      )}
-                    </div>
-                    <div className="text-right text-sm">
-                      {step.status === 'completed' && '✅'}
-                      {step.status === 'running' && (
-                        <span className="inline-block w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
-                      )}
-                      {step.status === 'pending' && '⏸️'}
-                    </div>
+                    ))}
                   </div>
                 </div>
               ))}
@@ -374,35 +391,3 @@ function getIcon(stepKey: string): string {
   return STEP_ICONS[stepKey] || '📌';
 }
 
-/* ─── Fallback steps (used when backend unavailable) ─── */
-
-const FALLBACK_STEPS: StepDef[] = [
-  { index: 1,  key: 'spec-check',          agent: '小明', name: 'OpenSpec 合规检查' },
-  { index: 2,  key: 'super-analysis',      agent: '小明', name: 'S.U.P.E.R 启动分析' },
-  { index: 3,  key: 'prd',                 agent: 'Hermes', name: '产品需求分析' },
-  { index: 4,  key: 'prd-review',          agent: '小马', name: 'PRD 质量审查' },
-  { index: 5,  key: 'architecture',        agent: 'Claude', name: '架构设计' },
-  { index: 6,  key: 'arch-review',         agent: '小克', name: '架构审查' },
-  { index: 7,  key: 'development',         agent: 'Claude', name: '开发计划与代码实现' },
-  { index: 8,  key: 'devplan-review',      agent: '小克', name: '开发计划审查' },
-  { index: 9,  key: 'internal-code-review',agent: '小克', name: '代码实现预审' },
-  { index: 10, key: 'test-planning',       agent: 'Claude', name: '测试规划' },
-  { index: 11, key: 'self-test',           agent: 'Claude', name: '自测验证' },
-  { index: 12, key: 'self-test-review',    agent: '小克', name: '自测结果审查' },
-  { index: 13, key: 'c-unit-test',         agent: '小克', name: 'C 单元测试 (Unity)' },
-  { index: 14, key: 'integration-test',    agent: '小克', name: '接口集成测试' },
-  { index: 15, key: 'code-review',         agent: 'Hermes', name: '集成代码审查' },
-  { index: 16, key: 'misra-review',        agent: '小马', name: 'MISRA 合规审查' },
-  { index: 17, key: 'coverage-review',     agent: '小马', name: '测试覆盖审查' },
-  { index: 18, key: 'review-linker',       agent: '小克', name: '链接脚本审查' },
-  { index: 19, key: 'review-startup',      agent: '小克', name: '启动代码审查' },
-  { index: 20, key: 'review-rtos',         agent: '小克', name: 'RTOS 配置审查' },
-  { index: 21, key: 'review-memory',       agent: '小克', name: '内存安全审查' },
-  { index: 22, key: 'review-bsp',          agent: '小克', name: 'BSP 板级支持包验证' },
-  { index: 23, key: 'review-build',        agent: '小克', name: '编译输出验证' },
-  { index: 24, key: 'review-power',        agent: '小克', name: '低功耗审查' },
-  { index: 25, key: 'review-stack',        agent: '小克', name: '堆栈使用分析' },
-  { index: 26, key: 'review-mmio',         agent: '小克', name: 'MMIO 配置审查' },
-  { index: 27, key: 'test-qualification',  agent: '小明', name: '合格性测试' },
-  { index: 28, key: 'final-report',        agent: '小明', name: '最终报告' },
-];

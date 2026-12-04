@@ -15,6 +15,8 @@
 //    helpers below are memory-only (no persistence) and are kept only
 //    for import-surface compatibility; nothing writes them anymore.
 
+import type { PipelineStepsResponse } from "./pipeline-steps";
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -318,14 +320,8 @@ async function getPipelineStatus(): Promise<{ sessions: PipelineSession[]; count
 
 // ── Pipeline 运行控制（重跑 / 续跑 / 选中某几项 / 停止）──
 // projectDir 不传时后端自动用 OSH_HOME（当前项目根）。
-async function getPipelineSteps(): Promise<{
-  steps: { index: number; key: string; agent: string; name: string }[];
-  count: number;
-}> {
-  return request<{
-    steps: { index: number; key: string; agent: string; name: string }[];
-    count: number;
-  }>("/api/v1/pipeline/steps", { method: "GET" });
+async function getPipelineSteps(): Promise<PipelineStepsResponse> {
+  return request<PipelineStepsResponse>("/api/v1/pipeline/steps", { method: "GET" });
 }
 
 async function rerunPipeline(projectDir?: string): Promise<ApiEnvelope<Record<string, unknown>>> {

@@ -604,22 +604,15 @@ def _trigger_pipeline(body: dict) -> tuple[dict, int]:
 
 
 def _list_pipeline_steps() -> tuple[dict, int]:
-    """GET /api/v1/pipeline/steps — list all pipeline step definitions."""
-    from yuleosh.pipeline.step_handlers import PIPELINE_STEPS
+    """GET /api/v1/pipeline/steps — list all pipeline step definitions.
 
-    steps = []
-    for idx, (step_key, agent, name, _handler) in enumerate(PIPELINE_STEPS, start=1):
-        steps.append({
-            "index": idx,
-            "key": step_key,
-            "agent": agent,
-            "name": name,
-        })
+    Delegates to :func:`yuleosh.api.pipeline_steps.list_pipeline_steps` so
+    the enriched payload (gate/phase/aspice mapping) stays the single source
+    of truth across the live HTTP route and direct/test callers.
+    """
+    from yuleosh.api.pipeline_steps import list_pipeline_steps
 
-    return json_ok({
-        "steps": steps,
-        "count": len(steps),
-    })
+    return json_ok(list_pipeline_steps())
 
 
 def _list_pipelines() -> tuple[dict, int]:

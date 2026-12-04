@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/api-fetch";
+import { groupByPhase, phaseLookup, type PipelineStep } from "@/lib/pipeline-steps";
 
 import { marked } from "marked";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -206,12 +207,8 @@ interface CheckpointRun {
   started_at?: string;
 }
 
-interface PipelineStepDef {
-  index: number;
-  key: string;
-  agent: string;
-  name: string;
-}
+// 步骤定义：复用共享模块类型（含 phase/gate/aspice_process 元数据）
+type PipelineStepDef = PipelineStep;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -310,12 +307,22 @@ export default function PipelinePage() {
   const [mdPreviewError, setMdPreviewError] = useState<Record<string, string>>({});
 
   // ── Pipeline 运行控制（重跑 / 选中某几项 / 续跑 / 停止）──
-  const [steps, setSteps] = useState<{ index: number; key: string; agent: string; name: string }[]>([]);
+  const [steps, setSteps] = useState<PipelineStep[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [allChecked, setAllChecked] = useState(true);
   const [opRunning, setOpRunning] = useState(false);
   const [opMsg, setOpMsg] = useState("");
   const [stepPanelOpen, setStepPanelOpen] = useState(true);
+  // 阶段分组折叠态（运行控制步骤勾选区；默认全部展开）
+  const [collapsedPhases, setCollapsedPhases] = useState<Set<string>>(new Set());
+  const togglePhase = useCallback((phaseId: string) => {
+    setCollapsedPhases((prev) => {
+      const next = new Set(prev);
+      if (next.has(phaseId)) next.delete(phaseId);
+      else next.add(phaseId);
+      return next;
+    });
+  }, []);
 
   // ── 运行过程看板（轮询 checkpoint）──
   const [checkpoint, setCheckpoint] = useState<CheckpointSnapshot | null>(null);
@@ -944,29 +951,61 @@ export default function PipelinePage() {
                   全选
                 </label>
                 {steps.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                    {steps.map((s) => (
-                      <label
-                        key={s.key}
-                        className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
-                          pipelineRunning ? "cursor-not-allowed opacity-60" : "cursor-pointer"
-                        } ${
-                          selected.has(s.key)
-                            ? "border-[#722ed1]/50 bg-[#722ed1]/10 text-[#e2e8f0]"
-                            : "border-[#1e293b] bg-[#0a0e17] text-[#64748b]"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selected.has(s.key)}
-                          disabled={pipelineRunning}
-                          onChange={() => void toggleStep(s.key)}
-                          className="accent-[#722ed1] w-3.5 h-3.5 shrink-0"
-                        />
-                        <span className="font-mono text-[10px] opacity-60">{s.key}</span>
-                        <span className="truncate">{s.name}</span>
-                      </label>
-                    ))}
+                  <div className="space-y-1.5">
+                    {groupByPhase(steps).map((group) => {
+                      const collapsed = collapsedPhases.has(group.id);
+                      const selectedInGroup = group.steps.filter((s) => selected.has(s.key)).length;
+                      return (
+                        <div
+                          key={group.id}
+                          className="rounded-md border border-[#1e293b] bg-[#0a0e17]/40 overflow-hidden"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => togglePhase(group.id)}
+                            className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs hover:bg-[#1e293b]/40 transition-colors"
+                          >
+                            <span className="font-medium text-[#e2e8f0] flex items-center gap-1.5">
+                              {collapsed ? (
+                                <ChevronRight className="w-3 h-3 text-[#94a3b8]" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3 text-[#94a3b8]" />
+                              )}
+                              {group.name}
+                            </span>
+                            <span className="text-[#64748b] tabular-nums">
+                              {selectedInGroup}/{group.steps.length}
+                            </span>
+                          </button>
+                          {!collapsed && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 px-2 pb-2">
+                              {group.steps.map((s) => (
+                                <label
+                                  key={s.key}
+                                  className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
+                                    pipelineRunning ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+                                  } ${
+                                    selected.has(s.key)
+                                      ? "border-[#722ed1]/50 bg-[#722ed1]/10 text-[#e2e8f0]"
+                                      : "border-[#1e293b] bg-[#0a0e17] text-[#64748b]"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={selected.has(s.key)}
+                                    disabled={pipelineRunning}
+                                    onChange={() => void toggleStep(s.key)}
+                                    className="accent-[#722ed1] w-3.5 h-3.5 shrink-0"
+                                  />
+                                  <span className="font-mono text-[10px] opacity-60">{s.key}</span>
+                                  <span className="truncate">{s.name}</span>
+                                </label>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="text-xs text-[#64748b]">加载阶段列表…</div>
@@ -1598,7 +1637,7 @@ interface CheckpointPanelProps {
   snapshot: CheckpointSnapshot | null;
   polling: boolean;
   error: string;
-  stepDefs: { key: string; name: string; agent: string }[];
+  stepDefs: PipelineStep[];
   selectedKeys: Set<string>;
   runs: CheckpointRun[];
   activeRunId: string | null;
@@ -1616,7 +1655,9 @@ function CheckpointPanel({
   onSelectRun,
 }: CheckpointPanelProps) {
   const [expanded, setExpanded] = useState<string | null>(null);
-  const steps = snapshot?.steps ?? [];
+  // 稳定 steps 引用：避免 snapshot 为空时 `?? []` 每次渲染新建数组，
+  // 进而触发下游 useMemo 依赖频繁失效（react-hooks/exhaustive-deps）。
+  const steps = useMemo(() => snapshot?.steps ?? [], [snapshot]);
   const totals = steps.reduce(
     (acc, s) => {
       const k = (s.status || "").toLowerCase();
@@ -1631,7 +1672,9 @@ function CheckpointPanel({
   );
 
   const finished = totals.passed + totals.failed;
-  const total = steps.length || stepDefs.length || 24;
+  // 进度分母取实际步骤数：优先本轮 checkpoint 已记录的步骤，其次步骤定义总数；
+  // 不再回退到硬编码 24（注册表为 104 步，硬编码会让进度条永远到不了 100%）。
+  const total = steps.length || stepDefs.length;
   const pct = total > 0 ? Math.round((finished / total) * 100) : 0;
 
   const overall = snapshot?.state?.status || (snapshot?.op_active ? "running" : "idle");
@@ -1640,6 +1683,23 @@ function CheckpointPanel({
   // Map stepId → selectedKey status (highlight勾选的列)
   const selectedByKey = new Map<string, boolean>();
   for (const d of stepDefs) selectedByKey.set(d.key, selectedKeys.has(d.key));
+
+  // 按阶段分组运行步骤：stepDefs 提供 step_id → phase 映射，未命中归入「未分组」
+  const runGroups = useMemo(() => {
+    const lookup = phaseLookup(stepDefs);
+    const UNGROUPED = { id: "uncategorized", name: "未分组", order: 99 };
+    const map = new Map<string, { id: string; name: string; order: number; steps: StepRecord[] }>();
+    for (const s of steps) {
+      const ph = lookup.get(s.step_id) ?? UNGROUPED;
+      let g = map.get(ph.id);
+      if (!g) {
+        g = { id: ph.id, name: ph.name, order: ph.order, steps: [] };
+        map.set(ph.id, g);
+      }
+      g.steps.push(s);
+    }
+    return Array.from(map.values()).sort((a, b) => a.order - b.order);
+  }, [steps, stepDefs]);
 
   // 看板默认隐藏（点击运行前不出现），有数据或有轮询时显示
   if (!polling && !snapshot) return null;
@@ -1741,8 +1801,15 @@ function CheckpointPanel({
           <>
             {/* T8：生成进度可视化（分段流程 + 耗时分布） */}
             <GenerationProgress steps={steps} />
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-            {steps.map((s) => {
+            <div className="space-y-3">
+            {runGroups.map((group) => (
+              <div key={group.id}>
+                <div className="flex items-center gap-2 mb-1.5 text-[11px]">
+                  <span className="font-medium text-[#94a3b8]">{group.name}</span>
+                  <span className="text-[#475569]">{group.steps.length} 步</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                {group.steps.map((s) => {
               const meta = stepMeta(s.status || "");
               const isRunning = (s.status || "").toLowerCase() === "running";
               const isSkipped = (s.status || "").toLowerCase() === "skipped";
@@ -1812,6 +1879,9 @@ function CheckpointPanel({
                 </Fragment>
               );
             })}
+                </div>
+              </div>
+            ))}
             </div>
           </>
         )}
