@@ -51,14 +51,13 @@ import { PreflightBar } from "./components/preflight-bar";
 import { ReviewPanel } from "./components/review-panel";
 import type { SyncStatus } from "./components/sync-status-chip";
 import { UserDock } from "./components/user-dock";
+import { useActiveProjectWorkspace } from "./hooks/use-active-project";
+import { useWorkspacePersistence } from "./hooks/use-workspace-persistence";
 import {
   BULK_UNDO_WINDOW_MS,
   NOTIFY_STATE_KEY,
-  loadWorkspaceState,
   notifyDesktop,
-  saveWorkspaceState,
   type ChatMessage,
-  type PersistedWorkspaceState,
   type PipelineRun,
   type ProjectMeta,
 } from "./workspace-state";
@@ -71,16 +70,20 @@ export default function DesktopWorkspacePage() {
   const mounted = useHasMounted();
   const isDesktop = useIsDesktop();
   const isWeb = mounted && !isDesktop;
+  const {
+    activeId, setActiveId,
+    openSections, setOpenSections,
+    selectedFile, setSelectedFile,
+    query, setQuery,
+    onlyWithFiles, setOnlyWithFiles,
+    reviewFilter, setReviewFilter,
+    recentFiles, setRecentFiles,
+    notificationsOn, setNotificationsOn,
+    restoredRef,
+  } = useWorkspacePersistence();
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
   const [activeProject, setActiveProject] = useState<ProjectMeta | null>(null);
   const [tree, setTree] = useState<TreeNode | null>(null);
-  const [query, setQuery] = useState("");
-  const [onlyWithFiles, setOnlyWithFiles] = useState(false);
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
-    requirements: true, design: false, code: false, tests: false, evidence: false,
-  });
-  const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string>("");
   const [fileNotice, setFileNotice] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
@@ -88,9 +91,7 @@ export default function DesktopWorkspacePage() {
   const [lineStart, setLineStart] = useState("");
   const [lineEnd, setLineEnd] = useState("");
   const [highlightLine, setHighlightLine] = useState<number | null>(null);
-  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all");
   // 最近打开 / 前进后退
-  const [recentFiles, setRecentFiles] = useState<string[]>([]);
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const historyRef = useRef<{ list: string[]; index: number }>({ list: [], index: -1 });
@@ -106,7 +107,6 @@ export default function DesktopWorkspacePage() {
     id: string; title: string; status: string; severity?: string;
   }>>([]);
   // 桌面通知 / 拖拽导入
-  const [notificationsOn, setNotificationsOn] = useState(true);
   const [dragActive, setDragActive] = useState(false);
   // 流水线预检
   const [preflight, setPreflight] = useState<{
@@ -131,6 +131,24 @@ export default function DesktopWorkspacePage() {
     { role: "assistant", content: "你好！我是 yuleOSH 助手。请输入需求（支持自然语言或 OpenSpec 格式），我会帮你导入并自动运行流水线。", timestamp: new Date().toISOString() },
   ]);
   const [runs, setRuns] = useState<PipelineRun[]>([]);
+  const { findArtifactPath } = useActiveProjectWorkspace({
+    activeId,
+    restoredRef,
+    historyRef,
+    setActiveProject,
+    setTree,
+    setSelectedFile,
+    setFileContent,
+    setFileNotice,
+    setHighlightLine,
+    setLineStart,
+    setLineEnd,
+    setOpenSections,
+    setRecentFiles,
+    setHistory,
+    setHistoryIndex,
+    setRuns,
+  });
   const [runDetailJob, setRunDetailJob] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [runJobId, setRunJobId] = useState<string | null>(null);
@@ -140,8 +158,6 @@ export default function DesktopWorkspacePage() {
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [backendUp, setBackendUp] = useState<boolean | null>(null);
-  const restoredRef = useRef<PersistedWorkspaceState>({});
-  const [persistReady, setPersistReady] = useState(false);
   const [showNewProject, setShowNewProject] = useState(false);
   const [showTraceability, setShowTraceability] = useState(false);
   const [showBaselines, setShowBaselines] = useState(false);
@@ -176,55 +192,6 @@ export default function DesktopWorkspacePage() {
   const [, setUndoTick] = useState(0);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
-
-  // ── 工作现场恢复 / 持久化 ────────────────────────────────────────────
-  // 首帧后再读取 localStorage，避免 Next.js 预渲染水合不一致。
-  useEffect(() => {
-    const saved = loadWorkspaceState();
-    restoredRef.current = saved;
-    if (saved.activeId) setActiveId(saved.activeId);
-    if (saved.query) setQuery(saved.query);
-    if (typeof saved.onlyWithFiles === "boolean") setOnlyWithFiles(saved.onlyWithFiles);
-    if (saved.openSections) setOpenSections(saved.openSections);
-    if (saved.reviewFilter) setReviewFilter(saved.reviewFilter);
-    if (saved.recentFiles) setRecentFiles(saved.recentFiles);
-    if (typeof saved.notificationsOn === "boolean") {
-      setNotificationsOn(saved.notificationsOn);
-      try {
-        window.localStorage.setItem(
-          NOTIFY_STATE_KEY,
-          saved.notificationsOn ? "on" : "off",
-        );
-      } catch {
-        /* 忽略存储异常 */
-      }
-    }
-    setPersistReady(true);
-  }, []);
-
-  useEffect(() => {
-    if (!persistReady) return;
-    saveWorkspaceState({
-      activeId,
-      openSections,
-      selectedFile,
-      query,
-      onlyWithFiles,
-      reviewFilter,
-      recentFiles,
-      notificationsOn,
-    });
-  }, [
-    persistReady,
-    activeId,
-    openSections,
-    selectedFile,
-    query,
-    onlyWithFiles,
-    reviewFilter,
-    recentFiles,
-    notificationsOn,
-  ]);
 
   // ── Python 后端健康状态（Electron） ─────────────────────────────────
   useEffect(() => {
@@ -337,77 +304,6 @@ export default function DesktopWorkspacePage() {
     }
     loadSyncStatus(activeId);
   }, [activeId, loadSyncStatus]);
-
-  // ── Load active project details + tree + auto-select first file ────────
-  const findArtifactPath = useCallback((node: TreeNode | null | undefined, target: string): string | null => {
-    if (!node) return null;
-    if (node.type === "file" && node.path === target) return node.path;
-    for (const c of node.children || []) {
-      const hit = findArtifactPath(c, target);
-      if (hit) return hit;
-    }
-    return null;
-  }, []);
-
-  useEffect(() => {
-    if (!activeId) return;
-    let cancelled = false;
-    // 切换工程时重置当前工程的文件前进/后退栈
-    historyRef.current = { list: [], index: -1 };
-    setHistory([]);
-    setHistoryIndex(-1);
-    (async () => {
-      try {
-        const proj = await apiFetch<{ project: ProjectMeta }>(`/api/v1/desktop/projects/${activeId}`);
-        if (cancelled) return;
-        setActiveProject(proj.project);
-
-        const t = await apiFetch<{ tree: TreeNode }>(`/api/v1/desktop/projects/${activeId}/artifacts`);
-        if (cancelled) return;
-        setTree(t.tree);
-
-        // 需求只有一份数据源：requirements/requirements.md。
-        // 若上次退出时选中的文件仍存在，优先恢复到该文件；否则回落到需求文档。
-        setSelectedFile(null);
-        setFileContent("");
-        setFileNotice(null);
-        setHighlightLine(null);
-        setLineStart("");
-        setLineEnd("");
-        const preferred = restoredRef.current.activeId === activeId
-          ? restoredRef.current.selectedFile
-          : null;
-        const preferredPath = preferred ? findArtifactPath(t.tree, preferred) : null;
-        const targetPath = preferredPath || findArtifactPath(t.tree, "requirements/requirements.md");
-        if (targetPath) {
-          try {
-            const f = await apiFetch<{ content: string; message?: string }>(
-              `/api/v1/desktop/projects/${activeId}/artifacts/${encodeURIComponent(targetPath).replace(/%2F/g, "/")}`,
-            );
-            if (cancelled) return;
-            setSelectedFile(targetPath);
-            // 初始文件也进入历史栈，保证「后退」在打开工程后立即可用。
-            historyRef.current = { list: [targetPath], index: 0 };
-            setHistory([targetPath]);
-            setHistoryIndex(0);
-            setRecentFiles((prev) =>
-              [targetPath, ...prev.filter((p) => p !== targetPath)].slice(0, 8),
-            );
-            setFileContent(f.content || "");
-            setFileNotice(f.message ?? null);
-            setOpenSections((s) => ({ ...s, [sectionOf(targetPath)]: true }));
-          } catch { /* 读不到内容也没关系，文件路径存在就够了 */ }
-        }
-
-        const r = await apiFetch<{ runs: PipelineRun[] }>(`/api/v1/desktop/projects/${activeId}/pipeline/runs`);
-        if (cancelled) return;
-        setRuns(r.runs || []);
-      } catch (e) {
-        console.error("Failed to load project", e);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [activeId, findArtifactPath]);
 
   // ── Auto-scroll chat ───────────────────────────────────────────────────
   useEffect(() => {
