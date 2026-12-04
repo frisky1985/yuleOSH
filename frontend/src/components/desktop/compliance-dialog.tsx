@@ -141,12 +141,12 @@ export function ComplianceDialog({ open, onOpenChange, projectId }: ComplianceDi
     setLoading(true);
     setError("");
     try {
-      const data = await apiFetch<{ summary: ComplianceSummary }>(
+      const data = await apiFetch<{ summary: ComplianceSummary | null }>(
         `/api/v1/desktop/projects/${projectId}/compliance`,
       );
       setSummary(data.summary);
     } catch (e) {
-      // 尚未审计：后端返回 404，这里按空态处理而不是报错。
+      // 尚未审计：后端返回 200 + summary=null；请求失败时才按空态兜底。
       setSummary(null);
       const msg = (e as Error).message || "";
       if (!/No audit summary/i.test(msg)) setError(msg || "加载合规结果失败");
