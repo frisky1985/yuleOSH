@@ -25,6 +25,8 @@ interface BulkReviewConfirmDialogProps {
   /** 批量范围的可读名称，例如「代码」或「全部产物」。 */
   scopeLabel: string;
   status: BulkReviewStatus;
+  /** 签批身份（姓名/角色），用于电子签名前确认「谁在签」。 */
+  signerLabel?: string;
   onConfirm: () => void;
   busy?: boolean;
 }
@@ -36,6 +38,7 @@ export function BulkReviewConfirmDialog({
   onOpenChange,
   scopeLabel,
   status,
+  signerLabel,
   onConfirm,
   busy = false,
 }: BulkReviewConfirmDialogProps) {
@@ -55,6 +58,14 @@ export function BulkReviewConfirmDialog({
             </span>
             。此操作可在完成后短时间内撤销。
           </DialogDescription>
+          {signerLabel && (
+            <div
+              className="rounded-md border border-[#1e293b] bg-[#0b1020] px-2.5 py-1.5 text-[11px] text-[#94a3b8]"
+              data-testid="bulk-review-signer"
+            >
+              电子签名：<span className="text-[#e2e8f0]">{signerLabel}</span>
+            </div>
+          )}
         </DialogHeader>
         <DialogFooter>
           <Button

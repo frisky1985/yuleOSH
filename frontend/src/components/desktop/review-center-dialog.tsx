@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BulkReviewConfirmDialog } from "@/components/desktop/bulk-review-confirm-dialog";
 import { apiFetch } from "@/lib/api-fetch";
 
 // ─── Types ────────────────────────────────────────────────────────────────
@@ -35,6 +36,20 @@ export interface ReviewArtifactRow {
   comment: string;
   author: string;
   reviewed_at: string | null;
+  /** 签批角色（admin / reviewer / quality_manager …）。 */
+  role?: string;
+  /** 该评审是否带电子签名。 */
+  signed?: boolean;
+  /** 签名摘要是否仍与产物内容一致（产物变更即失效）。 */
+  signature_valid?: boolean;
+  artifact_changed?: boolean;
+}
+
+/** 当前签批身份（由后端按登录态解析）。 */
+export interface ReviewActor {
+  name: string;
+  role: string;
+  can_approve: boolean;
 }
 
 export interface ReviewCounts {
@@ -107,6 +122,20 @@ function shortTime(iso: string | null): string {
   return iso.replace("T", " ").slice(0, 16);
 }
 
+/** 电子签名状态：有效 / 产物已变更（先签后改）/ 未签名。 */
+function SignatureBadge({ row }: { row: ReviewArtifactRow }) {
+  if (row.status === "unreviewed" || !row.signed) {
+    return <span className="text-[10px] text-[#64748b]">未签名</span>;
+  }
+  if (row.signature_valid) {
+    return <span className="text-[10px] text-[#34d399]">签名有效</span>;
+  }
+  if (row.artifact_changed) {
+    return <span className="text-[10px] text-[#fbbf24]">产物已变更</span>;
+  }
+  return <span className="text-[10px] text-[#f87171]">签名失效</span>;
+}
+
 // ─── Dialog ───────────────────────────────────────────────────────────────
 
 /** 桌面端评审中心：跨产物评审列表、按分区/glob 批量打标、导出评审报告。 */
@@ -132,18 +161,23 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
   const [reportPath, setReportPath] = useState("");
   const [reportPreview, setReportPreview] = useState("");
 
+  const [actor, setActor] = useState<ReviewActor | null>(null);
+  const [confirmBulkOpen, setConfirmBulkOpen] = useState(false);
+
   const fetchReview = useCallback(async () => {
     if (!projectId) return;
     await apiFetch<{
       artifacts: ReviewArtifactRow[];
       counts: ReviewCounts;
       sections: ReviewSectionStat[];
+      actor?: ReviewActor;
     }>(`/api/v1/desktop/projects/${projectId}/review`)
       .then((data) => {
         const list = data.artifacts || [];
         setRows(list);
         setCounts(data.counts ?? EMPTY_COUNTS);
         setSections(data.sections || []);
+        setActor(data.actor ?? null);
         setSelected((cur) => {
           const next = new Set<string>();
           for (const p of cur) if (list.some((r) => r.artifact === p)) next.add(p);
@@ -181,6 +215,8 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
       setBulkComment("");
       setReportPath("");
       setReportPreview("");
+      setActor(null);
+      setConfirmBulkOpen(false);
       setError("");
       setNotice("");
       setLoading(Boolean(projectId));
@@ -230,6 +266,32 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
       }
       return next;
     });
+  };
+
+  // 批量签批前必须先确认「以什么身份签哪些产物」（电子签名仪式）。
+  const bulkScopeLabel =
+    bulkScope === "selected"
+      ? `已选 ${selected.size} 个产物`
+      : bulkScope === "section"
+        ? effectiveBulkSection
+        : pattern.trim();
+
+  const requestBulk = () => {
+    setError("");
+    setNotice("");
+    if (bulkScope === "selected" && !selected.size) {
+      setError("请先在列表中选择要打标的产物");
+      return;
+    }
+    if (bulkScope === "section" && !effectiveBulkSection) {
+      setError("请选择要批量打标的分区");
+      return;
+    }
+    if (bulkScope === "glob" && !pattern.trim()) {
+      setError("请输入 glob 表达式，例如 code/**/*.c");
+      return;
+    }
+    setConfirmBulkOpen(true);
   };
 
   const applyBulk = async () => {
@@ -328,6 +390,7 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg" className="w-[min(95vw,1120px)] max-h-[88vh]">
         <DialogHeader>
@@ -343,6 +406,22 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
           <span className="text-[11px] text-[#64748b]">
             覆盖 {reviewed}/{counts.total_files}（{coveragePct}%）
           </span>
+          {actor && (
+            <span
+              data-testid="review-actor"
+              className={`text-[11px] ${
+                actor.can_approve ? "text-[#94a3b8]" : "text-[#fbbf24]"
+              }`}
+              title={
+                actor.can_approve
+                  ? "签批记录会写入姓名、角色、时间与产物摘要"
+                  : "当前角色无评审签批权限，请联系管理员调整角色"
+              }
+            >
+              签批身份：{actor.name}（{actor.role || "未登录"}）
+              {!actor.can_approve && " · 无签批权限"}
+            </span>
+          )}
           <button
             type="button"
             onClick={load}
@@ -472,8 +551,8 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
             />
             <Button
               size="sm"
-              onClick={applyBulk}
-              disabled={working || !projectId}
+              onClick={requestBulk}
+              disabled={working || !projectId || actor?.can_approve === false}
               data-testid="review-bulk-apply"
               className="h-7 bg-[#1677ff] text-[11px] text-white hover:bg-[#0958d9]"
             >
@@ -577,7 +656,17 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
                   <td className="px-2 py-1 text-[#94a3b8]">{row.section}</td>
                   <td className="px-2 py-1"><StatusBadge status={row.status} /></td>
                   <td className="px-2 py-1 text-[10px] text-[#94a3b8]">
-                    {row.status === "unreviewed" ? "—" : `${row.author || "local"} · ${shortTime(row.reviewed_at)}`}
+                    {row.status === "unreviewed" ? (
+                      "—"
+                    ) : (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="truncate">
+                          {row.author || "local"}
+                          {row.role ? `（${row.role}）` : ""} · {shortTime(row.reviewed_at)}
+                        </span>
+                        <SignatureBadge row={row} />
+                      </div>
+                    )}
                   </td>
                   <td className="px-2 py-1">
                     {row.review_id && (
@@ -614,5 +703,20 @@ export function ReviewCenterDialog({ open, onOpenChange, projectId, initialStatu
         )}
       </DialogContent>
     </Dialog>
+    <BulkReviewConfirmDialog
+      open={confirmBulkOpen}
+      onOpenChange={(next) => !next && setConfirmBulkOpen(false)}
+      scopeLabel={bulkScopeLabel}
+      status={bulkStatus}
+      signerLabel={
+        actor ? `${actor.name}（${actor.role || "未登录"}）` : undefined
+      }
+      onConfirm={() => {
+        setConfirmBulkOpen(false);
+        void applyBulk();
+      }}
+      busy={working}
+    />
+    </>
   );
 }

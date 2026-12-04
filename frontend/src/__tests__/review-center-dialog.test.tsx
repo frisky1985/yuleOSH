@@ -33,6 +33,10 @@ const ROWS: ReviewArtifactRow[] = [
     comment: "结构清晰",
     author: "qa",
     reviewed_at: "2026-11-15T10:00:00",
+    role: "admin",
+    signed: true,
+    signature_valid: true,
+    artifact_changed: false,
   },
   {
     artifact: "code/util.c",
@@ -60,6 +64,10 @@ const ROWS: ReviewArtifactRow[] = [
     comment: "缺少断言",
     author: "dev",
     reviewed_at: "2026-11-15T09:00:00",
+    role: "developer",
+    signed: true,
+    signature_valid: false,
+    artifact_changed: true,
   },
 ];
 
@@ -77,7 +85,12 @@ const SECTIONS: ReviewSectionStat[] = [
   { section: "tests", total: 1, approved: 0, rejected: 0, needs_revision: 1, unreviewed: 0 },
 ];
 
-const LIST_BODY = { artifacts: ROWS, counts: COUNTS, sections: SECTIONS };
+const LIST_BODY = {
+  artifacts: ROWS,
+  counts: COUNTS,
+  sections: SECTIONS,
+  actor: { name: "local-dev@yuleosh.local", role: "admin", can_approve: true },
+};
 
 const fetchMock = jest.fn();
 
@@ -106,6 +119,10 @@ describe("ReviewCenterDialog", () => {
     expect(screen.getByTestId("review-stats")).toHaveTextContent("需处理1");
     expect(screen.getByTestId("review-row-code/main.c")).toHaveTextContent("通过");
     expect(screen.getByTestId("review-row-code/util.c")).toHaveTextContent("未评审");
+    // 签批身份与电子签名状态
+    expect(screen.getByTestId("review-actor")).toHaveTextContent("admin");
+    expect(screen.getByTestId("review-row-code/main.c")).toHaveTextContent("签名有效");
+    expect(screen.getByTestId("review-row-tests/test_main.c")).toHaveTextContent("产物已变更");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/desktop/projects/p1/review",
       expect.objectContaining({ credentials: "same-origin" }),
@@ -131,6 +148,8 @@ describe("ReviewCenterDialog", () => {
       target: { value: "整体通过" },
     });
     fireEvent.click(screen.getByTestId("review-bulk-apply"));
+    // 批量签批是电子签名动作，需二次确认
+    fireEvent.click(await screen.findByTestId("bulk-review-confirm-ok"));
 
     expect(await screen.findByTestId("review-notice")).toHaveTextContent("匹配 2 个文件");
     const call = callMatching((path) => path.endsWith("/review/bulk"))!;
@@ -160,6 +179,7 @@ describe("ReviewCenterDialog", () => {
       target: { value: "needs_revision" },
     });
     fireEvent.click(screen.getByTestId("review-bulk-apply"));
+    fireEvent.click(await screen.findByTestId("bulk-review-confirm-ok"));
 
     expect(await screen.findByTestId("review-notice")).toHaveTextContent("需修改");
     const call = callMatching((path) => path.endsWith("/review/bulk"))!;
@@ -195,6 +215,7 @@ describe("ReviewCenterDialog", () => {
     fireEvent.click(screen.getByTestId("review-scope-selected"));
     expect(screen.getByTestId("review-scope-selected")).toHaveTextContent("已选 1");
     fireEvent.click(screen.getByTestId("review-bulk-apply"));
+    fireEvent.click(await screen.findByTestId("bulk-review-confirm-ok"));
 
     expect(await screen.findByTestId("review-notice")).toHaveTextContent("匹配 1 个文件");
     const call = callMatching((path) => path.endsWith("/review/bulk"))!;
@@ -267,5 +288,39 @@ describe("ReviewCenterDialog", () => {
     expect(await screen.findByTestId("review-row-code/util.c")).toBeInTheDocument();
     expect(screen.queryByTestId("review-row-code/main.c")).toBeNull();
     expect(screen.queryByTestId("review-row-tests/test_main.c")).toBeNull();
+  });
+
+  it("批量签批前展示电子签名确认（未确认不发请求）", async () => {
+    fetchMock.mockReturnValueOnce(jsonResponse(LIST_BODY));
+    renderDialog();
+    await screen.findByTestId("review-row-code/util.c");
+
+    fireEvent.click(screen.getByTestId("review-bulk-apply"));
+
+    const dialog = await screen.findByTestId("bulk-review-confirm-dialog");
+    expect(dialog).toHaveTextContent("电子签名");
+    expect(screen.getByTestId("bulk-review-signer")).toHaveTextContent(
+      "local-dev@yuleosh.local",
+    );
+    // 仅拉取列表，尚未提交签批
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("当前角色无签批权限时禁用批量签批", async () => {
+    fetchMock.mockReturnValueOnce(
+      jsonResponse({
+        ...LIST_BODY,
+        actor: {
+          name: "dev@example.com",
+          role: "developer",
+          can_approve: false,
+        },
+      }),
+    );
+    renderDialog();
+    await screen.findByTestId("review-row-code/util.c");
+
+    expect(screen.getByTestId("review-actor")).toHaveTextContent("无签批权限");
+    expect(screen.getByTestId("review-bulk-apply")).toBeDisabled();
   });
 });

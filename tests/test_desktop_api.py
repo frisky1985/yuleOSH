@@ -2825,6 +2825,113 @@ class TestReviewCenter:
         )
         assert status == 404
 
+    # ── 审批角色门禁 / 电子签名 ──────────────────────────────────────────
+
+    def test_review_records_signature_bound_to_artifact(self, desktop_api):
+        d = desktop_api
+        pid = self._seed(d)
+        resp, status = d.handle_desktop("POST", f"projects/{pid}/review", _body({
+            "artifact": "code/main.c", "status": "approved", "comment": "ok",
+        }), {})
+        assert status == 201
+        rev = resp["review"]
+        # 本地免登录模式的身份是 local-dev 管理员
+        assert rev["actor_id"] == "local-dev"
+        assert rev["role"] == "admin"
+        assert rev["signed_at"]
+        assert len(rev["artifact_sha256"]) == 64
+        assert len(rev["signature"]) == 64
+
+        arts = self._artifacts(d, pid)
+        assert arts["code/main.c"]["signed"] is True
+        assert arts["code/main.c"]["signature_valid"] is True
+        assert arts["code/main.c"]["artifact_changed"] is False
+        assert arts["code/util.c"]["signed"] is False  # 未评审 → 无签名
+
+    def test_signature_invalidated_when_artifact_changes(self, desktop_api):
+        d = desktop_api
+        pid = self._seed(d)
+        d.handle_desktop("POST", f"projects/{pid}/review", _body({
+            "artifact": "code/main.c", "status": "approved",
+        }), {})
+        # 签批后改内容 → 绑定摘要失效（「先签后改」可被发现）
+        self._write(pid, "code/main.c", "int main(void){return 1;}\n")
+
+        row = self._artifacts(d, pid)["code/main.c"]
+        assert row["signed"] is True
+        assert row["signature_valid"] is False
+        assert row["artifact_changed"] is True
+
+        resp, status = d.handle_desktop(
+            "GET", f"projects/{pid}/review/export", None, {},
+        )
+        assert status == 200
+        assert "签名失效（产物已变更）" in resp["content"]
+        assert resp["signature_summary"]["invalid"] == 1
+
+    def test_decision_requires_approver_role(self, desktop_api, monkeypatch):
+        from yuleosh.api import desktop
+        d = desktop_api
+        pid = self._seed(d)
+        body = _body({"artifact": "code/main.c", "status": "approved"})
+
+        # developer 只能评论，不能签批
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-dev", "role": "developer", "email": "dev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/review", body, {}, handler=object(),
+        )
+        assert status == 403
+        assert "无评审签批权限" in resp["error"]
+
+        # 启用认证但没有有效身份 → fail closed
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: None)
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/review", body, {}, handler=object(),
+        )
+        assert status == 401
+
+        # reviewer 可签批，签名人来自登录身份而非客户端自报
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-rev", "role": "reviewer", "email": "rev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/review", body, {}, handler=object(),
+        )
+        assert status == 201
+        assert resp["review"]["author"] == "rev@example.com"
+        assert resp["review"]["role"] == "reviewer"
+
+    def test_bulk_signature_and_undo_restore(self, desktop_api):
+        d = desktop_api
+        pid = self._seed(d)
+        first, _ = d.handle_desktop("POST", f"projects/{pid}/review", _body({
+            "artifact": "code/main.c", "status": "approved", "comment": "ok",
+        }), {})
+        original = first["review"]
+
+        bulk, status = d.handle_desktop("POST", f"projects/{pid}/review/bulk", _body({
+            "scope": "section", "section": "code", "status": "needs_revision",
+        }), {})
+        assert status == 200
+        arts = self._artifacts(d, pid)
+        assert arts["code/main.c"]["signature_valid"] is True
+        assert arts["code/util.c"]["signed"] is True
+
+        undo, status = d.handle_desktop(
+            "POST", f"projects/{pid}/review/bulk/undo",
+            _body({"touched": bulk["touched"]}), {},
+        )
+        assert status == 200
+        detail, _ = d.handle_desktop(
+            "GET", f"projects/{pid}/review/{original['id']}", None, {},
+        )
+        # 撤销批量签批必须连签名一起还原，不能留下指向新决策的旧签名
+        assert detail["review"]["signed_at"] == original["signed_at"]
+        assert detail["review"]["signature"] == original["signature"]
+        assert detail["review"]["status"] == "approved"
+
 
 # ── Artifact full-text search (desktop) ───────────────────────────────────
 
