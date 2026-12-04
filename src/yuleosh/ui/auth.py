@@ -33,7 +33,15 @@ API_KEY = os.environ.get("YULEOSH_API_KEY", "")
 _AUTH_DISABLED = os.environ.get("YULEOSH_AUTH_DISABLED", "").lower() in (
     "1", "true", "yes"
 )
-AUTH_ENABLED = not _AUTH_DISABLED
+
+# Desktop local mode is single-user by definition (see api/desktop.py) and
+# binds loopback only.  Treat it as auth-disabled so the desktop launcher
+# never depends on YULEOSH_JWT_SECRET, even if a caller forgets to also set
+# YULEOSH_AUTH_DISABLED.  Network-facing deployments do not set this flag.
+_DESKTOP_MODE = os.environ.get("YULEOSH_DESKTOP_MODE", "").lower() in (
+    "1", "true", "yes"
+)
+AUTH_ENABLED = not (_AUTH_DISABLED or _DESKTOP_MODE)
 
 # In-memory session store: token -> timestamp
 _sessions: dict[str, float] = {}
