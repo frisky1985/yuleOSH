@@ -571,12 +571,15 @@ def _dispatch_projects(method: str, parts: list, body: Any, query: dict) -> tupl
     # 评审：对某个产物文件做通过/退回 + 批注，落到 evidence/review.json
     # /api/v1/desktop/projects/{id}/review                    (GET 列表 / POST 新增)
     # /api/v1/desktop/projects/{id}/review/bulk               (POST 批量：按分区或按 glob 批量打标)
+    # /api/v1/desktop/projects/{id}/review/bulk/undo          (POST 撤销最近一批：还原状态/删除新建)
     # /api/v1/desktop/projects/{id}/review/export             (GET 导出 evidence/review-report.md)
     # /api/v1/desktop/projects/{id}/review/{review_id}        (GET 详情 / DELETE 删除)
     if sub == "review":
         rev_id = parts[2] if len(parts) > 2 else ""
         sub_action = parts[2] if len(parts) > 2 else ""
         if sub_action == "bulk" and method == "POST":
+            if len(parts) > 3 and parts[3] == "undo":
+                return _bulk_undo_reviews(project_id, body)
             return _bulk_reviews(project_id, body)
         if sub_action == "export" and method == "GET":
             return _export_reviews(project_id)
@@ -2562,7 +2565,8 @@ def _bulk_reviews(project_id: str, body: Any) -> tuple:
     if not targets:
         return _json({
             "ok": True, "scope": scope, "matched": 0,
-            "created": 0, "updated": 0, "message": "no files matched",
+            "created": 0, "updated": 0, "touched": [],
+            "message": "no files matched",
         }, 200)
 
     store = _load_reviews(project_id)
@@ -2571,11 +2575,21 @@ def _bulk_reviews(project_id: str, body: Any) -> tuple:
     }
     created = 0
     skipped = 0
+    # touched 快照：返回给前端做「撤销上一批」，逐项记录还原所需信息。
+    touched: list[dict] = []
 
     for artifact in targets:
         if artifact in existing_by_artifact:
             # 同一文件已有评审记录 — 更新而非重复创建
-            existing = store["reviews"][existing_by_artifact[artifact]]
+            rid = existing_by_artifact[artifact]
+            existing = store["reviews"][rid]
+            touched.append({
+                "id": rid,
+                "artifact": artifact,
+                "prev_status": existing.get("status"),
+                "prev_comment": existing.get("comment", ""),
+                "is_new": False,
+            })
             existing["status"] = status
             if comment:
                 existing["comment"] = comment
@@ -2592,6 +2606,13 @@ def _bulk_reviews(project_id: str, body: Any) -> tuple:
             "created_at": datetime.now().isoformat(),
         }
         store.setdefault("index", []).append(rid)
+        touched.append({
+            "id": rid,
+            "artifact": artifact,
+            "prev_status": None,
+            "prev_comment": "",
+            "is_new": True,
+        })
         created += 1
 
     _save_reviews(project_id, store)
@@ -2601,7 +2622,48 @@ def _bulk_reviews(project_id: str, body: Any) -> tuple:
         "matched": len(targets),
         "created": created,
         "updated": skipped,
+        "touched": touched,
     })
+
+
+def _bulk_undo_reviews(project_id: str, body: Any) -> tuple:
+    """撤销最近一次批量评审：还原被更新条目的状态/批注，并删除批量新建的条目。
+
+    body 字段:
+        touched  list[dict] — 来自 _bulk_reviews 返回值的 touched 列表，
+                              每项含 id / artifact / prev_status / prev_comment / is_new。
+    仅做最近一批的客户端快照还原，不维护历史栈；若条目在此期间已被手动改动，
+    仍按快照覆盖（撤销窗口由前端控制，默认很短）。
+    """
+    data = body if isinstance(body, dict) else {}
+    touched = data.get("touched") or []
+    if not isinstance(touched, list):
+        return _json({"ok": False, "error": "touched must be a list"}, 400)
+
+    store = _load_reviews(project_id)
+    reviews = store.setdefault("reviews", {})
+    restored = 0
+
+    for item in touched:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("id") or "")
+        if not rid or rid not in reviews:
+            continue
+        if item.get("is_new"):
+            reviews.pop(rid, None)
+            restored += 1
+        else:
+            prev_status = item.get("prev_status")
+            if prev_status in _REVIEW_STATUS:
+                reviews[rid]["status"] = prev_status
+            if "prev_comment" in item:
+                reviews[rid]["comment"] = item.get("prev_comment") or ""
+            restored += 1
+
+    store["index"] = [x for x in store.get("index", []) if x in reviews]
+    _save_reviews(project_id, store)
+    return _json({"ok": True, "restored": restored}, 200)
 
 
 def _export_reviews(project_id: str) -> tuple:

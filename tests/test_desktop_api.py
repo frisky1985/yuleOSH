@@ -2533,8 +2533,16 @@ class TestReviewCenter:
             "scope": "glob", "pattern": "code/*.c", "status": "approved",
         }), {})
         assert status == 200
-        assert resp == {
-            "ok": True, "scope": "glob", "matched": 2, "created": 2, "updated": 0,
+        assert resp["ok"] is True
+        assert resp["scope"] == "glob"
+        assert resp["matched"] == 2
+        assert resp["created"] == 2
+        assert resp["updated"] == 0
+        # touched 快照：两条都是新建（撤销时需删除）
+        assert len(resp["touched"]) == 2
+        assert all(t["is_new"] is True for t in resp["touched"])
+        assert {t["artifact"] for t in resp["touched"]} == {
+            "code/main.c", "code/util.c",
         }
         arts = self._artifacts(d, pid)
         assert arts["code/main.c"]["status"] == "approved"
@@ -2570,6 +2578,43 @@ class TestReviewCenter:
             )
             assert status == 400, body
             assert keyword in resp["error"], body
+
+    def test_bulk_undo_restores_prior_state(self, desktop_api):
+        d = desktop_api
+        pid = self._seed(d)
+        # 预置一条已通过的评审（带批注），验证撤销能还原状态与批注
+        d.handle_desktop("POST", f"projects/{pid}/review", _body({
+            "artifact": "code/main.c", "status": "approved", "comment": "ok",
+        }), {})
+
+        resp, status = d.handle_desktop("POST", f"projects/{pid}/review/bulk", _body({
+            "scope": "section", "section": "code",
+            "status": "needs_revision", "comment": "待补注释",
+        }), {})
+        assert status == 200
+        assert resp["created"] == 1  # code/util.c 新建
+        assert resp["updated"] == 1  # code/main.c 更新
+        touched = resp["touched"]
+        assert {t["artifact"] for t in touched} == {"code/main.c", "code/util.c"}
+
+        arts = self._artifacts(d, pid)
+        assert arts["code/main.c"]["status"] == "needs_revision"
+        assert arts["code/main.c"]["comment"] == "待补注释"
+        assert arts["code/util.c"]["status"] == "needs_revision"
+
+        undo, status = d.handle_desktop(
+            "POST", f"projects/{pid}/review/bulk/undo",
+            _body({"touched": touched}), {},
+        )
+        assert status == 200
+        assert undo["restored"] == 2
+
+        arts = self._artifacts(d, pid)
+        # 已存在的还原为原状态/原批注
+        assert arts["code/main.c"]["status"] == "approved"
+        assert arts["code/main.c"]["comment"] == "ok"
+        # 批量新建的被删除 → 回到未评审
+        assert arts["code/util.c"]["status"] == "unreviewed"
 
     def test_export_report_lists_unreviewed_and_coverage(self, desktop_api):
         d = desktop_api
