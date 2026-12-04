@@ -790,6 +790,15 @@ def handle_org_create(body: dict, session_token: str) -> dict:
         return {"error": "Invalid or expired session for this email"}, 401
     email = token_email.lower()
 
+    # Password policy must be enforced BEFORE any write.  Creating the org
+    # first meant a rejected password still persisted the org row, so the
+    # retry hit "Organization slug ... is already taken" and the account
+    # could never be registered.
+    if password:
+        pwd_errors = _validate_password_strength(password)
+        if pwd_errors:
+            return {"error": pwd_errors[0]}, 400
+
     store = Store()
 
     # Check slug uniqueness
@@ -800,10 +809,6 @@ def handle_org_create(body: dict, session_token: str) -> dict:
     org = store.create_organization(org_name, org_slug)
 
     # Create user as admin — with optional password
-    if password:
-        pwd_errors = _validate_password_strength(password)
-        if pwd_errors:
-            return {"error": pwd_errors[0]}, 400
     password_hash = _hash_password(password) if password else None
     user = store.create_user(org["id"], email, "admin", password_hash)
 

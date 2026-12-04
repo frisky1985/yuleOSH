@@ -13,6 +13,34 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";  // T1 (v3.9.0): token 由服务端 Set-Cookie
 
+// 后端密码策略（auth_extended._validate_password_strength）要求 ≥8 位且同时
+// 含大写、小写和数字；前端用同一规则预校验，避免提交后才收到英文报错。
+function validatePassword(password: string): string | null {
+  if (password.length < 8) return "密码至少需要 8 个字符";
+  if (!/[A-Z]/.test(password)) return "密码需包含至少 1 个大写字母";
+  if (!/[a-z]/.test(password)) return "密码需包含至少 1 个小写字母";
+  if (!/[0-9]/.test(password)) return "密码需包含至少 1 个数字";
+  return null;
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+// 组织 slug 全局唯一且只允许 [a-z0-9-]：中文姓名/组织名 slugify 后为空，
+// 会退化成同一个 "org" 并撞上 409。这里回退到邮箱前缀并追加随机后缀。
+function buildOrgSlug(orgName: string, name: string, email: string): string {
+  const base =
+    slugify(orgName) ||
+    slugify(name) ||
+    slugify(email.split("@")[0] ?? "") ||
+    "org";
+  return `${base}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 export default function RegisterPage() {
   return (
     <Suspense fallback={
@@ -49,8 +77,9 @@ function RegisterForm() {
         setLoading(false);
         return;
       }
-      if (password.length < 8) {
-        setError("密码至少需要8个字符");
+      const pwdError = validatePassword(password);
+      if (pwdError) {
+        setError(pwdError);
         setLoading(false);
         return;
       }
@@ -66,17 +95,19 @@ function RegisterForm() {
         return;
       }
 
+      // 邮箱已存在且密码正确：signin 已建立登录态，不能再走建组织流程
+      if (!signinResult.needs_org && signinResult.token) {
+        router.push("/dashboard");
+        return;
+      }
+
       // Step 2: Create org + project (auto-provision Trial)
-      const slug = (orgName || name + "-org")
-        .toLowerCase()
-        .replace(/[^a-z0-9-]/g, "-")
-        .replace(/-+/g, "-")
-        .replace(/^-|-$/g, "");
+      const slug = buildOrgSlug(orgName, name, email);
       const projSlug = "my-first-project";
 
       const orgResult = await api.auth.createOrg({
         org_name: orgName || `${name}的组织`,
-        org_slug: slug || `${name.toLowerCase().replace(/[^a-z0-9]/g, "")}-org`,
+        org_slug: slug,
         project_name: "My First Project",
         project_slug: projSlug,
         email,
@@ -224,7 +255,7 @@ function RegisterForm() {
                   <Input
                     id="password"
                     type={showPassword ? "text" : "password"}
-                    placeholder="至少8个字符"
+                    placeholder="≥8位，含大小写字母和数字"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="pl-9 pr-10 border-[#1e293b] bg-[#0a0e17] text-[#e2e8f0] placeholder:text-[#64748b] focus-visible:ring-[#10b981]"
