@@ -1,10 +1,12 @@
 "use client";
 
 import { apiFetch } from "@/lib/api-fetch";
+import Link from "next/link";
 
 import { Fragment, useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
+  ArrowRight,
   Cpu,
   Info,
   Layers,
@@ -207,11 +209,12 @@ export default function TestLayersPage() {
             {layers.map((item) => {
               const isHil = item.key === "hil";
               const meta = layerBadge(item);
-              return (
+              const card = (
                 <div
-                  key={item.key}
                   className={`rounded-xl border bg-[#111827] px-4 py-3 ${
-                    isHil ? "border-[#854f0b] bg-[#1a1407]" : "border-[#1e293b]"
+                    isHil
+                      ? "border-[#854f0b] bg-[#1a1407]"
+                      : "border-[#1e293b] transition-colors group-hover:border-[#722ed1]/40"
                   }`}
                 >
                   <div className="flex items-center gap-4">
@@ -294,6 +297,14 @@ export default function TestLayersPage() {
                     )}
                   </div>
 
+                  {/* 下钻入口提示（HIL 无用例列表，不提供跳转） */}
+                  {!isHil && (
+                    <div className="mt-2 flex items-center gap-1.5 text-[10px] text-[#475569] group-hover:text-[#722ed1]">
+                      <ArrowRight className="w-3 h-3 shrink-0" />
+                      查看该层测试用例
+                    </div>
+                  )}
+
                   {/* HIL-only footnote */}
                   {isHil && (
                     <div className="mt-3 text-[10px] text-[#854f0b] flex items-center gap-1.5 border-t border-[#854f0b]/20 pt-2">
@@ -313,6 +324,21 @@ export default function TestLayersPage() {
                     </div>
                   )}
                 </div>
+              );
+              return (
+                <Fragment key={item.key}>
+                  {isHil ? (
+                    card
+                  ) : (
+                    <Link
+                      href={`/dashboard/tests?layer=${item.key}`}
+                      className="block group"
+                      data-testid={`layer-link-${item.key}`}
+                    >
+                      {card}
+                    </Link>
+                  )}
+                </Fragment>
               );
             })}
           </div>

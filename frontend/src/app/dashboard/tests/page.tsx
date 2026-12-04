@@ -27,11 +27,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { buildCaseRows, type CaseDetail } from "@/lib/test-cases";
+import {
+  buildCaseRows,
+  parseLayerParam,
+  type CaseDetail,
+  type TestLayerKey,
+} from "@/lib/test-cases";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type TestLayer = "unit" | "integration" | "qualification";
+type TestLayer = TestLayerKey;
 
 /** GET /api/v1/tests/runs — one entry per test artifact found (newest first). */
 interface TestRunItem {
@@ -161,6 +166,8 @@ function RateBar({ label, value, color }: { label: string; value: number; color:
 export default function TestsPage() {
 
   const [activeLayer, setActiveLayer] = useState<TestLayer>("unit");
+  // ?layer= 深链解析完成前不拉用例，避免先请求默认层（错层/竞态）
+  const [pendingLayerParam, setPendingLayerParam] = useState(true);
 
   // runs (history + per-layer latest summary) and coverage are fetched once
   const [runs, setRuns] = useState<TestRunItem[]>([]);
@@ -225,12 +232,27 @@ export default function TestsPage() {
     })();
   }, [loadAll]);
 
-  // refetch the case list whenever the layer tab changes
+  // 从测试分层页跳转过来时带 ?layer=unit|integration|qualification，
+  // 用它对初始 tab 下钻。直接读 window.location —— 静态导出下
+  // useSearchParams 需要 Suspense 边界，项目统一规避（见 dashboard/layout）。
+  /* eslint-disable react-hooks/set-state-in-effect -- 挂载后把 URL 深链一次性同步到 tab（外部系统→状态）；静态导出下不能用 useSearchParams，属既有约定做法。 */
   useEffect(() => {
+    const target = parseLayerParam(
+      new URLSearchParams(window.location.search).get("layer"),
+    );
+    if (target) setActiveLayer(target);
+    setPendingLayerParam(false);
+  }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  // refetch the case list whenever the layer tab changes；
+  // 等 ?layer= 解析完成后再拉，避免先请求默认层造成错层/竞态。
+  useEffect(() => {
+    if (pendingLayerParam) return;
     void (async () => {
       await loadCases(activeLayer);
     })();
-  }, [activeLayer, loadCases]);
+  }, [activeLayer, loadCases, pendingLayerParam]);
 
   const handleRefresh = useCallback(() => {
     void loadAll();

@@ -1,7 +1,22 @@
 /**
  * buildCaseRows 单元测试：逐用例行构建与状态继承语义。
  */
-import { buildCaseRows } from "@/lib/test-cases";
+import { buildCaseRows, parseLayerParam } from "@/lib/test-cases";
+
+describe("parseLayerParam", () => {
+  it("接受合法层级参数", () => {
+    expect(parseLayerParam("unit")).toBe("unit");
+    expect(parseLayerParam("integration")).toBe("integration");
+    expect(parseLayerParam("qualification")).toBe("qualification");
+  });
+
+  it("缺失或非法参数返回 null（保持默认 tab）", () => {
+    expect(parseLayerParam(null)).toBeNull();
+    expect(parseLayerParam("")).toBeNull();
+    expect(parseLayerParam("hil")).toBeNull();
+    expect(parseLayerParam("bogus")).toBeNull();
+  });
+});
 
 describe("buildCaseRows", () => {
   it("优先使用 case_details 的结构化字段", () => {
