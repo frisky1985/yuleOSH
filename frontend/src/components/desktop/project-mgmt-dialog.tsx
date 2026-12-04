@@ -40,10 +40,19 @@ export interface RiskRow {
   owner: string;
 }
 
+export interface RiskSignature {
+  signed: boolean;
+  signature_valid: boolean;
+  content_changed: boolean;
+  signer_role: string;
+  signed_at: string;
+}
+
 export interface RiskDetail extends RiskRow {
   mitigation: string;
   owner_role: string;
   acceptance: { accepted_by: string; role: string; accepted_at: string } | null;
+  signature?: RiskSignature;
   created_at: string;
   updated_at: string;
   closed_at: string | null;
@@ -703,8 +712,24 @@ export function ProjectMgmtDialog({ open, onOpenChange, projectId }: ProjectMgmt
                     <div>
                       批准关闭：
                       {selectedRisk.acceptance
-                        ? `${selectedRisk.acceptance.accepted_by}（${selectedRisk.acceptance.role}）`
+                        ? `${selectedRisk.acceptance.accepted_by}（${
+                            selectedRisk.signature?.signer_role ||
+                            selectedRisk.acceptance.role
+                          }）`
                         : "—"}
+                      {selectedRisk.acceptance && selectedRisk.signature?.signed ? (
+                        <span
+                          className={
+                            selectedRisk.signature.signature_valid
+                              ? "text-[#34d399]"
+                              : "text-[#f87171]"
+                          }
+                        >
+                          {selectedRisk.signature.signature_valid
+                            ? " · 签名有效"
+                            : " · 内容已变更，需重签"}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
 

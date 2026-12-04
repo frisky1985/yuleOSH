@@ -45,6 +45,13 @@ export interface IssueDetail extends IssueRow {
   root_cause: string;
   resolution: string;
   verification: string;
+  signature?: {
+    signed: boolean;
+    signature_valid: boolean;
+    content_changed: boolean;
+    signer_role: string;
+    signed_at: string;
+  };
   updated_at: string;
 }
 
@@ -649,7 +656,15 @@ export function IssueTrackerDialog({ open, onOpenChange, projectId }: IssueTrack
                       label="验证结论"
                       value={
                         selected.verification
-                          ? `${selected.verification}${selected.verified_by ? `（${selected.verified_by}）` : ""}`
+                          ? `${selected.verification}${
+                              selected.verified_by ? `（${selected.verified_by}）` : ""
+                            }${
+                              selected.signature?.signed
+                                ? selected.signature.signature_valid
+                                  ? " · 签名有效"
+                                  : " · 内容已变更，需重签"
+                                : ""
+                            }`
                           : ""
                       }
                       testId="issue-verification"

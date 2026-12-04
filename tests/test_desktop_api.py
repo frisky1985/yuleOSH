@@ -609,6 +609,76 @@ class TestChangeRequests:
         assert status == 200
         assert resp["change_request"]["impact"]["summary"]["requirements"] == 1
 
+    def test_cr_approval_records_signature(self, desktop_api):
+        """变更请求批准写入绑定申请内容的电子签名，close 不复位。"""
+        d = desktop_api
+        pid = self._project(d)
+        cr_id = self._create(d, pid)[0]["change_request"]["id"]
+        d.handle_desktop(
+            "POST", f"projects/{pid}/change-requests/{cr_id}/analyze", _body({}), {},
+        )
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/change-requests/{cr_id}/transition",
+            _body({"status": "approved", "comment": "ok"}), {},
+        )
+        assert status == 200
+        sig = resp["change_request"]["history"][-1]["signature"]
+        assert sig["actor_id"] == "local-dev"
+        assert sig["role"] == "admin"
+        assert resp["change_request"]["signature"]["signature_valid"] is True
+
+        detail = d.handle_desktop(
+            "GET", f"projects/{pid}/change-requests/{cr_id}", None, {},
+        )[0]["change_request"]
+        assert detail["signature"]["signature_valid"] is True
+
+        d.handle_desktop(
+            "POST", f"projects/{pid}/change-requests/{cr_id}/transition",
+            _body({"status": "closed"}), {},
+        )
+        detail = d.handle_desktop(
+            "GET", f"projects/{pid}/change-requests/{cr_id}", None, {},
+        )[0]["change_request"]
+        assert detail["signature"]["signature_valid"] is True
+        assert detail["signature"]["content_changed"] is False
+
+    def test_cr_approval_requires_approver_role(self, desktop_api, monkeypatch):
+        from yuleosh.api import desktop
+        d = desktop_api
+        pid = self._project(d)
+        cr_id = self._create(d, pid)[0]["change_request"]["id"]
+        d.handle_desktop(
+            "POST", f"projects/{pid}/change-requests/{cr_id}/analyze", _body({}), {},
+        )
+        body = _body({"status": "approved"})
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-dev", "role": "developer", "email": "dev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/change-requests/{cr_id}/transition",
+            body, {}, handler=object(),
+        )
+        assert status == 403
+        assert "变更请求签批" in resp["error"]
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: None)
+        _, status = d.handle_desktop(
+            "POST", f"projects/{pid}/change-requests/{cr_id}/transition",
+            body, {}, handler=object(),
+        )
+        assert status == 401
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-rev", "role": "reviewer", "email": "rev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/change-requests/{cr_id}/transition",
+            body, {}, handler=object(),
+        )
+        assert status == 200
+        assert resp["change_request"]["history"][-1]["signature"]["role"] == "reviewer"
+
     def test_illegal_transition_returns_409(self, desktop_api):
         d = desktop_api
         pid = self._project(d)
@@ -1852,6 +1922,77 @@ class TestIssues:
         assert resp["issue"]["status"] == "closed"
         assert resp["issue"]["closed_at"] is not None
 
+    def _resolved_issue(self, d, pid):
+        iid = d.handle_desktop(
+            "POST", f"projects/{pid}/issues", _body({"title": "Defect"}), {},
+        )[0]["issue"]["id"]
+        d.handle_desktop(
+            "POST", f"projects/{pid}/issues/{iid}/transition",
+            _body({"status": "analyzed", "root_cause": "x"}), {},
+        )
+        d.handle_desktop(
+            "POST", f"projects/{pid}/issues/{iid}/transition",
+            _body({"status": "resolved", "resolution": "y"}), {},
+        )
+        return iid
+
+    def test_verification_records_signature(self, desktop_api):
+        """问题验证写入绑定修复内容的电子签名，关闭不复位签名。"""
+        d = desktop_api
+        pid = self._project(d)
+        iid = self._resolved_issue(d, pid)
+
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/issues/{iid}/transition",
+            _body({"status": "verified", "verification": "Retest passed"}), {},
+        )
+        assert status == 200
+        sig = resp["issue"]["verification_signature"]
+        assert sig["actor_id"] == "local-dev"
+        assert sig["role"] == "admin"
+
+        detail = d.handle_desktop("GET", f"projects/{pid}/issues/{iid}", None, {})[0]["issue"]
+        assert detail["signature"]["signature_valid"] is True
+
+        d.handle_desktop(
+            "POST", f"projects/{pid}/issues/{iid}/transition",
+            _body({"status": "closed"}), {},
+        )
+        detail = d.handle_desktop("GET", f"projects/{pid}/issues/{iid}", None, {})[0]["issue"]
+        assert detail["signature"]["signature_valid"] is True
+        assert detail["signature"]["content_changed"] is False
+
+    def test_verification_requires_approver_role(self, desktop_api, monkeypatch):
+        from yuleosh.api import desktop
+        d = desktop_api
+        pid = self._project(d)
+        iid = self._resolved_issue(d, pid)
+        body = _body({"status": "verified", "verification": "ok"})
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-dev", "role": "developer", "email": "dev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/issues/{iid}/transition", body, {}, handler=object(),
+        )
+        assert status == 403
+        assert "问题验证签批" in resp["error"]
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: None)
+        _, status = d.handle_desktop(
+            "POST", f"projects/{pid}/issues/{iid}/transition", body, {}, handler=object(),
+        )
+        assert status == 401
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-rev", "role": "reviewer", "email": "rev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/issues/{iid}/transition", body, {}, handler=object(),
+        )
+        assert status == 200
+        assert resp["issue"]["verification_signature"]["role"] == "reviewer"
+
     def test_close_without_verification_blocked(self, desktop_api):
         """Fail-closed: an issue cannot close without verification."""
         d = desktop_api
@@ -1927,6 +2068,76 @@ class TestProjectMgmt:
         assert s == 200
         assert resp["risk"]["status"] == "closed"
         assert resp["risk"]["acceptance"]["accepted_by"] == "pm"
+
+    def test_risk_close_records_signature(self, desktop_api):
+        """风险验收写入绑定风险内容的电子签名。"""
+        d = desktop_api
+        pid = self._project(d)
+        rid = d.handle_desktop(
+            "POST", f"projects/{pid}/risks",
+            _body({"description": "Schedule slip"}), {},
+        )[0]["risk"]["id"]
+        d.handle_desktop(
+            "POST", f"projects/{pid}/risks/{rid}/transition",
+            _body({"status": "mitigated", "mitigation": "Buffer"}), {},
+        )
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/risks/{rid}/transition",
+            _body({"status": "closed", "accepted_by": "pm"}), {},
+        )
+        assert status == 200
+        sig = resp["risk"]["acceptance"]["signature"]
+        assert sig["actor_id"] == "local-dev"
+        assert sig["role"] == "admin"
+
+        detail = d.handle_desktop("GET", f"projects/{pid}/risks/{rid}", None, {})[0]["risk"]
+        assert detail["signature"]["signature_valid"] is True
+        assert detail["signature"]["content_changed"] is False
+
+        row = next(
+            r for r in d.handle_desktop("GET", f"projects/{pid}/risks", None, {})[0]["risks"]
+            if r["id"] == rid
+        )
+        assert row["signed"] is True
+        assert row["signature_valid"] is True
+
+    def test_risk_close_requires_approver_role(self, desktop_api, monkeypatch):
+        from yuleosh.api import desktop
+        d = desktop_api
+        pid = self._project(d)
+        rid = d.handle_desktop(
+            "POST", f"projects/{pid}/risks",
+            _body({"description": "R"}), {},
+        )[0]["risk"]["id"]
+        d.handle_desktop(
+            "POST", f"projects/{pid}/risks/{rid}/transition",
+            _body({"status": "mitigated", "mitigation": "M"}), {},
+        )
+        body = _body({"status": "closed", "accepted_by": "pm"})
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-dev", "role": "developer", "email": "dev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/risks/{rid}/transition", body, {}, handler=object(),
+        )
+        assert status == 403
+        assert "风险验收签批" in resp["error"]
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: None)
+        _, status = d.handle_desktop(
+            "POST", f"projects/{pid}/risks/{rid}/transition", body, {}, handler=object(),
+        )
+        assert status == 401
+
+        monkeypatch.setattr(desktop, "_desktop_user", lambda handler: {
+            "user_id": "u-rev", "role": "reviewer", "email": "rev@example.com",
+        })
+        resp, status = d.handle_desktop(
+            "POST", f"projects/{pid}/risks/{rid}/transition", body, {}, handler=object(),
+        )
+        assert status == 200
+        assert resp["risk"]["acceptance"]["signature"]["role"] == "reviewer"
 
     def test_risk_close_without_mitigation_blocked(self, desktop_api):
         """Fail-closed: a risk cannot close without mitigation."""

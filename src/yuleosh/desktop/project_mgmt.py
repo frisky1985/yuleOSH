@@ -23,12 +23,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from yuleosh.desktop import workspace
+from yuleosh.desktop import signature as signing, workspace
 
 RISK_DIR = Path(".osh") / "risks"
 MILESTONES_FILE = Path(".osh") / "project" / "milestones.json"
 
 RISK_STATUSES = ("open", "mitigated", "closed")
+
+# 风险验收签名绑定风险内容；acceptance/status/updated_at/closed_at 是
+# 签批动作之后写入的派生字段，需排除。
+_RISK_SIGNATURE_EXCLUDED = ("acceptance", "status", "updated_at", "closed_at")
 _RISK_TRANSITIONS = {
     "open": {"mitigated"},
     "mitigated": {"closed", "open"},
@@ -98,10 +102,16 @@ def list_risks(project_id: str) -> list[dict]:
     for f in sorted(d.glob("*.json")):
         try:
             data = _load(f)
-            risks.append({k: data.get(k) for k in (
+            sig = risk_signature_state(data)
+            risks.append({**{k: data.get(k) for k in (
                 "id", "description", "likelihood", "impact", "level",
                 "status", "owner",
-            )})
+            )}, "acceptance": data.get("acceptance"), **{
+                "signed": sig["signed"],
+                "signature_valid": sig["signature_valid"],
+                "content_changed": sig["content_changed"],
+                "signer_role": sig["signer_role"],
+            }})
         except (json.JSONDecodeError, OSError):
             continue
     return risks
@@ -144,7 +154,17 @@ def get_risk(project_id: str, risk_id: str) -> dict:
     path = _risk_path(project_id, risk_id)
     if not path.is_file():
         raise FileNotFoundError(f"Risk not found: {risk_id}")
-    return _load(path)
+    data = _load(path)
+    data["signature"] = risk_signature_state(data)
+    return data
+
+
+def risk_signature_state(risk: dict) -> dict:
+    """校验风险验收签名：未签名 / 有效 / 内容已变更。"""
+    acceptance = risk.get("acceptance") or {}
+    return signing.state(
+        acceptance.get("signature"), risk, _RISK_SIGNATURE_EXCLUDED
+    )
 
 
 def transition_risk(project_id: str, risk_id: str, body: dict[str, Any]) -> dict:
@@ -182,6 +202,12 @@ def transition_risk(project_id: str, risk_id: str, body: dict[str, Any]) -> dict
             "role": (body.get("acceptance_role") or "project_manager").strip(),
             "accepted_at": _now(),
         }
+        actor_id = (body.get("actor_id") or "").strip()
+        if actor_id:
+            risk["acceptance"]["signature"] = signing.build(
+                "risk-acceptance", risk["id"], risk, _RISK_SIGNATURE_EXCLUDED,
+                actor_id, (body.get("signer_role") or "admin").strip(),
+            )
         risk["closed_at"] = _now()
 
     risk["status"] = target

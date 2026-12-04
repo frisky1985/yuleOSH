@@ -31,12 +31,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from yuleosh.desktop import workspace
+from yuleosh.desktop import signature as signing, workspace
 
 CHANGE_DIR = "change-requests"
 IMPACT_EVIDENCE_DIR = Path(".osh") / "evidence"
 
 STATUSES = ("draft", "analyzed", "approved", "rejected", "closed")
+
+# 变更请求批准签名绑定申请内容；状态/历史/更新时间等派生字段排除，
+# 后续 close 等流转不会使批准签名失效。
+_CR_SIGNATURE_EXCLUDED = ("status", "history", "updated_at", "signature")
 
 _TRANSITIONS = {
     "draft": {"analyzed"},
@@ -267,9 +271,29 @@ def transition(project_id: str, cr_id: str, body: dict[str, Any]) -> dict:
         raise InvalidTransition(f"{current} -> {target} is not allowed")
 
     author = (body.get("author") or "local").strip()
+    # 批准/拒绝是对变更申请的签批结论：签名绑定申请内容。
+    sig = None
+    actor_id = (body.get("actor_id") or "").strip()
+    if target in ("approved", "rejected") and actor_id:
+        sig = signing.build(
+            f"change-request-{target}", cr_id, cr, _CR_SIGNATURE_EXCLUDED,
+            actor_id, (body.get("signer_role") or "admin").strip(),
+        )
     _append_history(cr, target, author, body.get("comment", ""))
+    if sig:
+        cr["history"][-1]["signature"] = sig
     _write_cr(project_id, cr)
     return cr
+
+
+def cr_signature_state(cr: dict) -> dict:
+    """校验最近一次批准/拒绝的签名：未签名 / 有效 / 内容已变更。"""
+    for entry in reversed(cr.get("history") or []):
+        if entry.get("to") in ("approved", "rejected"):
+            return signing.state(
+                entry.get("signature"), cr, _CR_SIGNATURE_EXCLUDED
+            )
+    return signing.state(None, cr, _CR_SIGNATURE_EXCLUDED)
 
 
 def _append_history(cr: dict, to_status: str, author: str, comment: Any) -> None:

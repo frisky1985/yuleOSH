@@ -25,11 +25,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from yuleosh.desktop import workspace
+from yuleosh.desktop import signature as signing, workspace
 
 ISSUE_DIR = Path(".osh") / "issues"
 
 STATUSES = ("open", "analyzed", "resolved", "verified", "closed", "rejected")
+
+# 问题验证签名绑定根因/解决/验证内容；派生字段排除，避免状态流转使签名失效。
+_ISSUE_SIGNATURE_EXCLUDED = (
+    "status", "updated_at", "verified_by", "closed_at", "verification_signature",
+)
 
 _TRANSITIONS = {
     "open": {"analyzed", "rejected"},
@@ -88,10 +93,14 @@ def list_issues(project_id: str) -> list[dict]:
     for f in sorted(d.glob("*.json")):
         try:
             data = _load(f)
-            issues.append({k: data.get(k) for k in (
+            sig = issue_signature_state(data)
+            issues.append({**{k: data.get(k) for k in (
                 "id", "title", "severity", "status", "owner",
                 "created_at", "closed_at",
-            )})
+            )}, "signed": sig["signed"],
+                "signature_valid": sig["signature_valid"],
+                "content_changed": sig["content_changed"],
+                "signer_role": sig["signer_role"]})
         except (json.JSONDecodeError, OSError):
             continue
     return issues
@@ -132,7 +141,16 @@ def get_issue(project_id: str, issue_id: str) -> dict:
     path = _issue_path(project_id, issue_id)
     if not path.is_file():
         raise FileNotFoundError(f"Issue not found: {issue_id}")
-    return _load(path)
+    data = _load(path)
+    data["signature"] = issue_signature_state(data)
+    return data
+
+
+def issue_signature_state(issue: dict) -> dict:
+    """校验问题验证签名：未签名 / 有效 / 内容已变更。"""
+    return signing.state(
+        issue.get("verification_signature"), issue, _ISSUE_SIGNATURE_EXCLUDED
+    )
 
 
 def transition(project_id: str, issue_id: str, body: dict[str, Any]) -> dict:
@@ -168,6 +186,12 @@ def transition(project_id: str, issue_id: str, body: dict[str, Any]) -> dict:
     elif target == "verified":
         issue["verification"] = (body.get("verification") or issue.get("verification") or "").strip()
         issue["verified_by"] = (body.get("verified_by") or "local").strip()
+        actor_id = (body.get("actor_id") or "").strip()
+        if actor_id:
+            issue["verification_signature"] = signing.build(
+                "issue-verification", issue["id"], issue, _ISSUE_SIGNATURE_EXCLUDED,
+                actor_id, (body.get("signer_role") or "admin").strip(),
+            )
     elif target == "closed":
         # Fail-closed: must be verified before closing.
         if current != "verified":

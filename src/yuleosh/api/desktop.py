@@ -568,7 +568,8 @@ def _dispatch_projects(method: str, parts: list, body: Any, query: dict,
     # /api/v1/desktop/projects/{id}/change-requests/{cr_id}/analyze     (POST 影响分析)
     # /api/v1/desktop/projects/{id}/change-requests/{cr_id}/transition  (POST 状态迁移)
     if sub == "change-requests":
-        return _dispatch_change_requests(project_id, method, parts[2:], body)
+        return _dispatch_change_requests(project_id, method, parts[2:], body,
+                                         handler=handler)
 
     # 评审：对某个产物文件做通过/退回 + 批注，落到 evidence/review.json
     # /api/v1/desktop/projects/{id}/review                    (GET 列表 / POST 新增)
@@ -612,7 +613,7 @@ def _dispatch_projects(method: str, parts: list, body: Any, query: dict,
     # /api/v1/desktop/projects/{id}/issues/{id}/transition (POST 状态迁移)
     # /api/v1/desktop/projects/{id}/issues/export       (GET 导出报告)
     if sub == "issues":
-        return _dispatch_issues(project_id, method, parts[2:], body)
+        return _dispatch_issues(project_id, method, parts[2:], body, handler=handler)
 
     # 项目管理（MAN.3 最小闭环）
     # /api/v1/desktop/projects/{id}/risks              (GET 列表 / POST 新建)
@@ -622,7 +623,7 @@ def _dispatch_projects(method: str, parts: list, body: Any, query: dict,
     # /api/v1/desktop/projects/{id}/milestones/{id}    (PATCH 更新)
     # /api/v1/desktop/projects/{id}/project-mgmt/export (GET 导出报告)
     if sub == "risks":
-        return _dispatch_risks(project_id, method, parts[2:], body)
+        return _dispatch_risks(project_id, method, parts[2:], body, handler=handler)
     if sub == "milestones":
         return _dispatch_milestones(project_id, method, parts[2:], body)
     if sub == "project-mgmt":
@@ -1557,7 +1558,8 @@ def _dispatch_templates(project_id: str, method: str, body: Any) -> tuple:
 
 # ── Risk register & milestones handlers (MAN.3 / P9) ───────────────────────
 
-def _dispatch_risks(project_id: str, method: str, parts: list, body: Any) -> tuple:
+def _dispatch_risks(project_id: str, method: str, parts: list, body: Any,
+                    handler=None) -> tuple:
     """Handle /projects/{id}/risks[/{risk_id}[/transition]]."""
     try:
         workspace._load_meta(project_id)
@@ -1582,6 +1584,15 @@ def _dispatch_risks(project_id: str, method: str, parts: list, body: Any) -> tup
                 return _json({"ok": True, "risk": project_mgmt.get_risk(project_id, risk_id)})
             return _json({"ok": False, "error": "Method not allowed"}, 405)
         if sub == "transition" and method == "POST":
+            # 风险关闭 = 管理验收，是审批链上的签批动作。
+            if str(data.get("status") or "").strip().lower() == "closed":
+                user = _desktop_user(handler)
+                denied = _authorize_review_action(user, "approve", "风险验收签批")
+                if denied:
+                    return denied
+                data = dict(data)
+                data["actor_id"] = str((user or {}).get("user_id") or "local")
+                data["signer_role"] = str((user or {}).get("role") or "admin")
             return _json({
                 "ok": True, "risk": project_mgmt.transition_risk(project_id, risk_id, data),
             })
@@ -1625,7 +1636,8 @@ def _dispatch_milestones(project_id: str, method: str, parts: list, body: Any) -
 
 # ── Issue / problem-resolution handlers (SUP.9 / P8) ───────────────────────
 
-def _dispatch_issues(project_id: str, method: str, parts: list, body: Any) -> tuple:
+def _dispatch_issues(project_id: str, method: str, parts: list, body: Any,
+                     handler=None) -> tuple:
     """Handle /projects/{id}/issues[/{issue_id}[/transition]]."""
     try:
         workspace._load_meta(project_id)
@@ -1659,6 +1671,15 @@ def _dispatch_issues(project_id: str, method: str, parts: list, body: Any) -> tu
             return _json({"ok": False, "error": "Method not allowed"}, 405)
 
         if sub == "transition" and method == "POST":
+            # 问题验证是对修复结论的签批，需可归责身份与角色权限。
+            if str(data.get("status") or "").strip().lower() == "verified":
+                user = _desktop_user(handler)
+                denied = _authorize_review_action(user, "approve", "问题验证签批")
+                if denied:
+                    return denied
+                data = dict(data)
+                data["actor_id"] = str((user or {}).get("user_id") or "local")
+                data["signer_role"] = str((user or {}).get("role") or "admin")
             return _json({
                 "ok": True, "issue": issues.transition(project_id, issue_id, data),
             })
@@ -2304,7 +2325,8 @@ def _dispatch_baselines(project_id: str, method: str, parts: list,
 
 # ── Change-request handlers (SUP.10) ───────────────────────────────────────
 
-def _dispatch_change_requests(project_id: str, method: str, parts: list, body: Any) -> tuple:
+def _dispatch_change_requests(project_id: str, method: str, parts: list, body: Any,
+                              handler=None) -> tuple:
     """Handle /projects/{id}/change-requests[/{cr_id}[/{action}]]."""
     try:
         workspace._load_meta(project_id)
@@ -2321,10 +2343,10 @@ def _dispatch_change_requests(project_id: str, method: str, parts: list, body: A
     try:
         if not cr_id:
             if method == "GET":
-                return _json({
-                    "ok": True,
-                    "change_requests": change_control.list_change_requests(project_id),
-                })
+                items = change_control.list_change_requests(project_id)
+                for item in items:
+                    item["signature"] = change_control.cr_signature_state(item)
+                return _json({"ok": True, "change_requests": items})
             if method == "POST":
                 cr = change_control.create_change_request(project_id, data)
                 return _json({"ok": True, "change_request": cr}, 201)
@@ -2333,16 +2355,32 @@ def _dispatch_change_requests(project_id: str, method: str, parts: list, body: A
         if not action:
             if method == "GET":
                 cr = change_control.load_change_request(project_id, cr_id)
+                cr["signature"] = change_control.cr_signature_state(cr)
                 return _json({"ok": True, "change_request": cr})
             return _json({"ok": False, "error": "Method not allowed"}, 405)
 
         if action == "analyze" and method == "POST":
             impact = change_control.analyze_impact(project_id, cr_id, data)
             cr = change_control.load_change_request(project_id, cr_id)
+            cr["signature"] = change_control.cr_signature_state(cr)
             return _json({"ok": True, "impact": impact, "change_request": cr})
 
         if action == "transition" and method == "POST":
+            target = str(data.get("status") or "").strip().lower()
+            # 批准/拒绝 = 变更请求签批，需可归责身份与角色权限。
+            if target in ("approved", "rejected"):
+                user = _desktop_user(handler)
+                denied = _authorize_review_action(
+                    user, "approve" if target == "approved" else "reject",
+                    "变更请求签批",
+                )
+                if denied:
+                    return denied
+                data = dict(data)
+                data["actor_id"] = str((user or {}).get("user_id") or "local")
+                data["signer_role"] = str((user or {}).get("role") or "admin")
             cr = change_control.transition(project_id, cr_id, data)
+            cr["signature"] = change_control.cr_signature_state(cr)
             return _json({"ok": True, "change_request": cr})
 
         return _json({"ok": False, "error": f"Unknown change-request action: {action}"}, 404)
