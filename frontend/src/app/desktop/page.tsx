@@ -10,7 +10,6 @@ import {
   Folder,
   Terminal,
   Copy,
-  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Inbox,
@@ -39,31 +38,16 @@ import {
   type ReviewTone,
 } from "@/lib/review-status";
 import { CodeBlock } from "@/components/code-block";
-import { AccountInfoDialog } from "@/components/account/account-info-dialog";
-import { UserSettingsDialog } from "@/components/account/user-settings-dialog";
-import { DesktopLLMSettingsDialog } from "@/components/account/desktop-llm-settings-dialog";
-import { LogoutConfirmDialog } from "@/components/account/logout-confirm-dialog";
-import { PipelineRunDialog } from "@/components/desktop/pipeline-run-dialog";
-import { ProjectWizardDialog } from "@/components/desktop/project-wizard-dialog";
 import type { ProjectLite, TemplateApplyResult } from "@/components/desktop/project-wizard-dialog";
 import type { ProjectRef } from "@/components/desktop/project-actions-menu";
-import { TraceabilityDialog } from "@/components/desktop/traceability-dialog";
-import { BaselineDialog } from "@/components/desktop/baseline-dialog";
-import { ChangeRequestDialog } from "@/components/desktop/change-request-dialog";
-import { ComplianceDialog } from "@/components/desktop/compliance-dialog";
-import { QualityGatesDialog } from "@/components/desktop/quality-gates-dialog";
-import { IssueTrackerDialog } from "@/components/desktop/issue-tracker-dialog";
-import { QaAuditDialog } from "@/components/desktop/qa-audit-dialog";
-import { ProjectMgmtDialog } from "@/components/desktop/project-mgmt-dialog";
-import { ReviewCenterDialog } from "@/components/desktop/review-center-dialog";
-import { BulkReviewConfirmDialog } from "@/components/desktop/bulk-review-confirm-dialog";
 import type { GovernanceKey } from "@/components/desktop/governance-menu";
-import { CommandPalette } from "@/components/desktop/command-palette";
 import type { CommandActionKey } from "@/components/desktop/command-palette";
 import { ArtifactFilesPanel } from "./components/artifact-files-panel";
 import { BoardPanel } from "./components/board-panel";
+import { DesktopDialogs } from "./components/desktop-dialogs";
 import { DesktopHeader } from "./components/desktop-header";
 import { GapsPanel } from "./components/gaps-panel";
+import { PreflightBar } from "./components/preflight-bar";
 import { ReviewPanel } from "./components/review-panel";
 import type { SyncStatus } from "./components/sync-status-chip";
 import { UserDock } from "./components/user-dock";
@@ -1395,52 +1379,19 @@ export default function DesktopWorkspacePage() {
 
       {/* 运行前环境预检：阻塞项可见并可修复后重跑 */}
       {preflight && (
-        <div
-          data-testid="pipeline-preflight"
-          className="shrink-0 border-b border-[#7f1d1d] bg-[#1f1214] px-4 py-2"
-        >
-          <div className="flex items-center gap-2 text-xs text-[#fca5a5]">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            运行前检查未通过
-            <button
-              type="button"
-              onClick={() => { setPreflight(null); setPendingRun(null); }}
-              className="ml-auto rounded border border-[#334155] px-2 py-0.5 text-[11px] text-[#94a3b8] hover:text-white"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              data-testid="preflight-continue"
-              onClick={() => {
-                const resume = pendingRun;
-                setPreflight(null);
-                setPendingRun(null);
-                void startPipeline(resume ?? undefined);
-              }}
-              className="rounded border border-[#7f1d1d] px-2 py-0.5 text-[11px] text-[#f87171] hover:bg-[#7f1d1d]/30"
-            >
-              仍然运行
-            </button>
-          </div>
-          <ul className="mt-1 space-y-0.5 text-[11px]">
-            {preflight.checks.map((c) => (
-              <li
-                key={c.key}
-                className={
-                  c.status === "fail"
-                    ? "text-[#f87171]"
-                    : c.status === "warn"
-                      ? "text-[#fbbf24]"
-                      : "text-[#64748b]"
-                }
-              >
-                {c.label}：{c.detail}
-                {c.hint ? ` — ${c.hint}` : ""}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <PreflightBar
+          preflight={preflight}
+          pendingRun={pendingRun}
+          onCancel={() => {
+            setPreflight(null);
+            setPendingRun(null);
+          }}
+          onContinue={(resume) => {
+            setPreflight(null);
+            setPendingRun(null);
+            void startPipeline(resume ?? undefined);
+          }}
+        />
       )}
 
       {/* ── Body ───────────────────────────────────────────────────────── */}
@@ -1730,123 +1681,52 @@ export default function DesktopWorkspacePage() {
         </main>
       </div>
 
-      {/* ── New project wizard ─────────────────────────────────────────── */}
-      <ProjectWizardDialog
-        open={showNewProject}
-        onOpenChange={setShowNewProject}
-        onCreated={handleProjectCreated}
-      />
-
-      {/* ── ASPICE traceability matrix + audit chain ───────────────────── */}
-      <TraceabilityDialog
-        open={showTraceability}
-        onOpenChange={setShowTraceability}
+      <DesktopDialogs
+        showNewProject={showNewProject}
+        setShowNewProject={setShowNewProject}
+        onProjectCreated={handleProjectCreated}
+        showTraceability={showTraceability}
+        setShowTraceability={setShowTraceability}
+        showBaselines={showBaselines}
+        setShowBaselines={setShowBaselines}
+        showChangeRequests={showChangeRequests}
+        setShowChangeRequests={setShowChangeRequests}
+        showCompliance={showCompliance}
+        setShowCompliance={setShowCompliance}
+        showQualityGates={showQualityGates}
+        setShowQualityGates={setShowQualityGates}
+        showIssues={showIssues}
+        setShowIssues={setShowIssues}
+        showQa={showQa}
+        setShowQa={setShowQa}
+        showPm={showPm}
+        setShowPm={setShowPm}
+        showReviews={showReviews}
+        setShowReviews={setShowReviews}
+        reviewInitialFilter={reviewInitialFilter}
         projectId={activeId}
         onOpenArtifact={(path) => {
           setShowTraceability(false);
           void handleSelectFile(path);
         }}
-      />
-
-      {/* ── Configuration baselines ────────────────────────────────────── */}
-      <BaselineDialog
-        open={showBaselines}
-        onOpenChange={setShowBaselines}
-        projectId={activeId}
-      />
-
-      {/* ── Change requests + impact analysis ──────────────────────────── */}
-      <ChangeRequestDialog
-        open={showChangeRequests}
-        onOpenChange={setShowChangeRequests}
-        projectId={activeId}
-      />
-
-      {/* ── ASPICE compliance dashboard ────────────────────────────────── */}
-      <ComplianceDialog
-        open={showCompliance}
-        onOpenChange={setShowCompliance}
-        projectId={activeId}
-      />
-
-      {/* ── Quality gate board ─────────────────────────────────────────── */}
-      <QualityGatesDialog
-        open={showQualityGates}
-        onOpenChange={setShowQualityGates}
-        projectId={activeId}
-      />
-
-      {/* ── Issue tracker (SUP.9) ──────────────────────────────────────── */}
-      <IssueTrackerDialog
-        open={showIssues}
-        onOpenChange={setShowIssues}
-        projectId={activeId}
-      />
-
-      {/* ── QA audit (SUP.1) ───────────────────────────────────────────── */}
-      <QaAuditDialog
-        open={showQa}
-        onOpenChange={setShowQa}
-        projectId={activeId}
-      />
-
-      {/* ── Project management (MAN.3) ─────────────────────────────────── */}
-      <ProjectMgmtDialog
-        open={showPm}
-        onOpenChange={setShowPm}
-        projectId={activeId}
-      />
-
-      {/* ── Review center (SUP.4 cross-artifact reviews) ───────────────── */}
-      <ReviewCenterDialog
-        open={showReviews}
-        onOpenChange={setShowReviews}
-        projectId={activeId}
-        initialStatusFilter={reviewInitialFilter}
-      />
-
-      {/* ── 批量评审二次确认（防误触一键全过/退回） ────────────────────── */}
-      <BulkReviewConfirmDialog
-        open={!!bulkConfirm}
-        onOpenChange={(next) => !next && setBulkConfirm(null)}
-        scopeLabel={bulkConfirm?.label ?? ""}
-        status={bulkConfirm?.status ?? "approved"}
-        onConfirm={() => void executeBulk()}
-      />
-
-      {/* ── 用户区 Dialog（与 dashboard 共用） ────────────────────────── */}
-      {session && (
-        <AccountInfoDialog
-          open={accountOpen}
-          onOpenChange={setAccountOpen}
-          fallbackEmail={session.email}
-          fallbackOrgName={session.org_name ?? undefined}
-        />
-      )}
-      <UserSettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        userId={session?.user_id}
-        onOpenLLM={() => {
+        bulkConfirm={bulkConfirm}
+        setBulkConfirm={setBulkConfirm}
+        onConfirmBulk={() => void executeBulk()}
+        session={session}
+        accountOpen={accountOpen}
+        setAccountOpen={setAccountOpen}
+        settingsOpen={settingsOpen}
+        setSettingsOpen={setSettingsOpen}
+        onOpenLlm={() => {
           setSettingsOpen(false);
           setLlmSettingsOpen(true);
         }}
-      />
-      <DesktopLLMSettingsDialog
-        open={llmSettingsOpen}
-        onOpenChange={setLlmSettingsOpen}
-      />
-      <LogoutConfirmDialog
-        open={logoutOpen}
-        onOpenChange={setLogoutOpen}
-        emailLabel={session?.email}
-      />
-      <PipelineRunDialog
-        key={runDetailJob ?? "none"}
-        open={!!runDetailJob}
-        onOpenChange={(next) => !next && setRunDetailJob(null)}
-        projectId={activeId}
-        jobId={runDetailJob}
+        llmSettingsOpen={llmSettingsOpen}
+        setLlmSettingsOpen={setLlmSettingsOpen}
+        logoutOpen={logoutOpen}
+        setLogoutOpen={setLogoutOpen}
+        runDetailJob={runDetailJob}
+        setRunDetailJob={setRunDetailJob}
         running={running}
         onRerun={(fromStage) => {
           setRunDetailJob(null);
@@ -1859,24 +1739,19 @@ export default function DesktopWorkspacePage() {
           const first = artifactFiles.find((path) => path.startsWith(prefix));
           if (first) void handleSelectFile(first);
         }}
-      />
-
-      {/* ── 命令面板（Ctrl/Cmd+K） ─────────────────────────────────────── */}
-      <CommandPalette
-        open={showPalette}
-        onClose={() => setShowPalette(false)}
-        projects={projects.map((p) => ({ id: p.id, name: p.name }))}
+        showPalette={showPalette}
+        setShowPalette={setShowPalette}
+        projects={projects}
         activeId={activeId}
-        files={artifactFiles}
+        artifactFiles={artifactFiles}
         recentFiles={recentFiles}
-        canCancel={running}
-        hasSelection={Boolean(selectedFile)}
+        selectedFile={selectedFile}
         notificationsOn={notificationsOn}
-        notificationChannel={isDesktop ? "桌面" : "浏览器"}
+        isDesktop={isDesktop}
         onSelectProject={setActiveId}
         onOpenFile={(path) => { void handleSelectFile(path); }}
         onGovernance={handleGovernanceSelect}
-        onAction={handlePaletteAction}
+        onPaletteAction={handlePaletteAction}
       />
     </div>
   );
