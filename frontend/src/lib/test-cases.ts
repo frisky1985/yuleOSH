@@ -7,6 +7,16 @@
  *    避免把「整次 run 失败」伪装成「每个用例都失败」。
  */
 
+export const TEST_LAYERS = ["unit", "integration", "qualification"] as const;
+export type TestLayerKey = (typeof TEST_LAYERS)[number];
+
+/** 校验 URL ?layer= 参数；非法或缺失返回 null（保持默认 tab）。 */
+export function parseLayerParam(param: string | null | undefined): TestLayerKey | null {
+  return (TEST_LAYERS as readonly string[]).includes(param ?? "")
+    ? (param as TestLayerKey)
+    : null;
+}
+
 export interface CaseDetail {
   name: string;
   status?: string;
