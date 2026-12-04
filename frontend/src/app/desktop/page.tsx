@@ -52,9 +52,10 @@ import { ReviewPanel } from "./components/review-panel";
 import type { SyncStatus } from "./components/sync-status-chip";
 import { UserDock } from "./components/user-dock";
 import { useActiveProjectWorkspace } from "./hooks/use-active-project";
+import { useFileNavigation } from "./hooks/use-file-navigation";
+import { useReviewWorkspace } from "./hooks/use-review-workspace";
 import { useWorkspacePersistence } from "./hooks/use-workspace-persistence";
 import {
-  BULK_UNDO_WINDOW_MS,
   NOTIFY_STATE_KEY,
   notifyDesktop,
   type ChatMessage,
@@ -122,10 +123,6 @@ export default function DesktopWorkspacePage() {
   const [searchResults, setSearchResults] = useState<Array<{
     path: string; line: number; text: string;
   }>>([]);
-  const [reviews, setReviews] = useState<Array<{
-    id: string; artifact: string; status: string; comment: string; author: string; created_at: string;
-    line_start?: number | null; line_end?: number | null;
-  }>>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
     { role: "assistant", content: "你好！我是 yuleOSH 助手。请输入需求（支持自然语言或 OpenSpec 格式），我会帮你导入并自动运行流水线。", timestamp: new Date().toISOString() },
@@ -169,27 +166,6 @@ export default function DesktopWorkspacePage() {
   const [showPm, setShowPm] = useState(false);
   const [showReviews, setShowReviews] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
-
-  // ── 批量评审：二次确认 + 撤销上一批 ──────────────────────────────────
-  const [bulkConfirm, setBulkConfirm] = useState<{
-    scope: "section" | "all";
-    section?: string;
-    status: "approved" | "rejected" | "needs_revision";
-    label: string;
-  } | null>(null);
-  const [lastBulk, setLastBulk] = useState<{
-    touched: Array<{
-      id: string;
-      artifact: string;
-      prev_status: string | null;
-      prev_comment: string;
-      is_new: boolean;
-    }>;
-    label: string;
-    ts: number;
-  } | null>(null);
-  // 驱动撤销倒计时的刷新节拍
-  const [, setUndoTick] = useState(0);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -378,6 +354,61 @@ export default function DesktopWorkspacePage() {
     setChatMessages((m) => [...m, { role: "assistant", content, timestamp: new Date().toISOString() }]);
   }, []);
 
+  const {
+    reviews,
+    loadReviews,
+    submitReview,
+    bulkReview,
+    executeBulk,
+    undoLastBulk,
+    exportReviews,
+    bulkConfirm,
+    setBulkConfirm,
+    lastBulk,
+    reviewTones,
+    reviewCounts,
+    reviewedTotal,
+    latestReviews,
+    stalePaths,
+  } = useReviewWorkspace({
+    activeId,
+    tree,
+    selectedFile,
+    lineStart,
+    lineEnd,
+    reviewComment,
+    setLineStart,
+    setLineEnd,
+    setReviewComment,
+    setTree,
+    pushAssistant,
+  });
+
+  const {
+    handleSelectFile,
+    copySelectedPath,
+    revealSelectedFile,
+    goHistory,
+  } = useFileNavigation({
+    activeId,
+    selectedFile,
+    openSections,
+    historyRef,
+    goHistoryRef,
+    setSelectedFile,
+    setHighlightLine,
+    setLineStart,
+    setLineEnd,
+    setFileContent,
+    setFileNotice,
+    setOpenSections,
+    setRecentFiles,
+    setHistory,
+    setHistoryIndex,
+    setCopiedPath,
+    pushAssistant,
+  });
+
   // ── Import requirements (chatbot / CLI) ────────────────────────────────
   const handleSendChat = async () => {
     const text = chatInput.trim();
@@ -462,158 +493,6 @@ export default function DesktopWorkspacePage() {
       timestamp: new Date().toISOString(),
     }]);
   };
-
-  // ── Review helpers ──────────────────────────────────────────────────────
-  const loadReviews = useCallback(async () => {
-    if (!activeId) return;
-    try {
-      const r = await apiFetch<{ reviews: typeof reviews }>(
-        `/api/v1/desktop/projects/${activeId}/review`,
-      );
-      setReviews(r.reviews || []);
-    } catch { /* evidence/review.json 不存在时 404，正常 */ }
-  }, [activeId]);
-
-  const submitReview = async (status: "approved" | "rejected" | "needs_revision") => {
-    if (!activeId || !selectedFile) return;
-    const start = parseInt(lineStart, 10);
-    const end = parseInt(lineEnd, 10);
-    const hasRange = Number.isFinite(start) && start > 0;
-    try {
-      await apiFetch<{ review: typeof reviews[number] }>(
-        `/api/v1/desktop/projects/${activeId}/review`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            artifact: selectedFile,
-            status,
-            comment: reviewComment.trim() || undefined,
-            line_start: hasRange ? start : undefined,
-            line_end: hasRange
-              ? (Number.isFinite(end) && end >= start ? end : start)
-              : undefined,
-          }),
-        },
-      );
-      setReviewComment("");
-      setLineStart("");
-      setLineEnd("");
-      await loadReviews();
-    } catch (e) {
-      pushAssistant(`评审提交失败: ${(e as Error).message}`);
-    }
-  };
-
-  const bulkReview = (scope: "section" | "all", section?: string,
-                     status: "approved" | "rejected" | "needs_revision" = "approved") => {
-    // 一键全过/退回前先二次确认，避免误操作；确认后由 executeBulk 真正打标。
-    const label =
-      scope === "all"
-        ? "全部产物"
-        : section
-          ? sectionMeta(section)?.label ?? section
-          : "未命名分区";
-    setBulkConfirm({ scope, section, status, label });
-  };
-
-  const executeBulk = async () => {
-    if (!bulkConfirm || !activeId) return;
-    const { scope, section, status, label } = bulkConfirm;
-    setBulkConfirm(null);
-    try {
-      const payload: Record<string, string> = { scope, status };
-      if (scope === "section" && section) payload.section = section;
-      const r = await apiFetch<{
-        created: number;
-        updated: number;
-        touched?: Array<{
-          id: string;
-          artifact: string;
-          prev_status: string | null;
-          prev_comment: string;
-          is_new: boolean;
-        }>;
-      }>(
-        `/api/v1/desktop/projects/${activeId}/review/bulk`,
-        { method: "POST", body: JSON.stringify(payload) },
-      );
-      await loadReviews();
-      if (r.touched && r.touched.length > 0) {
-        setLastBulk({ touched: r.touched, label, ts: Date.now() });
-      }
-      pushAssistant(
-        `✅ 批量评审完成：创建 ${r.created} 条，更新 ${r.updated} 条。` +
-          (r.touched?.length ? " 可点击「撤销上一批」回退。" : ""),
-      );
-    } catch (e) {
-      pushAssistant(`批量评审失败: ${(e as Error).message}`);
-    }
-  };
-
-  const undoLastBulk = async () => {
-    if (!lastBulk || !activeId) return;
-    const snapshot = lastBulk;
-    setLastBulk(null);
-    try {
-      await apiFetch(
-        `/api/v1/desktop/projects/${activeId}/review/bulk/undo`,
-        { method: "POST", body: JSON.stringify({ touched: snapshot.touched }) },
-      );
-      await loadReviews();
-      pushAssistant(`↶ 已撤销「${snapshot.label}」的上一批批量评审。`);
-    } catch (e) {
-      pushAssistant(`撤销批量评审失败: ${(e as Error).message}`);
-      // 撤销失败时恢复入口，允许重试
-      setLastBulk(snapshot);
-    }
-  };
-
-  const exportReviews = async () => {
-    if (!activeId) return;
-    try {
-      const r = await apiFetch<{ content: string; path: string; total: number; summary?: unknown }>(
-        `/api/v1/desktop/projects/${activeId}/review/export`,
-      );
-      pushAssistant(`📄 评审报告已导出到 \`${r.path}\`（${r.total} 条评审）。可在 evidence 分区查看。`);
-      // 刷新产物树，让 review-report.md 出现
-      const t = await apiFetch<{ tree: TreeNode }>(`/api/v1/desktop/projects/${activeId}/artifacts`);
-      setTree(t.tree);
-    } catch (e) {
-      pushAssistant(`导出评审失败: ${(e as Error).message}`);
-    }
-  };
-
-  // 切换工程时自动加载评审记录
-  useEffect(() => {
-    if (activeId) loadReviews();
-  }, [activeId, loadReviews]);
-
-  // 撤销入口：窗口结束后自动隐藏；每秒刷新节拍以更新倒计时显示。
-  useEffect(() => {
-    if (!lastBulk) return;
-    const remaining = lastBulk.ts + BULK_UNDO_WINDOW_MS - Date.now();
-    if (remaining <= 0) {
-      setLastBulk(null);
-      return;
-    }
-    const expire = window.setTimeout(() => setLastBulk(null), remaining);
-    const tick = window.setInterval(() => setUndoTick((n) => n + 1), 1000);
-    return () => {
-      window.clearTimeout(expire);
-      window.clearInterval(tick);
-    };
-  }, [lastBulk]);
-
-  // 产物树评审标记：每个文件取最新一条评审结果，映射成状态色。
-  const reviewTones = useMemo(() => reviewToneByArtifact(reviews), [reviews]);
-  const reviewCounts = useMemo(() => countReviewTones(reviewTones), [reviewTones]);
-  const reviewedTotal = REVIEW_TONES.reduce((n, t) => n + reviewCounts[t], 0);
-  const latestReviews = useMemo(() => latestReviewByArtifact(reviews), [reviews]);
-  // 文件在评审后被修改 → 评审结论过期；筛选「待修订」时也会带上这些文件。
-  const stalePaths = useMemo(
-    () => staleArtifactsByTree(tree, latestReviews),
-    [tree, latestReviews],
-  );
 
   // 窗口重新获得焦点 / 切回标签页时自动刷新产物树与评审，避免外部改动不可见。
   useEffect(() => {
@@ -925,68 +804,6 @@ export default function DesktopWorkspacePage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // ── Read artifact file ─────────────────────────────────────────────────
-  const handleSelectFile = async (
-    relPath: string,
-    opts?: { pushHistory?: boolean },
-  ) => {
-    if (!activeId) return;
-    const currentEntry = historyRef.current.list[historyRef.current.index];
-    if (opts?.pushHistory !== false && currentEntry !== relPath) {
-      const cur = historyRef.current;
-      const next = [...cur.list.slice(0, cur.index + 1), relPath].slice(-50);
-      historyRef.current = { list: next, index: next.length - 1 };
-      setHistory(next);
-      setHistoryIndex(next.length - 1);
-      setRecentFiles((prev) => [relPath, ...prev.filter((p) => p !== relPath)].slice(0, 8));
-    }
-    setSelectedFile(relPath);
-    setHighlightLine(null);
-    setLineStart("");
-    setLineEnd("");
-    // 展开该文件所属分区（若未展开）
-    const section = sectionOf(relPath);
-    if (section && !openSections[section]) {
-      setOpenSections((s) => ({ ...s, [section]: true }));
-    }
-    try {
-      const res = await apiFetch<{
-        content: string | null; binary: boolean; message?: string; truncated?: boolean;
-      }>(
-        `/api/v1/desktop/projects/${activeId}/artifacts/${encodeURIComponent(relPath).replace(/%2F/g, "/")}`,
-      );
-      setFileContent(res.binary ? res.message || "(二进制文件)" : res.content || "");
-      setFileNotice(res.truncated ? (res.message || "文件过大，仅显示部分内容") : null);
-    } catch (e) {
-      setFileContent(`读取失败: ${(e as Error).message}`);
-      setFileNotice(null);
-    }
-  };
-
-  const copySelectedPath = async () => {
-    if (!selectedFile) return;
-    try {
-      await navigator.clipboard.writeText(selectedFile);
-      setCopiedPath(true);
-      window.setTimeout(() => setCopiedPath(false), 1500);
-    } catch {
-      pushAssistant("复制路径失败：当前环境不允许访问剪贴板。");
-    }
-  };
-
-  const revealSelectedFile = async () => {
-    if (!activeId || !selectedFile) return;
-    const api = getDesktopBridge();
-    if (!api?.revealArtifact) {
-      pushAssistant("「在文件管理器中显示」仅在桌面端可用。");
-      return;
-    }
-    const res = await api.revealArtifact(activeId, selectedFile);
-    if (!res?.ok) {
-      pushAssistant(`无法在文件管理器中显示: ${res?.error || "未知错误"}`);
-    }
-  };
-
   const artifactFiles = useMemo(() => flattenFiles(tree), [tree]);
 
   // 预览行高亮：优先使用评审行范围，其次是全文搜索命中行。
@@ -999,16 +816,6 @@ export default function DesktopWorkspacePage() {
   const previewLineRange = reviewLineRange
     ?? (highlightLine ? { start: highlightLine, end: highlightLine } : null);
 
-  // 最近打开 / 前进后退
-  const goHistory = (delta: number) => {
-    const cur = historyRef.current;
-    const next = cur.index + delta;
-    if (next < 0 || next >= cur.list.length) return;
-    historyRef.current = { ...cur, index: next };
-    setHistoryIndex(next);
-    void handleSelectFile(cur.list[next], { pushHistory: false });
-  };
-  goHistoryRef.current = goHistory;
 
   // 证据缺口：未评审 + 过期评审 + 未闭环问题
   const gapFiles = useMemo(() => {
