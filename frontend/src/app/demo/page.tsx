@@ -1,298 +1,192 @@
 'use client';
 
-import { useCallback, useEffect, useReducer, useState } from 'react';
-import snapshot from '@/lib/demo-pipeline-snapshot.generated.json';
+import { useEffect, useMemo, useState } from 'react';
+import ReplayEvidencePanel from '@/components/demo/replay-evidence-panel';
 import {
-  groupSteps,
-  type PipelineStepDef,
-  type StageDefinition,
-} from '@/lib/pipeline-stages';
+  buildReplayTimeline,
+  getReplayArtifactUrl,
+  groupReplaySteps,
+  loadReplayManifest,
+  replayStepStatusAt,
+  type ReplayManifest,
+  type ReplayStage,
+  type ReplayStep,
+} from '@/lib/demo-replay';
 
-/* ─── Types ─── */
+const OUTCOME_LABELS: Record<string, string> = {
+  green: '全部硬门禁通过',
+  red: '真实运行失败',
+  unverified: '证据不完整，未验证',
+  'awaiting-signoff': '等待人工签批',
+  unknown: '结论未知',
+};
 
-type Phase = 'idle' | 'running' | 'complete';
-type StepStatus = 'pending' | 'running' | 'completed';
-type DefinitionSource = 'backend' | 'snapshot' | null;
-
-interface StepState extends PipelineStepDef {
-  status: StepStatus;
+function outcomeClass(outcome: string): string {
+  if (outcome === 'green') return 'border-green-700 bg-green-950/40 text-green-300';
+  if (outcome === 'red') return 'border-red-800 bg-red-950/40 text-red-300';
+  return 'border-amber-700 bg-amber-950/30 text-amber-300';
 }
-
-interface StageState extends StageDefinition {
-  steps: StepState[];
-  status: StepStatus;
-}
-
-interface State {
-  phase: Phase;
-  stages: StageState[];
-  definitionSource: DefinitionSource;
-  loadError: boolean;
-}
-
-type Action =
-  | { type: 'SET_DEFS'; defs: PipelineStepDef[]; source: Exclude<DefinitionSource, null> }
-  | { type: 'LOAD_ERROR' }
-  | { type: 'START' }
-  | { type: 'MARK_STAGE_RUNNING'; index: number }
-  | { type: 'MARK_STAGE_COMPLETED'; index: number }
-  | { type: 'FINISH' };
-
-const STAGE_DURATION_MS = 900;
-const STAGE_GAP_MS = 150;
-
-/* ─── Reducer ─── */
-
-function initState(): State {
-  return { phase: 'idle', stages: [], definitionSource: null, loadError: false };
-}
-
-function toStageStates(defs: PipelineStepDef[]): StageState[] {
-  return groupSteps(defs).map((stage) => ({
-    ...stage,
-    status: 'pending' as const,
-    steps: stage.steps.map((step) => ({ ...step, status: 'pending' as const })),
-  }));
-}
-
-function applyStatus(stages: StageState[], index: number, status: StepStatus): StageState[] {
-  return stages.map((stage, stageIndex) => {
-    const nextStatus: StepStatus =
-      stageIndex < index ? 'completed' : stageIndex === index ? status : 'pending';
-    return {
-      ...stage,
-      status: nextStatus,
-      steps: stage.steps.map((step) => ({ ...step, status: nextStatus })),
-    };
-  });
-}
-
-function reducer(state: State, action: Action): State {
-  switch (action.type) {
-    case 'SET_DEFS':
-      return {
-        ...state,
-        stages: toStageStates(action.defs),
-        definitionSource: action.source,
-        loadError: false,
-      };
-
-    case 'LOAD_ERROR':
-      return { ...state, stages: [], definitionSource: null, loadError: true };
-
-    case 'START':
-      return {
-        ...state,
-        phase: 'running',
-        stages: state.stages.map((stage) => ({
-          ...stage,
-          status: 'pending' as const,
-          steps: stage.steps.map((step) => ({ ...step, status: 'pending' as const })),
-        })),
-      };
-
-    case 'MARK_STAGE_RUNNING':
-      return { ...state, phase: 'running', stages: applyStatus(state.stages, action.index, 'running') };
-
-    case 'MARK_STAGE_COMPLETED':
-      return { ...state, stages: applyStatus(state.stages, action.index, 'completed') };
-
-    case 'FINISH':
-      return {
-        ...state,
-        phase: 'complete',
-        stages: state.stages.map((stage) => ({
-          ...stage,
-          status: 'completed' as const,
-          steps: stage.steps.map((step) => ({ ...step, status: 'completed' as const })),
-        })),
-      };
-
-    default:
-      return state;
-  }
-}
-
-/* ─── Component ─── */
 
 export default function DemoPage() {
-  const [state, dispatch] = useReducer(reducer, undefined, initState);
-  const { phase, stages, definitionSource, loadError } = state;
-
-  const totalSteps = stages.reduce((sum, stage) => sum + stage.steps.length, 0);
+  const [manifest, setManifest] = useState<ReplayManifest | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [selectedStageId, setSelectedStageId] = useState('requirements');
+  const [showSteps, setShowSteps] = useState(false);
+  const [cursorMs, setCursorMs] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-
-    const loadSnapshotFallback = () => {
-      const defs = snapshot.steps;
-      if (Array.isArray(defs) && defs.length > 0) {
-        dispatch({ type: 'SET_DEFS', defs, source: 'snapshot' });
-      } else {
-        dispatch({ type: 'LOAD_ERROR' });
-      }
-    };
-
-    fetch('/api/v1/pipeline/steps')
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = await response.json();
-        const defs = payload?.data?.steps;
-        if (!Array.isArray(defs) || defs.length === 0) throw new Error('invalid steps payload');
-        return defs as PipelineStepDef[];
+    loadReplayManifest()
+      .then((value) => {
+        if (!cancelled) setManifest(value);
       })
-      .then((defs) => {
-        if (!cancelled) dispatch({ type: 'SET_DEFS', defs, source: 'backend' });
-      })
-      .catch(() => {
-        if (!cancelled) loadSnapshotFallback();
+      .catch((error) => {
+        if (!cancelled) setLoadError(error instanceof Error ? error.message : '未知错误');
       });
-
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, []);
 
+  const timeline = useMemo(() => manifest ? buildReplayTimeline(manifest) : null, [manifest]);
+
   useEffect(() => {
-    if (phase !== 'running' || stages.length === 0) return;
+    if (!playing || !timeline) return;
+    const startedAt = Date.now();
+    const fromMs = cursorMs ?? timeline.startMs;
+    const speed = timeline.durationMs > 60_000 ? timeline.durationMs / 60_000 : 1;
+    const timer = setInterval(() => {
+      const next = Math.min(timeline.endMs, fromMs + (Date.now() - startedAt) * speed);
+      setCursorMs(next);
+      if (next >= timeline.endMs) setPlaying(false);
+    }, 100);
+    return () => clearInterval(timer);
+  }, [playing, timeline, cursorMs]);
 
-    let current = 0;
-    let timer: ReturnType<typeof setTimeout>;
-
-    const runStage = () => {
-      if (current >= stages.length) {
-        dispatch({ type: 'FINISH' });
-        return;
-      }
-
-      dispatch({ type: 'MARK_STAGE_RUNNING', index: current });
-      timer = setTimeout(() => {
-        dispatch({ type: 'MARK_STAGE_COMPLETED', index: current });
-        current += 1;
-        timer = setTimeout(runStage, STAGE_GAP_MS);
-      }, STAGE_DURATION_MS);
+  const finalStages = useMemo(() => manifest ? groupReplaySteps(manifest) : [], [manifest]);
+  const displayStages = useMemo(() => {
+    if (!manifest) return [];
+    if (cursorMs === null) return finalStages;
+    const replayManifest = {
+      ...manifest,
+      steps: manifest.steps.map((step) => ({ ...step, status: replayStepStatusAt(step, cursorMs) })),
     };
+    return groupReplaySteps(replayManifest);
+  }, [manifest, finalStages, cursorMs]);
 
-    runStage();
-    return () => clearTimeout(timer);
-    // 仅以阶段数量作为「启动一次」的信号：stages 每次 dispatch 都会生成新数组，
-    // 纳入依赖会清理计时器并从第一阶段重排。
-  }, [phase, stages.length]);
+  const selectedStage = finalStages.find((stage) => stage.id === selectedStageId) ?? finalStages[0];
+  const replayProgress = timeline && cursorMs !== null
+    ? Math.min(100, Math.max(0, ((cursorMs - timeline.startMs) / Math.max(1, timeline.durationMs)) * 100))
+    : 0;
 
-  const handleStart = useCallback(() => dispatch({ type: 'START' }), []);
-
-  const completedStages = stages.filter((stage) => stage.status === 'completed').length;
-  const progress = stages.length > 0 ? Math.round((completedStages / stages.length) * 100) : 0;
-  const running = phase === 'running' || phase === 'complete';
+  const startReplay = () => {
+    if (!timeline) return;
+    setCursorMs(timeline.startMs);
+    setPlaying(true);
+  };
 
   return (
     <main className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-950 to-black text-white">
-      <div className="max-w-5xl mx-auto px-4 py-12">
-        <header className="text-center mb-10">
-          <h1 className="text-4xl font-bold mb-3 bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-transparent">
-            yuleOSH Pipeline Demo
+      <div className="mx-auto max-w-6xl px-4 py-10">
+        <header className="mb-8 text-center">
+          <div data-testid="real-replay-badge" className="mb-3 inline-flex rounded-full border border-blue-700 bg-blue-950/40 px-3 py-1 text-xs text-blue-300">
+            真实历史运行回放
+          </div>
+          <h1 className="mb-3 bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-4xl font-bold text-transparent">
+            yuleOSH Pipeline 实证演示
           </h1>
-          <p className="text-gray-400">
-            从需求到证据包 — {stages.length || 7} 个阶段、{totalSteps || 104} 个步骤的可审核交付
-          </p>
+          <p className="text-gray-400">七阶段价值视图，完整真实步骤与证据按需下钻</p>
         </header>
 
-        {definitionSource === 'snapshot' && (
-          <div
-            data-testid="offline-snapshot-notice"
-            role="status"
-            className="mb-8 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
-          >
-            离线快照演示：实时后端不可用，当前 {totalSteps} 个步骤来自构建时 PIPELINE_STEPS
-            只读快照，不代表后端在线。
-          </div>
-        )}
-
         {loadError && (
-          <div role="alert" className="mb-8 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-            步骤定义加载失败，请确认后端 /api/v1/pipeline/steps 可用后重试。
+          <div role="alert" className="rounded-xl border border-red-800 bg-red-950/40 p-5 text-red-200">
+            <h2 className="font-semibold">真实回放加载失败</h2>
+            <p className="mt-2 text-sm">{loadError}</p>
+            <p className="mt-2 text-xs text-red-300">请发布由真实 PipelineSession 导出的 ReplayBundle；本页不会回退到模拟动画。</p>
           </div>
         )}
 
-        {!loadError && stages.length === 0 && (
-          <div className="text-center py-16">
-            <div className="animate-pulse text-gray-500">加载步骤定义中...</div>
-          </div>
-        )}
+        {!manifest && !loadError && <div className="py-20 text-center text-gray-500">读取真实运行记录中...</div>}
 
-        {!loadError && stages.length > 0 && phase === 'idle' && (
-          <div className="space-y-8">
-            <div className="grid gap-3 sm:grid-cols-2">
-              {stages.map((stage, index) => (
-                <StageCard key={stage.id} stage={stage} order={index + 1} />
-              ))}
-            </div>
-
-            <div className="text-center">
-              <button
-                onClick={handleStart}
-                className="px-8 py-3 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 rounded-xl font-semibold text-lg transition shadow-lg shadow-purple-500/20"
-              >
-                🎮 启动 Demo
-              </button>
-              <p className="mt-4 text-sm text-gray-500">
-                模拟播放，不执行真实 Pipeline，也不产生工程证据
-              </p>
-            </div>
-
-            <StepBrowser stages={stages} totalSteps={totalSteps} />
-          </div>
-        )}
-
-        {running && (
-          <div className="space-y-8">
-            <div>
-              <div className="bg-gray-800 rounded-full h-3 mb-3 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-blue-500 to-purple-600 transition-all duration-500 ease-out"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-              <div className="flex justify-between text-sm text-gray-500">
-                <span>
-                  {completedStages}/{stages.length} 阶段完成
-                </span>
-                <span className={phase === 'complete' ? 'text-green-400' : 'text-blue-400'}>
-                  {phase === 'complete' ? '✅ 已完成' : '⏳ 运行中...'}
-                </span>
-              </div>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              {stages.map((stage, index) => (
-                <StageCard key={stage.id} stage={stage} order={index + 1} />
-              ))}
-            </div>
-
-            <StepBrowser stages={stages} totalSteps={totalSteps} />
-
-            {phase === 'complete' && (
-              <div className="text-center bg-gradient-to-r from-blue-600/20 to-purple-600/20 border border-blue-800/50 rounded-2xl p-8">
-                <h2 className="text-2xl font-bold mb-2">🎉 全流程演示完成</h2>
-                <p className="text-gray-400 mb-6">
-                  {stages.length} 个阶段、{totalSteps} 个步骤的模拟编排已结束。注册后可运行真实 Pipeline。
-                </p>
-                <div className="flex flex-wrap gap-4 justify-center">
-                  <a
-                    href="/pricing"
-                    className="px-8 py-3 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 rounded-xl font-semibold transition"
-                  >
-                    查看定价 →
-                  </a>
-                  <button
-                    onClick={handleStart}
-                    className="px-8 py-3 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-xl font-semibold transition"
-                  >
-                    重新播放
-                  </button>
+        {manifest && (
+          <div className="space-y-7">
+            <section className={`rounded-2xl border p-5 ${outcomeClass(manifest.run.outcome)}`}>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <p className="text-sm opacity-80">本次真实 run 最终结果</p>
+                  <h2 className="mt-1 text-2xl font-semibold">{OUTCOME_LABELS[manifest.run.outcome] ?? manifest.run.outcome}</h2>
+                  <p className="mt-2 text-sm opacity-80">{manifest.run.reason}</p>
+                </div>
+                <div className="text-right text-sm">
+                  <div>Run ID</div>
+                  <code className="mt-1 block rounded bg-black/30 px-2 py-1">{manifest.run.id}</code>
                 </div>
               </div>
+              <dl className="mt-5 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                <Meta label="样例项目" value={manifest.run.project} />
+                <Meta label="源码 commit" value={manifest.run.source_commit || '未记录'} />
+                <Meta label="开始时间" value={formatTime(manifest.run.created_at)} />
+                <Meta label="步骤 / Gate" value={`${manifest.steps.length} / ${manifest.gates.length}`} />
+              </dl>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <a href={getReplayArtifactUrl(manifest.evidence_pack)} download className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-500">
+                  下载证据包
+                </a>
+                <a href={getReplayArtifactUrl(manifest.source_spec)} target="_blank" rel="noreferrer" className="rounded-lg border border-gray-600 px-4 py-2 text-sm hover:border-gray-400">
+                  查看源 spec
+                </a>
+                {timeline && !playing && (
+                  <button onClick={startReplay} className="rounded-lg border border-purple-500 px-4 py-2 text-sm text-purple-200 hover:bg-purple-950/40">
+                    {cursorMs === null ? '播放真实记录' : '重新播放真实记录'}
+                  </button>
+                )}
+                {playing && <span className="rounded-lg border border-blue-500 px-4 py-2 text-sm text-blue-200">正在回放真实记录</span>}
+              </div>
+            </section>
+
+            {timeline && cursorMs !== null && (
+              <section aria-label="历史回放进度">
+                <div className="mb-2 flex justify-between text-xs text-gray-400">
+                  <span>回放进度（不是实时执行）</span>
+                  <span>{Math.round(replayProgress)}%</span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-gray-800">
+                  <div className="h-full bg-blue-500 transition-all" style={{ width: `${replayProgress}%` }} />
+                </div>
+              </section>
             )}
+
+            <section>
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-lg font-semibold">七个价值阶段</h2>
+                <span className="text-xs text-gray-500">点击阶段查看真实证据</span>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {displayStages.map((stage, index) => (
+                  <StageCard
+                    key={stage.id}
+                    stage={stage}
+                    order={index + 1}
+                    selected={selectedStage?.id === stage.id}
+                    onSelect={() => setSelectedStageId(stage.id)}
+                  />
+                ))}
+              </div>
+            </section>
+
+            {selectedStage && <ReplayEvidencePanel stage={selectedStage} manifest={manifest} />}
+
+            <section>
+              <div className="text-center">
+                <button
+                  data-testid="toggle-all-steps"
+                  onClick={() => setShowSteps((value) => !value)}
+                  className="rounded-lg border border-gray-700 bg-gray-800 px-5 py-2 text-sm hover:bg-gray-700"
+                >
+                  {showSteps ? '收起完整步骤' : `查看完整 ${manifest.steps.length} 步`}
+                </button>
+              </div>
+              {showSteps && <StepBrowser stages={displayStages} />}
+            </section>
           </div>
         )}
       </div>
@@ -300,92 +194,82 @@ export default function DemoPage() {
   );
 }
 
-/* ─── Step browser (drill-down) ─── */
-
-function StepBrowser({ stages, totalSteps }: { stages: StageState[]; totalSteps: number }) {
-  const [open, setOpen] = useState(false);
-
+function Meta({ label, value }: { label: string; value: string }) {
   return (
-    <div className="space-y-6">
-      <div className="text-center">
-        <button
-          onClick={() => setOpen((value) => !value)}
-          data-testid="toggle-all-steps"
-          className="px-5 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-lg text-sm transition"
-        >
-          {open ? '收起完整步骤' : `查看完整 ${totalSteps} 步`}
-        </button>
-      </div>
-
-      {open && (
-        <div className="space-y-6">
-          {stages.map((stage) => (
-            <section key={stage.id} className="rounded-xl border border-gray-800 bg-gray-900/40 p-4">
-              <h2 className="mb-3 text-sm font-semibold text-gray-300">
-                {stage.icon} {stage.label}
-                <span className="ml-2 font-normal text-gray-500">{stage.steps.length} 步</span>
-              </h2>
-              <div className="space-y-1">
-                {stage.steps.map((step) => (
-                  <div
-                    key={step.key}
-                    data-testid="step-row"
-                    className={`flex items-center gap-3 rounded-lg px-3 py-2 text-xs ${
-                      step.status === 'completed'
-                        ? 'text-green-300'
-                        : step.status === 'running'
-                          ? 'text-blue-300'
-                          : 'text-gray-500'
-                    }`}
-                  >
-                    <span className="w-10 text-right text-gray-500">#{step.index}</span>
-                    <span className="flex-1">{step.name}</span>
-                    <span className="text-gray-500">{step.agent}</span>
-                    <span className="w-5 text-right">
-                      {step.status === 'completed' ? '✅' : step.status === 'running' ? '⏳' : '⏸️'}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
+    <div className="rounded-lg bg-black/20 p-3">
+      <dt className="opacity-60">{label}</dt>
+      <dd className="mt-1 break-all font-mono">{value}</dd>
     </div>
   );
 }
 
-/* ─── Stage card ─── */
+function formatTime(value: string | null): string {
+  if (!value) return '未记录';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('zh-CN');
+}
 
-function StageCard({ stage, order }: { stage: StageState; order: number }) {
+function StageCard({ stage, order, selected, onSelect }: {
+  stage: ReplayStage;
+  order: number;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   return (
-    <div
-      data-testid="stage-card"
-      className={`rounded-xl border p-4 transition-all duration-500 ${
-        stage.status === 'completed'
-          ? 'bg-green-900/20 border-green-700/50 text-green-300'
-          : stage.status === 'running'
-            ? 'bg-blue-900/20 border-blue-500 text-blue-300'
-            : 'bg-gray-800/30 border-gray-700/30 text-gray-400'
-      }`}
-    >
-      <div className="flex items-start gap-3">
-        <span className="text-2xl">{stage.icon}</span>
-        <div className="flex-1">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <span className="text-gray-500">阶段 {order}</span>
-            <span>{stage.label}</span>
-          </div>
-          <p className="mt-1 text-xs opacity-80">{stage.description}</p>
-          <p className="mt-2 text-xs text-gray-500">{stage.steps.length} 个步骤</p>
+    <div data-testid="stage-card" className={`rounded-xl border transition ${selected ? 'border-blue-500 bg-blue-950/30' : 'border-gray-800 bg-gray-900/50'}`}>
+      <button data-testid={`stage-card-${stage.id}`} onClick={onSelect} className="h-full w-full p-4 text-left">
+        <div className="flex items-start gap-3">
+          <span className="text-2xl" aria-hidden="true">{stage.icon}</span>
+          <span className="flex-1">
+            <span className="block text-xs text-gray-500">阶段 {order}</span>
+            <span className="mt-1 block font-medium text-gray-100">{stage.label}</span>
+            <span className="mt-2 block text-xs leading-5 text-gray-400">{stage.description}</span>
+          </span>
+          <StatusBadge status={stage.finalStatus} />
         </div>
-        <span className="text-sm">
-          {stage.status === 'completed' && '✅'}
-          {stage.status === 'running' && (
-            <span className="inline-block h-4 w-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
-          )}
-          {stage.status === 'pending' && '⏸️'}
-        </span>
+        <span className="mt-3 block text-xs text-gray-500">{stage.steps.length} 个步骤</span>
+      </button>
+    </div>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const color = status === 'completed' || status === 'passed'
+    ? 'bg-green-950 text-green-300'
+    : status === 'failed'
+      ? 'bg-red-950 text-red-300'
+      : 'bg-gray-800 text-gray-300';
+  return <span className={`rounded px-2 py-1 text-xs ${color}`}>{status}</span>;
+}
+
+function StepBrowser({ stages }: { stages: ReplayStage[] }) {
+  return (
+    <div className="mt-6 space-y-5">
+      {stages.map((stage) => (
+        <section key={stage.id} className="rounded-xl border border-gray-800 bg-gray-900/40 p-4">
+          <h3 className="mb-3 text-sm font-semibold text-gray-300">{stage.label} · {stage.steps.length} 步</h3>
+          <div className="space-y-1">
+            {stage.steps.map((step) => <StepRow key={step.key} step={step} />)}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function StepRow({ step }: { step: ReplayStep }) {
+  return (
+    <div data-testid="step-row" className="rounded-lg bg-black/20 px-3 py-2">
+      <div data-testid={`step-row-${step.index}`} className="text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="w-10 text-gray-500">#{step.index}</span>
+          <span className="min-w-40 flex-1 text-gray-300">{step.name}</span>
+          <span className="text-gray-500">{step.agent}</span>
+          <StatusBadge status={step.status} />
+        </div>
+        {step.errors.map((error, index) => (
+          <p key={`${index}-${error}`} className="ml-12 mt-2 text-red-300">{error}</p>
+        ))}
       </div>
     </div>
   );
