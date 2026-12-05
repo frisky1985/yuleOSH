@@ -1,0 +1,630 @@
+{
+  "source": "PIPELINE_STEPS",
+  "count": 104,
+  "steps": [
+    {
+      "index": 1,
+      "key": "sys-requirements",
+      "agent": "小明",
+      "name": "系统需求获取 (SYS.1)"
+    },
+    {
+      "index": 2,
+      "key": "sys-architecture",
+      "agent": "Claude",
+      "name": "系统架构设计 (SYS.2)"
+    },
+    {
+      "index": 3,
+      "key": "sys-verification",
+      "agent": "小克",
+      "name": "系统验证规划 (SYS.3)"
+    },
+    {
+      "index": 4,
+      "key": "sys-integration",
+      "agent": "小克",
+      "name": "系统集成测试规划 (SYS.4)"
+    },
+    {
+      "index": 5,
+      "key": "sys-validation",
+      "agent": "小明",
+      "name": "系统确认 (SYS.5)"
+    },
+    {
+      "index": 6,
+      "key": "sys-req-review",
+      "agent": "小克",
+      "name": "系统需求/架构评审 (确定性门禁)"
+    },
+    {
+      "index": 7,
+      "key": "spec-check",
+      "agent": "小明",
+      "name": "OpenSpec 合规检查"
+    },
+    {
+      "index": 8,
+      "key": "super-analysis",
+      "agent": "小明",
+      "name": "S.U.P.E.R 启动分析"
+    },
+    {
+      "index": 9,
+      "key": "prd",
+      "agent": "Hermes",
+      "name": "产品需求分析"
+    },
+    {
+      "index": 10,
+      "key": "prd-review",
+      "agent": "小马",
+      "name": "PRD 质量审查"
+    },
+    {
+      "index": 11,
+      "key": "architecture",
+      "agent": "Claude",
+      "name": "架构设计"
+    },
+    {
+      "index": 12,
+      "key": "arch-review",
+      "agent": "小克",
+      "name": "架构审查"
+    },
+    {
+      "index": 13,
+      "key": "development",
+      "agent": "Claude",
+      "name": "开发计划与代码实现"
+    },
+    {
+      "index": 14,
+      "key": "development-review",
+      "agent": "小克",
+      "name": "开发产物审查"
+    },
+    {
+      "index": 15,
+      "key": "codegen-deploy",
+      "agent": "小明",
+      "name": "代码产物部署"
+    },
+    {
+      "index": 16,
+      "key": "internal-code-review",
+      "agent": "小克",
+      "name": "代码实现预审"
+    },
+    {
+      "index": 17,
+      "key": "claude-review",
+      "agent": "Claude",
+      "name": "Claude 方案评审 (外部 agent)"
+    },
+    {
+      "index": 18,
+      "key": "test-planning",
+      "agent": "Claude",
+      "name": "测试规划"
+    },
+    {
+      "index": 19,
+      "key": "test-case-gen",
+      "agent": "小克",
+      "name": "结构化测试用例生成 (RTM)"
+    },
+    {
+      "index": 20,
+      "key": "test-codegen",
+      "agent": "小克",
+      "name": "单元测试代码生成 (SWE.4 覆盖证据)"
+    },
+    {
+      "index": 21,
+      "key": "verify-loop",
+      "agent": "小克",
+      "name": "自测 + Codex 验证 + 自测审查 (合并)"
+    },
+    {
+      "index": 22,
+      "key": "c-unit-test",
+      "agent": "小克",
+      "name": "C 单元测试 (Unity)"
+    },
+    {
+      "index": 23,
+      "key": "code-review",
+      "agent": "小克",
+      "name": "集成代码审查 + 嵌入式专项 (合并超集)"
+    },
+    {
+      "index": 24,
+      "key": "misra-review",
+      "agent": "小马",
+      "name": "MISRA 合规审查"
+    },
+    {
+      "index": 25,
+      "key": "integration-test",
+      "agent": "小克",
+      "name": "接口集成测试"
+    },
+    {
+      "index": 26,
+      "key": "qemu-verify",
+      "agent": "小克",
+      "name": "QEMU 仿真 + 覆盖率门禁 (合并)"
+    },
+    {
+      "index": 27,
+      "key": "coverage-review",
+      "agent": "小马",
+      "name": "测试覆盖审查"
+    },
+    {
+      "index": 28,
+      "key": "review-critical-safety",
+      "agent": "小明",
+      "name": "关键安全异常阻塞检查 (P0 GATE)"
+    },
+    {
+      "index": 29,
+      "key": "fault-injection",
+      "agent": "小克",
+      "name": "故障注入测试 (SWE.5/SWE.6)"
+    },
+    {
+      "index": 30,
+      "key": "merge-gate",
+      "agent": "小仓",
+      "name": "CM Gate — KG 一致性 + 仓库管理检查"
+    },
+    {
+      "index": 31,
+      "key": "test-qualification",
+      "agent": "小明",
+      "name": "合格性测试"
+    },
+    {
+      "index": 32,
+      "key": "val-validation",
+      "agent": "小明",
+      "name": "产品确认计划/报告 (VAL.1)"
+    },
+    {
+      "index": 33,
+      "key": "val-review",
+      "agent": "小克",
+      "name": "产品确认评审 (确定性门禁)"
+    },
+    {
+      "index": 34,
+      "key": "measurement",
+      "agent": "小仓",
+      "name": "测量计划/报告 (MAN.6)"
+    },
+    {
+      "index": 35,
+      "key": "measurement-review",
+      "agent": "小克",
+      "name": "测量评审 (确定性门禁)"
+    },
+    {
+      "index": 36,
+      "key": "risk-assessment",
+      "agent": "小仓",
+      "name": "风险评估与登记 (MAN.5)"
+    },
+    {
+      "index": 37,
+      "key": "risk-review",
+      "agent": "小克",
+      "name": "风险评审 (确定性门禁)"
+    },
+    {
+      "index": 38,
+      "key": "acq4-monitoring",
+      "agent": "小仓",
+      "name": "供应商监控 (ACQ.4)"
+    },
+    {
+      "index": 39,
+      "key": "acq4-review",
+      "agent": "小克",
+      "name": "供应商监控评审 (确定性门禁)"
+    },
+    {
+      "index": 40,
+      "key": "reu2-reuse",
+      "agent": "小仓",
+      "name": "复用识别与评估 (REU.2)"
+    },
+    {
+      "index": 41,
+      "key": "reu2-review",
+      "agent": "小克",
+      "name": "复用评审 (确定性门禁)"
+    },
+    {
+      "index": 42,
+      "key": "pim3-improvement",
+      "agent": "小仓",
+      "name": "过程改进 (PIM.3)"
+    },
+    {
+      "index": 43,
+      "key": "pim3-review",
+      "agent": "小克",
+      "name": "过程改进评审 (确定性门禁)"
+    },
+    {
+      "index": 44,
+      "key": "hwe1-requirements",
+      "agent": "小仓",
+      "name": "硬件需求分析 (HWE.1)"
+    },
+    {
+      "index": 45,
+      "key": "hwe1-review",
+      "agent": "小克",
+      "name": "硬件需求评审 (确定性门禁)"
+    },
+    {
+      "index": 46,
+      "key": "hwe2-design",
+      "agent": "小仓",
+      "name": "硬件设计 (HWE.2)"
+    },
+    {
+      "index": 47,
+      "key": "hwe2-review",
+      "agent": "小克",
+      "name": "硬件设计评审 (确定性门禁)"
+    },
+    {
+      "index": 48,
+      "key": "hwe3-implementation",
+      "agent": "小仓",
+      "name": "硬件实现核对 (HWE.3)"
+    },
+    {
+      "index": 49,
+      "key": "hwe3-review",
+      "agent": "小克",
+      "name": "硬件实现评审 (确定性门禁)"
+    },
+    {
+      "index": 50,
+      "key": "hwe4-verification",
+      "agent": "小仓",
+      "name": "硬件验证 (HWE.4)"
+    },
+    {
+      "index": 51,
+      "key": "hwe4-review",
+      "agent": "小克",
+      "name": "硬件验证评审 (确定性门禁)"
+    },
+    {
+      "index": 52,
+      "key": "mle1-requirements",
+      "agent": "小仓",
+      "name": "机器学习需求分析 (MLE.1)"
+    },
+    {
+      "index": 53,
+      "key": "mle1-review",
+      "agent": "小克",
+      "name": "机器学习需求评审 (确定性门禁)"
+    },
+    {
+      "index": 54,
+      "key": "mle2-approach",
+      "agent": "小仓",
+      "name": "机器学习方案 (MLE.2)"
+    },
+    {
+      "index": 55,
+      "key": "mle2-review",
+      "agent": "小克",
+      "name": "机器学习方案评审 (确定性门禁)"
+    },
+    {
+      "index": 56,
+      "key": "mle3-training",
+      "agent": "小仓",
+      "name": "机器学习训练记录 (MLE.3)"
+    },
+    {
+      "index": 57,
+      "key": "mle3-review",
+      "agent": "小克",
+      "name": "机器学习训练评审 (确定性门禁)"
+    },
+    {
+      "index": 58,
+      "key": "mle4-evaluation",
+      "agent": "小仓",
+      "name": "机器学习评估 (MLE.4)"
+    },
+    {
+      "index": 59,
+      "key": "mle4-review",
+      "agent": "小克",
+      "name": "机器学习评估评审 (确定性门禁)"
+    },
+    {
+      "index": 60,
+      "key": "sup1-quality",
+      "agent": "小仓",
+      "name": "质量保证计划 (SUP.1)"
+    },
+    {
+      "index": 61,
+      "key": "sup1-review",
+      "agent": "小克",
+      "name": "质量保证评审 (确定性门禁)"
+    },
+    {
+      "index": 62,
+      "key": "sup8-config",
+      "agent": "小仓",
+      "name": "配置管理与基线 (SUP.8)"
+    },
+    {
+      "index": 63,
+      "key": "sup8-review",
+      "agent": "小克",
+      "name": "配置管理评审 (确定性门禁)"
+    },
+    {
+      "index": 64,
+      "key": "sup9-problem",
+      "agent": "小仓",
+      "name": "问题与缺陷记录 (SUP.9)"
+    },
+    {
+      "index": 65,
+      "key": "sup9-review",
+      "agent": "小克",
+      "name": "问题解决评审 (确定性门禁)"
+    },
+    {
+      "index": 66,
+      "key": "sup10-change",
+      "agent": "小仓",
+      "name": "变更请求记录 (SUP.10)"
+    },
+    {
+      "index": 67,
+      "key": "sup10-review",
+      "agent": "小克",
+      "name": "变更请求评审 (确定性门禁)"
+    },
+    {
+      "index": 68,
+      "key": "man1-charter",
+      "agent": "小仓",
+      "name": "项目章程 (MAN.1)"
+    },
+    {
+      "index": 69,
+      "key": "man1-review",
+      "agent": "小克",
+      "name": "项目章程评审 (确定性门禁)"
+    },
+    {
+      "index": 70,
+      "key": "man2-requirements",
+      "agent": "小仓",
+      "name": "需求基线与变更 (MAN.2)"
+    },
+    {
+      "index": 71,
+      "key": "man2-review",
+      "agent": "小克",
+      "name": "需求管理评审 (确定性门禁)"
+    },
+    {
+      "index": 72,
+      "key": "man3-project",
+      "agent": "小仓",
+      "name": "项目计划与里程碑 (MAN.3)"
+    },
+    {
+      "index": 73,
+      "key": "man3-review",
+      "agent": "小克",
+      "name": "项目管理评审 (确定性门禁)"
+    },
+    {
+      "index": 74,
+      "key": "man4-quality",
+      "agent": "小仓",
+      "name": "质量管理 (MAN.4)"
+    },
+    {
+      "index": 75,
+      "key": "man4-review",
+      "agent": "小克",
+      "name": "质量管理评审 (确定性门禁)"
+    },
+    {
+      "index": 76,
+      "key": "acq1-preparation",
+      "agent": "小仓",
+      "name": "采购准备 (ACQ.1)"
+    },
+    {
+      "index": 77,
+      "key": "acq1-review",
+      "agent": "小克",
+      "name": "采购准备评审 (确定性门禁)"
+    },
+    {
+      "index": 78,
+      "key": "acq2-selection",
+      "agent": "小仓",
+      "name": "供应商选择 (ACQ.2)"
+    },
+    {
+      "index": 79,
+      "key": "acq2-review",
+      "agent": "小克",
+      "name": "供应商选择评审 (确定性门禁)"
+    },
+    {
+      "index": 80,
+      "key": "acq3-contract",
+      "agent": "小仓",
+      "name": "合同协议 (ACQ.3)"
+    },
+    {
+      "index": 81,
+      "key": "acq3-review",
+      "agent": "小克",
+      "name": "合同协议评审 (确定性门禁)"
+    },
+    {
+      "index": 82,
+      "key": "spl1-tendering",
+      "agent": "小仓",
+      "name": "供方投标 (SPL.1)"
+    },
+    {
+      "index": 83,
+      "key": "spl1-review",
+      "agent": "小克",
+      "name": "供方投标评审 (确定性门禁)"
+    },
+    {
+      "index": 84,
+      "key": "sup2-verification",
+      "agent": "小仓",
+      "name": "验证 (SUP.2)"
+    },
+    {
+      "index": 85,
+      "key": "sup2-review",
+      "agent": "小克",
+      "name": "验证评审 (确定性门禁)"
+    },
+    {
+      "index": 86,
+      "key": "sup3-validation",
+      "agent": "小仓",
+      "name": "确认 (SUP.3)"
+    },
+    {
+      "index": 87,
+      "key": "sup3-review",
+      "agent": "小克",
+      "name": "确认评审 (确定性门禁)"
+    },
+    {
+      "index": 88,
+      "key": "sup4-joint-review",
+      "agent": "小仓",
+      "name": "联合评审 (SUP.4)"
+    },
+    {
+      "index": 89,
+      "key": "sup4-review",
+      "agent": "小克",
+      "name": "联合评审门禁 (确定性)"
+    },
+    {
+      "index": 90,
+      "key": "sup5-audit",
+      "agent": "小仓",
+      "name": "审计 (SUP.5)"
+    },
+    {
+      "index": 91,
+      "key": "sup5-review",
+      "agent": "小克",
+      "name": "审计评审 (确定性门禁)"
+    },
+    {
+      "index": 92,
+      "key": "sup6-evaluation",
+      "agent": "小仓",
+      "name": "产品评价 (SUP.6)"
+    },
+    {
+      "index": 93,
+      "key": "sup6-review",
+      "agent": "小克",
+      "name": "产品评价评审 (确定性门禁)"
+    },
+    {
+      "index": 94,
+      "key": "sup7-documentation",
+      "agent": "小仓",
+      "name": "文档管理 (SUP.7)"
+    },
+    {
+      "index": 95,
+      "key": "sup7-review",
+      "agent": "小克",
+      "name": "文档管理评审 (确定性门禁)"
+    },
+    {
+      "index": 96,
+      "key": "pim1-establishment",
+      "agent": "小仓",
+      "name": "过程建立 (PIM.1)"
+    },
+    {
+      "index": 97,
+      "key": "pim1-review",
+      "agent": "小克",
+      "name": "过程建立评审 (确定性门禁)"
+    },
+    {
+      "index": 98,
+      "key": "pim2-assessment",
+      "agent": "小仓",
+      "name": "过程评估 (PIM.2)"
+    },
+    {
+      "index": 99,
+      "key": "pim2-review",
+      "agent": "小克",
+      "name": "过程评估评审 (确定性门禁)"
+    },
+    {
+      "index": 100,
+      "key": "reu1-assets",
+      "agent": "小仓",
+      "name": "复用资产管理 (REU.1)"
+    },
+    {
+      "index": 101,
+      "key": "reu1-review",
+      "agent": "小克",
+      "name": "复用资产评审 (确定性门禁)"
+    },
+    {
+      "index": 102,
+      "key": "spl2-release",
+      "agent": "小仓",
+      "name": "产品发布清单 (SPL.2)"
+    },
+    {
+      "index": 103,
+      "key": "spl2-review",
+      "agent": "小克",
+      "name": "发布评审 (确定性门禁)"
+    },
+    {
+      "index": 104,
+      "key": "final-report",
+      "agent": "小明",
+      "name": "最终报告"
+    }
+  ]
+}

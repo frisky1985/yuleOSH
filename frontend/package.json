@@ -4,9 +4,9 @@
   "private": true,
   "scripts": {
     "gen:role-contract": "python3 ../scripts/gen_role_contract.py",
-    "predev": "python3 ../scripts/gen_role_contract.py",
+    "predev": "python3 ../scripts/gen_role_contract.py && python3 ../scripts/gen_demo_pipeline_snapshot.py",
     "dev": "next dev",
-    "prebuild": "python3 ../scripts/gen_role_contract.py",
+    "prebuild": "python3 ../scripts/gen_role_contract.py && python3 ../scripts/gen_demo_pipeline_snapshot.py",
     "build": "next build && python3 scripts/inject-meta-csp.py",
     "start": "next start",
     "lint": "eslint",

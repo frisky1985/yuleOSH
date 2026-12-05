@@ -1,6 +1,7 @@
 'use client';
 
 import { useReducer, useEffect, useCallback } from 'react';
+import pipelineSnapshot from '@/lib/demo-pipeline-snapshot.generated.json';
 
 /* ─── Types ─── */
 
@@ -114,10 +115,11 @@ interface State {
   stepDefs: StepDef[];
   steps: Step[];
   loadError: boolean;
+  definitionSource: 'backend' | 'snapshot' | null;
 }
 
 type Action =
-  | { type: 'SET_DEFS'; stepDefs: StepDef[] }
+  | { type: 'SET_DEFS'; stepDefs: StepDef[]; source: 'backend' | 'snapshot' }
   | { type: 'LOAD_ERROR' }
   | { type: 'START' }
   | { type: 'MARK_RUNNING'; index: number }
@@ -125,7 +127,13 @@ type Action =
   | { type: 'FINISH' };
 
 function initState(): State {
-  return { phase: 'idle', stepDefs: [], steps: [], loadError: false };
+  return {
+    phase: 'idle',
+    stepDefs: [],
+    steps: [],
+    loadError: false,
+    definitionSource: null,
+  };
 }
 
 function steplize(defs: StepDef[]): Step[] {
@@ -145,10 +153,17 @@ function reducer(state: State, action: Action): State {
         stepDefs: action.stepDefs,
         steps: steplize(action.stepDefs),
         loadError: false,
+        definitionSource: action.source,
       };
 
     case 'LOAD_ERROR':
-      return { phase: 'idle', stepDefs: [], steps: [], loadError: true };
+      return {
+        phase: 'idle',
+        stepDefs: [],
+        steps: [],
+        loadError: true,
+        definitionSource: null,
+      };
 
     case 'START':
       return { ...state, phase: 'running', steps: steplize(state.stepDefs) };
@@ -200,10 +215,15 @@ export default function DemoPage() {
         if (!data?.ok || !Array.isArray(stepDefs) || stepDefs.length === 0) {
           throw new Error('Invalid pipeline steps response');
         }
-        dispatch({ type: 'SET_DEFS', stepDefs });
+        dispatch({ type: 'SET_DEFS', stepDefs, source: 'backend' });
       })
       .catch(() => {
-        dispatch({ type: 'LOAD_ERROR' });
+        const stepDefs = pipelineSnapshot.steps;
+        if (Array.isArray(stepDefs) && stepDefs.length > 0) {
+          dispatch({ type: 'SET_DEFS', stepDefs, source: 'snapshot' });
+        } else {
+          dispatch({ type: 'LOAD_ERROR' });
+        }
       });
   }, []);
 
@@ -257,9 +277,11 @@ export default function DemoPage() {
     : 0;
   const headerDescription = state.loadError
     ? '步骤定义不可用'
-    : steps.length > 0
-      ? `从需求到证据包，${steps.length} 步一键自动化`
-      : '正在加载真实步骤定义';
+    : state.definitionSource === 'snapshot'
+      ? `离线快照，${steps.length} 步流程`
+      : steps.length > 0
+        ? `从需求到证据包，${steps.length} 步一键自动化`
+        : '正在加载真实步骤定义';
 
   return (
     <main className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-950 to-black text-white">
@@ -275,6 +297,17 @@ export default function DemoPage() {
             模拟演示：仅播放步骤动画，不执行真实 Pipeline，不生成工程证据或审核结论。
           </p>
         </header>
+
+        {state.definitionSource === 'snapshot' && (
+          <div
+            data-testid="offline-snapshot-notice"
+            role="status"
+            className="mb-6 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
+          >
+            离线快照演示：实时后端不可用，当前 {steps.length} 个步骤来自构建时
+            PIPELINE_STEPS 只读快照，不代表后端在线。
+          </div>
+        )}
 
         {phase === 'idle' && state.loadError && (
           <div role="alert" className="text-center py-10">
