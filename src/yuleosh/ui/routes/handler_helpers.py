@@ -213,7 +213,11 @@ def handle_get(handler) -> None:
     elif path == "/pipeline-board":
         handler._serve_file(UI_DIR / "pages" / "pipeline-board.html", "text/html; charset=utf-8")
     elif path == "/demo":
-        handler._serve_page("demo.html", {})
+        # Serve the Next.js demo (frontend/out/demo) instead of the legacy
+        # pages/demo.html, so local and deployed builds show the same
+        # phase-grouped demo and the old mock page cannot drift.
+        handler._serve_static("/demo")
+        return
     elif path.startswith("/api/v1/pipeline/status/"):
         from yuleosh.ui.routes.pipeline_routes import handle_pipeline_status
         result = handle_pipeline_status(handler, path)

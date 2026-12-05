@@ -189,7 +189,6 @@ class TestHandleGet:
         ("/onboarding", "onboarding.html"),
         ("/pipeline-flow", "pipeline-flow.html"),
         ("/pipeline-board", "pipeline-board.html"),
-        ("/demo", "demo.html"),
     ])
     def test_marketing_and_pages(self, path, filename):
         from yuleosh.ui.routes.handler_helpers import handle_get
@@ -217,6 +216,18 @@ class TestHandleGet:
         with mock.patch("yuleosh.ui.server.api_v1_dispatch", return_value=False):
             handle_get(handler)
         handler._serve_static.assert_called_once_with("/dashboard")
+
+    def test_demo_serves_nextjs_app(self):
+        """/demo serves the Next.js export (frontend/out/demo) instead of the
+        legacy pages/demo.html, so the local backend and the static deployment
+        render the same demo."""
+        from yuleosh.ui.routes.handler_helpers import handle_get
+        handler = _make_handler(path="/demo")
+        handler._check_auth = mock.MagicMock(return_value=True)
+        handler._serve_static = mock.MagicMock()
+        with mock.patch("yuleosh.ui.server.api_v1_dispatch", return_value=False):
+            handle_get(handler)
+        handler._serve_static.assert_called_once_with("/demo")
 
     def test_login_serves_nextjs_app(self):
         """/login serves the Next.js export (frontend/out/login) so the
