@@ -113,17 +113,19 @@ interface State {
   phase: Phase;
   stepDefs: StepDef[];
   steps: Step[];
+  loadError: boolean;
 }
 
 type Action =
   | { type: 'SET_DEFS'; stepDefs: StepDef[] }
+  | { type: 'LOAD_ERROR' }
   | { type: 'START' }
   | { type: 'MARK_RUNNING'; index: number }
   | { type: 'MARK_COMPLETED'; index: number; summary: string }
   | { type: 'FINISH' };
 
 function initState(): State {
-  return { phase: 'idle', stepDefs: [], steps: [] };
+  return { phase: 'idle', stepDefs: [], steps: [], loadError: false };
 }
 
 function steplize(defs: StepDef[]): Step[] {
@@ -138,7 +140,15 @@ function steplize(defs: StepDef[]): Step[] {
 function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'SET_DEFS':
-      return { ...state, stepDefs: action.stepDefs, steps: steplize(action.stepDefs) };
+      return {
+        ...state,
+        stepDefs: action.stepDefs,
+        steps: steplize(action.stepDefs),
+        loadError: false,
+      };
+
+    case 'LOAD_ERROR':
+      return { phase: 'idle', stepDefs: [], steps: [], loadError: true };
 
     case 'START':
       return { ...state, phase: 'running', steps: steplize(state.stepDefs) };
@@ -181,17 +191,19 @@ export default function DemoPage() {
   /* ── Fetch pipeline steps from backend ── */
   useEffect(() => {
     fetch('/api/v1/pipeline/steps')
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then((data) => {
-        if (data.ok && data.data) {
-          dispatch({ type: 'SET_DEFS', stepDefs: data.data.steps });
-        } else {
-          // Fallback: use hardcoded list
-          dispatch({ type: 'SET_DEFS', stepDefs: FALLBACK_STEPS });
+        const stepDefs = data?.data?.steps;
+        if (!data?.ok || !Array.isArray(stepDefs) || stepDefs.length === 0) {
+          throw new Error('Invalid pipeline steps response');
         }
+        dispatch({ type: 'SET_DEFS', stepDefs });
       })
       .catch(() => {
-        dispatch({ type: 'SET_DEFS', stepDefs: FALLBACK_STEPS });
+        dispatch({ type: 'LOAD_ERROR' });
       });
   }, []);
 
@@ -243,6 +255,11 @@ export default function DemoPage() {
   const progress = steps.length > 0
     ? Math.round(((completed + currentlyRunning) / steps.length) * 100)
     : 0;
+  const headerDescription = state.loadError
+    ? '步骤定义不可用'
+    : steps.length > 0
+      ? `从需求到证据包，${steps.length} 步一键自动化`
+      : '正在加载真实步骤定义';
 
   return (
     <main className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-950 to-black text-white">
@@ -252,11 +269,23 @@ export default function DemoPage() {
             yuleOSH Pipeline Demo
           </h1>
           <p className="text-gray-400">
-            AI 驱动的嵌入式开发全流程 — 从需求到证据包，{steps.length} 步一键自动化
+            AI 驱动的嵌入式开发全流程 — {headerDescription}
+          </p>
+          <p className="mt-3 text-sm text-amber-300">
+            模拟演示：仅播放步骤动画，不执行真实 Pipeline，不生成工程证据或审核结论。
           </p>
         </header>
 
-        {phase === 'idle' && steps.length === 0 && (
+        {phase === 'idle' && state.loadError && (
+          <div role="alert" className="text-center py-10">
+            <h2 className="text-xl font-semibold text-red-300 mb-2">步骤定义加载失败</h2>
+            <p className="text-gray-400">
+              无法从后端获取真实 Pipeline 步骤，请确认服务可用后刷新页面。
+            </p>
+          </div>
+        )}
+
+        {phase === 'idle' && !state.loadError && steps.length === 0 && (
           <div className="text-center py-10">
             <div className="animate-pulse text-gray-500">加载步骤定义中...</div>
           </div>
@@ -373,36 +402,3 @@ export default function DemoPage() {
 function getIcon(stepKey: string): string {
   return STEP_ICONS[stepKey] || '📌';
 }
-
-/* ─── Fallback steps (used when backend unavailable) ─── */
-
-const FALLBACK_STEPS: StepDef[] = [
-  { index: 1,  key: 'spec-check',          agent: '小明', name: 'OpenSpec 合规检查' },
-  { index: 2,  key: 'super-analysis',      agent: '小明', name: 'S.U.P.E.R 启动分析' },
-  { index: 3,  key: 'prd',                 agent: 'Hermes', name: '产品需求分析' },
-  { index: 4,  key: 'prd-review',          agent: '小马', name: 'PRD 质量审查' },
-  { index: 5,  key: 'architecture',        agent: 'Claude', name: '架构设计' },
-  { index: 6,  key: 'arch-review',         agent: '小克', name: '架构审查' },
-  { index: 7,  key: 'development',         agent: 'Claude', name: '开发计划与代码实现' },
-  { index: 8,  key: 'devplan-review',      agent: '小克', name: '开发计划审查' },
-  { index: 9,  key: 'internal-code-review',agent: '小克', name: '代码实现预审' },
-  { index: 10, key: 'test-planning',       agent: 'Claude', name: '测试规划' },
-  { index: 11, key: 'self-test',           agent: 'Claude', name: '自测验证' },
-  { index: 12, key: 'self-test-review',    agent: '小克', name: '自测结果审查' },
-  { index: 13, key: 'c-unit-test',         agent: '小克', name: 'C 单元测试 (Unity)' },
-  { index: 14, key: 'integration-test',    agent: '小克', name: '接口集成测试' },
-  { index: 15, key: 'code-review',         agent: 'Hermes', name: '集成代码审查' },
-  { index: 16, key: 'misra-review',        agent: '小马', name: 'MISRA 合规审查' },
-  { index: 17, key: 'coverage-review',     agent: '小马', name: '测试覆盖审查' },
-  { index: 18, key: 'review-linker',       agent: '小克', name: '链接脚本审查' },
-  { index: 19, key: 'review-startup',      agent: '小克', name: '启动代码审查' },
-  { index: 20, key: 'review-rtos',         agent: '小克', name: 'RTOS 配置审查' },
-  { index: 21, key: 'review-memory',       agent: '小克', name: '内存安全审查' },
-  { index: 22, key: 'review-bsp',          agent: '小克', name: 'BSP 板级支持包验证' },
-  { index: 23, key: 'review-build',        agent: '小克', name: '编译输出验证' },
-  { index: 24, key: 'review-power',        agent: '小克', name: '低功耗审查' },
-  { index: 25, key: 'review-stack',        agent: '小克', name: '堆栈使用分析' },
-  { index: 26, key: 'review-mmio',         agent: '小克', name: 'MMIO 配置审查' },
-  { index: 27, key: 'test-qualification',  agent: '小明', name: '合格性测试' },
-  { index: 28, key: 'final-report',        agent: '小明', name: '最终报告' },
-];
