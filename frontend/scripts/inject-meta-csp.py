@@ -16,6 +16,7 @@ Usage: python3 frontend/scripts/inject-meta-csp.py   (run after npm run build)
 import base64
 import hashlib
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -73,6 +74,16 @@ def main() -> int:
         path.write_text(html, encoding="utf-8")
         injected += 1
     print(f"meta CSP injected into {injected} pages under {OUT}")
+
+    # The export uses assetPrefix=/yuleOSH, while static preview hosts serve
+    # the output at the domain root. Keep a mirrored tree so both layouts work.
+    asset_source = OUT / "_next"
+    asset_target = OUT / "yuleOSH" / "_next"
+    asset_target.parent.mkdir(parents=True, exist_ok=True)
+    if asset_target.exists():
+        shutil.rmtree(asset_target)
+    shutil.copytree(asset_source, asset_target)
+    print(f"mirrored Next.js assets to {asset_target}")
     return 0
 
 
