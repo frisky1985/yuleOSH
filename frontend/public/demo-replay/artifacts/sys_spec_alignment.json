@@ -1,0 +1,7 @@
+{
+  "total_sys_reqs": 20,
+  "aligned": [],
+  "missing_in_spec": [],
+  "status": "spec-derived",
+  "note": "SYS 需求由 spec 反推（V 模型方向倒置），不做 SYS→spec 引用校验"
+}

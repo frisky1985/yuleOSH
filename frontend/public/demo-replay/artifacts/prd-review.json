@@ -1,0 +1,712 @@
+{
+  "session": "run-20261207-010336",
+  "reviewer": "小马",
+  "timestamp": "2026-12-07T01:04:41.688148",
+  "status": "warning",
+  "spec": "/tmp/yuleosh-run2/docs/spec.md",
+  "prd_artifact": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/prd.md",
+  "super_analysis_artifact": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/startup-analysis.md",
+  "summary": {
+    "spec_shalls_total": 46,
+    "spec_shalls": 38,
+    "spec_shoulds": 5,
+    "spec_mays": 3,
+    "spec_meta": 5,
+    "prd_requirements_extracted": 33,
+    "shall_coverage": {
+      "covered": 19,
+      "uncovered": 19,
+      "high_confidence": 16,
+      "coverage_pct": 50.0
+    },
+    "testability_score": 100,
+    "consistency_issues": 1
+  },
+  "shall_coverage_details": [
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL drive 8 LEDs on **GPIOA pins PA0–PA7** (each with an external",
+        "line": 28,
+        "section": "Req-001"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL implement a **chase (running) pattern**: exactly one LED lit,",
+        "line": 30,
+        "section": "Req-001"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL advance the pattern at a configurable **step period default 200 ms**",
+        "line": 32,
+        "section": "Req-001"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHOULD",
+        "statement": "The system SHOULD support the lit LED width of 1 (default); 2–3 wide chase MAY be",
+        "line": 33,
+        "section": "Req-001"
+      },
+      "covered": true,
+      "matched_prd": "**Multi-width chase (2–3 LEDs wide)** — spec `MAY`; width 1 is the SHALL default",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL support at least **4 modes**, cycled by a user button on",
+        "line": 41,
+        "section": "Req-002"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "4. `BREATHE` — PWM 渐变呼吸（**SHALL 强制**，≥4 模式之一）",
+        "line": 46,
+        "section": "Req-002"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL switch to the **next mode** on each **debounced** button press",
+        "line": 47,
+        "section": "Req-002"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHOULD",
+        "statement": "The system SHOULD persist the current mode to non-volatile storage (Flash) so it",
+        "line": 49,
+        "section": "Req-002"
+      },
+      "covered": true,
+      "matched_prd": "**Mode persistence to Flash across reset** — spec `SHOULD`/`MAY`, not scheduled this release",
+      "confidence": "low",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "**BREATHE 实现约定（强制）**：BREATHE 为 SHALL 强制模式，实现为**真·占空比呼吸",
+        "line": 51,
+        "section": "Req-002"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "（非语义降质，仍满足“真·占空比呼吸”SHALL），目标侧可用 TIMx CHx 硬件 PWM 或在主循环每 tick",
+        "line": 67,
+        "section": "Req-002"
+      },
+      "covered": true,
+      "matched_prd": "**Hardware PWM upgrade (TIMx CHx) to reach the spec-ideal 1.6 s breathing cycle** — reference implementation uses time-s",
+      "confidence": "low",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL advance the pattern via a **hardware timer interrupt**",
+        "line": 77,
+        "section": "Req-003"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL use a **200 ms tick** as the pattern step period",
+        "line": 79,
+        "section": "Req-003"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL keep timer ISR **minimal** (set a volatile flag / counter only)",
+        "line": 80,
+        "section": "Req-003"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL debounce the button in **time units**, not raw call counts: the",
+        "line": 92,
+        "section": "Req-004"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL prevent **auto-repeat / multiple mode switches** from a single",
+        "line": 99,
+        "section": "Req-004"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL execute **`WFI` (Wait For Interrupt)** when idle (between ticks),",
+        "line": 106,
+        "section": "Req-005"
+      },
+      "covered": true,
+      "matched_prd": "No busy-wait anywhere; idle path executes `WFI`",
+      "confidence": "low",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHOULD",
+        "statement": "The system SHOULD keep GPIO static (no toggling) while sleeping to avoid",
+        "line": 108,
+        "section": "Req-005"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "PRD / architecture / development 文档 SHALL 如实注记此范围，不得声明参考实现已含 EXTI 唤醒",
+        "line": 116,
+        "section": "Req-005"
+      },
+      "covered": true,
+      "matched_prd": "(meta: documentation discipline rule, not functional requirement)",
+      "confidence": "meta",
+      "is_meta": true
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL **enable the GPIO peripheral clock** (RCC `APB2ENR.IOPA` /",
+        "line": 122,
+        "section": "Req-006"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL configure PA0–PA7 as **output push-pull, max 2 MHz**",
+        "line": 124,
+        "section": "Req-006"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL configure PB0 as **input with pull-up** (no floating input)",
+        "line": 125,
+        "section": "Req-006"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL NOT",
+        "statement": "The system SHALL NOT leave any pin **floating** or **output open-drain without",
+        "line": 126,
+        "section": "Req-006"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL ship a **compilable register-init reference** `led_chaser_target_init()`",
+        "line": 128,
+        "section": "Req-006"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHOULD",
+        "statement": "The system SHOULD comply with **MISRA-C:2012** (no implicit int, no unbounded loops,",
+        "line": 135,
+        "section": "Req-006"
+      },
+      "covered": false,
+      "matched_prd": "",
+      "confidence": "none",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "The system SHALL expose `step period` and `default mode` as **compile-time",
+        "line": 143,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "THEN the system SHALL light PA0 first",
+        "line": 160,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "AND the system SHALL advance PA0 → PA7 every 200 ms, wrapping to PA0",
+        "line": 161,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "THEN the system SHALL switch to `BOUNCE`",
+        "line": 166,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "AND a second press SHALL switch to `BLINK_ALL`, then `BREATHE`, then back to `CHASE`",
+        "line": 167,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "THEN the system SHALL advance mode exactly **once** (not N times)",
+        "line": 172,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "THEN the system SHALL execute `WFI` and consume no active CPU until next interrupt",
+        "line": 177,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "THEN `RCC->APB2ENR` SHALL have IOPA and IOPB set",
+        "line": 182,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "AND `GPIOA->CRL` for PA0–PA7 SHALL be output push-pull 2 MHz",
+        "line": 183,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "AND `GPIOB->CRL` for PB0 SHALL be input pull-up",
+        "line": 184,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "## 4c. SHALL 单一真源清单（杜绝计数口径漂移）",
+        "line": 298,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "(meta: documentation discipline rule, not functional requirement)",
+      "confidence": "meta",
+      "is_meta": true
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "本 spec 的 **SHALL / MUST** 级条款集中如下，**任何派生文档的计数须与本清单一致**",
+        "line": 300,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "(meta: documentation discipline rule, not functional requirement)",
+      "confidence": "meta",
+      "is_meta": true
+    },
+    {
+      "shall": {
+        "kind": "SHOULD",
+        "statement": "（同为 machine-readable 的强制条款，不重复计 SHOULD/MAY）：",
+        "line": 301,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "**BREATHE 为 SHALL 强制**（真·占空比呼吸，禁止 0xFF 降质）",
+        "line": 305,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "> 派生文档（PRD/architecture/development）的 SHALL 计数 **必须 == 7**（与本节一一对应），",
+        "line": 313,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "(meta: documentation discipline rule, not functional requirement)",
+      "confidence": "meta",
+      "is_meta": true
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "> 自洽地定义并全程一致使用。同时，spec 的 SHALL/SHOULD 条款总数（machine-readable 强制条款）",
+        "line": 319,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "2. **禁止机器词频 SHALL 计数**：派生文档不得写 `SHALLs: N`（对全文 SHALL 词频的机器统计），",
+        "line": 332,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "(meta: documentation discipline rule, not functional requirement)",
+      "confidence": "meta",
+      "is_meta": true
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "该数字与 §4c 的 7 条语义清单是**不同维度**，极易误导下游统计。SHALL 数恒为 7（见 §4c）",
+        "line": 333,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    },
+    {
+      "shall": {
+        "kind": "SHALL",
+        "statement": "强制；目标侧若有硬件 PWM 资源，应升级为硬件占空比调制并在差距分析标注 deviation",
+        "line": 354,
+        "section": "Req-007"
+      },
+      "covered": true,
+      "matched_prd": "**Determinism**",
+      "confidence": "high",
+      "is_meta": false
+    }
+  ],
+  "testability": {
+    "has_acceptance_criteria": true,
+    "acceptance_indicators": [
+      "acceptance criteria",
+      "GIVEN",
+      "WHEN",
+      "THEN",
+      "test case",
+      "coverage",
+      "threshold",
+      "verify",
+      "validation",
+      "PASS",
+      "FAIL",
+      "assert"
+    ],
+    "score": 100
+  },
+  "consistency_findings": [
+    {
+      "type": "missing_reference",
+      "spec_section": "0. 目标与范围",
+      "risk": "Spec section may not be reflected in S.U.P.E.R analysis",
+      "severity": "minor"
+    }
+  ],
+  "uncovered_shalls": [
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL drive 8 LEDs on **GPIOA pins PA0–PA7** (each with an external",
+      "line": 28,
+      "section": "Req-001"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL implement a **chase (running) pattern**: exactly one LED lit,",
+      "line": 30,
+      "section": "Req-001"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL advance the pattern at a configurable **step period default 200 ms**",
+      "line": 32,
+      "section": "Req-001"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL support at least **4 modes**, cycled by a user button on",
+      "line": 41,
+      "section": "Req-002"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "4. `BREATHE` — PWM 渐变呼吸（**SHALL 强制**，≥4 模式之一）",
+      "line": 46,
+      "section": "Req-002"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL switch to the **next mode** on each **debounced** button press",
+      "line": 47,
+      "section": "Req-002"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "**BREATHE 实现约定（强制）**：BREATHE 为 SHALL 强制模式，实现为**真·占空比呼吸",
+      "line": 51,
+      "section": "Req-002"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL advance the pattern via a **hardware timer interrupt**",
+      "line": 77,
+      "section": "Req-003"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL use a **200 ms tick** as the pattern step period",
+      "line": 79,
+      "section": "Req-003"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL keep timer ISR **minimal** (set a volatile flag / counter only)",
+      "line": 80,
+      "section": "Req-003"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL debounce the button in **time units**, not raw call counts: the",
+      "line": 92,
+      "section": "Req-004"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL prevent **auto-repeat / multiple mode switches** from a single",
+      "line": 99,
+      "section": "Req-004"
+    },
+    {
+      "kind": "SHOULD",
+      "statement": "The system SHOULD keep GPIO static (no toggling) while sleeping to avoid",
+      "line": 108,
+      "section": "Req-005"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL **enable the GPIO peripheral clock** (RCC `APB2ENR.IOPA` /",
+      "line": 122,
+      "section": "Req-006"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL configure PA0–PA7 as **output push-pull, max 2 MHz**",
+      "line": 124,
+      "section": "Req-006"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL configure PB0 as **input with pull-up** (no floating input)",
+      "line": 125,
+      "section": "Req-006"
+    },
+    {
+      "kind": "SHALL NOT",
+      "statement": "The system SHALL NOT leave any pin **floating** or **output open-drain without",
+      "line": 126,
+      "section": "Req-006"
+    },
+    {
+      "kind": "SHALL",
+      "statement": "The system SHALL ship a **compilable register-init reference** `led_chaser_target_init()`",
+      "line": 128,
+      "section": "Req-006"
+    },
+    {
+      "kind": "SHOULD",
+      "statement": "The system SHOULD comply with **MISRA-C:2012** (no implicit int, no unbounded loops,",
+      "line": 135,
+      "section": "Req-006"
+    }
+  ],
+  "product": {
+    "dimension": "product",
+    "advisory": true,
+    "positioning_hits": [
+      "pipeline",
+      "开发",
+      "traceability"
+    ],
+    "opensource_hits": [],
+    "priority_distribution": {
+      "P0": 41,
+      "P1": 11,
+      "P2": 9,
+      "P3": 0
+    },
+    "yagni_signals": [
+      "nice-to-have"
+    ],
+    "suggestions": [
+      "砍需求判断 (YAGNI): 检测到非核心信号 ['nice-to-have'] — 建议评估这些条目是否为'可做可不做'，避免范围蔓延。"
+    ],
+    "summary": "产品视角评估完成（建议性）: 1 条建议"
+  },
+  "recommendations": [
+    "19 SHALL/SHOULD statement(s) lack corresponding PRD requirements.  Review each uncovered item and add the missing requirement to the PRD.",
+    "1 section(s) in the spec lack coverage in the S.U.P.E.R analysis.  Review the analysis and ensure all spec sections are addressed."
+  ]
+}

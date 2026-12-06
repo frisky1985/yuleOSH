@@ -1,0 +1,12 @@
+{
+  "gate": "merge_gate",
+  "skipped": true,
+  "reason": "knowledge graph empty (no requirement nodes) \u2014 template reference project without a populated KG; nothing to validate",
+  "passed": false,
+  "verdict": "skipped",
+  "summary": {
+    "total_errors": 0,
+    "total_warnings": 0,
+    "error_details": []
+  }
+}

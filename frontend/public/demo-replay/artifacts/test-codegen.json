@@ -1,0 +1,10 @@
+{
+  "status": "skipped",
+  "reason": "no C sources under src/ — nothing to test",
+  "requirements": 0,
+  "sources": 0,
+  "step": "test-codegen",
+  "agent": "小克",
+  "session": "run-20261207-010336",
+  "timestamp": "2026-12-07T01:05:52.783741"
+}

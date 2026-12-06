@@ -1,0 +1,13 @@
+{
+  "verdict": "passed",
+  "checked": [
+    "docs/system-requirements.md",
+    "docs/system-architecture.md",
+    "docs/system-verification.md",
+    "docs/system-integration.md",
+    "docs/system-validation.md"
+  ],
+  "required_sections": [
+    "## 可追溯性"
+  ]
+}

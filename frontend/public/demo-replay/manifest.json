@@ -1,0 +1,2688 @@
+{
+  "schema": "yuleosh-demo-replay/1.0",
+  "run": {
+    "id": "d21cb0a7f8ab",
+    "project": "gpio-led-chaser",
+    "status": "completed",
+    "outcome": "unverified",
+    "created_at": "2026-12-07T01:03:36.113139",
+    "updated_at": "2026-12-07T01:06:07.929197",
+    "source_commit": "343a3052a97194e912abb8e505cc854cc71c2115",
+    "spec_sha256": "570e45c06d69193e3938bb07cb035df1d21f8f3d61a9b6b7c88b1d030196cc32"
+  },
+  "steps": [
+    {
+      "index": 1,
+      "key": "sys-requirements",
+      "agent": "小明",
+      "name": "系统需求获取 (SYS.1)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:03:36.116311",
+      "completed_at": "2026-12-07T01:03:36.145313",
+      "errors": [],
+      "artifact_ids": [
+        "sys-requirements"
+      ]
+    },
+    {
+      "index": 2,
+      "key": "sys-architecture",
+      "agent": "Claude",
+      "name": "系统架构设计 (SYS.2)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:03:36.153035",
+      "completed_at": "2026-12-07T01:03:36.160316",
+      "errors": [],
+      "artifact_ids": [
+        "sys-architecture"
+      ]
+    },
+    {
+      "index": 3,
+      "key": "sys-verification",
+      "agent": "小克",
+      "name": "系统验证规划 (SYS.3)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:03:36.166146",
+      "completed_at": "2026-12-07T01:03:36.173063",
+      "errors": [],
+      "artifact_ids": [
+        "sys-verification"
+      ]
+    },
+    {
+      "index": 4,
+      "key": "sys-integration",
+      "agent": "小克",
+      "name": "系统集成测试规划 (SYS.4)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:03:36.179325",
+      "completed_at": "2026-12-07T01:03:36.186622",
+      "errors": [],
+      "artifact_ids": [
+        "sys-integration"
+      ]
+    },
+    {
+      "index": 5,
+      "key": "sys-validation",
+      "agent": "小明",
+      "name": "系统确认 (SYS.5)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:03:36.192462",
+      "completed_at": "2026-12-07T01:03:36.198900",
+      "errors": [],
+      "artifact_ids": [
+        "sys-validation"
+      ]
+    },
+    {
+      "index": 6,
+      "key": "sys-req-review",
+      "agent": "小克",
+      "name": "系统需求/架构评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:03:36.204874",
+      "completed_at": "2026-12-07T01:03:36.211863",
+      "errors": [],
+      "artifact_ids": [
+        "sys-req-review"
+      ]
+    },
+    {
+      "index": 7,
+      "key": "spec-check",
+      "agent": "小明",
+      "name": "OpenSpec 合规检查",
+      "status": "completed",
+      "started_at": "2026-12-07T01:03:36.219503",
+      "completed_at": "2026-12-07T01:03:36.372011",
+      "errors": [],
+      "artifact_ids": [
+        "spec-check"
+      ]
+    },
+    {
+      "index": 8,
+      "key": "super-analysis",
+      "agent": "小明",
+      "name": "S.U.P.E.R 启动分析",
+      "status": "completed",
+      "started_at": "2026-12-07T01:03:36.378628",
+      "completed_at": "2026-12-07T01:03:57.074887",
+      "errors": [],
+      "artifact_ids": [
+        "super-analysis"
+      ]
+    },
+    {
+      "index": 9,
+      "key": "prd",
+      "agent": "Hermes",
+      "name": "产品需求分析",
+      "status": "completed",
+      "started_at": "2026-12-07T01:03:57.079859",
+      "completed_at": "2026-12-07T01:04:41.657510",
+      "errors": [],
+      "artifact_ids": [
+        "prd"
+      ]
+    },
+    {
+      "index": 10,
+      "key": "prd-review",
+      "agent": "小马",
+      "name": "PRD 质量审查",
+      "status": "completed",
+      "started_at": "2026-12-07T01:04:41.662694",
+      "completed_at": "2026-12-07T01:04:41.692760",
+      "errors": [],
+      "artifact_ids": [
+        "prd-review"
+      ]
+    },
+    {
+      "index": 11,
+      "key": "architecture",
+      "agent": "Claude",
+      "name": "架构设计",
+      "status": "completed",
+      "started_at": "2026-12-07T01:03:57.082926",
+      "completed_at": "2026-12-07T01:04:18.671084",
+      "errors": [],
+      "artifact_ids": [
+        "architecture"
+      ]
+    },
+    {
+      "index": 12,
+      "key": "arch-review",
+      "agent": "小克",
+      "name": "架构审查",
+      "status": "completed",
+      "started_at": "2026-12-07T01:04:41.698399",
+      "completed_at": "2026-12-07T01:04:59.553534",
+      "errors": [],
+      "artifact_ids": [
+        "arch-review"
+      ]
+    },
+    {
+      "index": 13,
+      "key": "development",
+      "agent": "Claude",
+      "name": "开发计划与代码实现",
+      "status": "completed",
+      "started_at": "2026-12-07T01:04:41.700374",
+      "completed_at": "2026-12-07T01:05:15.315747",
+      "errors": [],
+      "artifact_ids": [
+        "development"
+      ]
+    },
+    {
+      "index": 14,
+      "key": "development-review",
+      "agent": "小克",
+      "name": "开发产物审查",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:15.321291",
+      "completed_at": "2026-12-07T01:05:29.229755",
+      "errors": [],
+      "artifact_ids": [
+        "development-review"
+      ]
+    },
+    {
+      "index": 15,
+      "key": "codegen-deploy",
+      "agent": "小明",
+      "name": "代码产物部署",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:15.327353",
+      "completed_at": "2026-12-07T01:05:15.426212",
+      "errors": [],
+      "artifact_ids": [
+        "codegen-deploy"
+      ]
+    },
+    {
+      "index": 16,
+      "key": "internal-code-review",
+      "agent": "小克",
+      "name": "代码实现预审",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:29.236003",
+      "completed_at": "2026-12-07T01:05:29.241642",
+      "errors": [],
+      "artifact_ids": [
+        "internal-code-review"
+      ]
+    },
+    {
+      "index": 17,
+      "key": "claude-review",
+      "agent": "Claude",
+      "name": "Claude 方案评审 (外部 agent)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:15.322015",
+      "completed_at": "2026-12-07T01:05:15.358044",
+      "errors": [],
+      "artifact_ids": [
+        "claude-review"
+      ]
+    },
+    {
+      "index": 18,
+      "key": "test-planning",
+      "agent": "Claude",
+      "name": "测试规划",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:29.246648",
+      "completed_at": "2026-12-07T01:05:52.746996",
+      "errors": [],
+      "artifact_ids": [
+        "test-planning"
+      ]
+    },
+    {
+      "index": 19,
+      "key": "test-case-gen",
+      "agent": "小克",
+      "name": "结构化测试用例生成 (RTM)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:52.753972",
+      "completed_at": "2026-12-07T01:05:52.767228",
+      "errors": [],
+      "artifact_ids": [
+        "test-cases",
+        "test-case-gen"
+      ]
+    },
+    {
+      "index": 20,
+      "key": "test-codegen",
+      "agent": "小克",
+      "name": "单元测试代码生成 (SWE.4 覆盖证据)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:52.774427",
+      "completed_at": "2026-12-07T01:05:52.784117",
+      "errors": [],
+      "artifact_ids": [
+        "test-codegen"
+      ]
+    },
+    {
+      "index": 21,
+      "key": "verify-loop",
+      "agent": "小克",
+      "name": "自测 + Codex 验证 + 自测审查 (合并)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:52.791474",
+      "completed_at": "2026-12-07T01:05:53.451661",
+      "errors": [],
+      "artifact_ids": [
+        "verify-loop"
+      ]
+    },
+    {
+      "index": 22,
+      "key": "c-unit-test",
+      "agent": "小克",
+      "name": "C 单元测试 (Unity)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:53.456996",
+      "completed_at": "2026-12-07T01:05:53.605069",
+      "errors": [],
+      "artifact_ids": [
+        "c-unit-test"
+      ]
+    },
+    {
+      "index": 23,
+      "key": "code-review",
+      "agent": "小克",
+      "name": "集成代码审查 + 嵌入式专项 (合并超集)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:53.610000",
+      "completed_at": "2026-12-07T01:05:53.623567",
+      "errors": [],
+      "artifact_ids": [
+        "code-review"
+      ]
+    },
+    {
+      "index": 24,
+      "key": "misra-review",
+      "agent": "小马",
+      "name": "MISRA 合规审查",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:53.628364",
+      "completed_at": "2026-12-07T01:05:53.633431",
+      "errors": [],
+      "artifact_ids": [
+        "misra-review"
+      ]
+    },
+    {
+      "index": 25,
+      "key": "integration-test",
+      "agent": "小克",
+      "name": "接口集成测试",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:53.638216",
+      "completed_at": "2026-12-07T01:05:54.576515",
+      "errors": [],
+      "artifact_ids": [
+        "integration-test"
+      ]
+    },
+    {
+      "index": 26,
+      "key": "qemu-verify",
+      "agent": "小克",
+      "name": "QEMU 仿真 + 覆盖率门禁 (合并)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:54.588745",
+      "completed_at": "2026-12-07T01:05:56.053396",
+      "errors": [],
+      "artifact_ids": [
+        "qemu-verify"
+      ]
+    },
+    {
+      "index": 27,
+      "key": "coverage-review",
+      "agent": "小马",
+      "name": "测试覆盖审查",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.059843",
+      "completed_at": "2026-12-07T01:05:56.068149",
+      "errors": [],
+      "artifact_ids": [
+        "coverage-review"
+      ]
+    },
+    {
+      "index": 28,
+      "key": "review-critical-safety",
+      "agent": "小明",
+      "name": "关键安全异常阻塞检查 (P0 GATE)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.076506",
+      "completed_at": "2026-12-07T01:05:56.300864",
+      "errors": [],
+      "artifact_ids": [
+        "review-critical-safety"
+      ]
+    },
+    {
+      "index": 29,
+      "key": "fault-injection",
+      "agent": "小克",
+      "name": "故障注入测试 (SWE.5/SWE.6)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.308972",
+      "completed_at": "2026-12-07T01:05:56.316985",
+      "errors": [],
+      "artifact_ids": [
+        "fault-injection"
+      ]
+    },
+    {
+      "index": 30,
+      "key": "merge-gate",
+      "agent": "小仓",
+      "name": "CM Gate — KG 一致性 + 仓库管理检查",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.324317",
+      "completed_at": "2026-12-07T01:05:56.373260",
+      "errors": [],
+      "artifact_ids": [
+        "merge-gate"
+      ]
+    },
+    {
+      "index": 31,
+      "key": "test-qualification",
+      "agent": "小明",
+      "name": "合格性测试",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.380384",
+      "completed_at": "2026-12-07T01:05:56.461928",
+      "errors": [],
+      "artifact_ids": [
+        "test-qualification"
+      ]
+    },
+    {
+      "index": 32,
+      "key": "val-validation",
+      "agent": "小明",
+      "name": "产品确认计划/报告 (VAL.1)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.469070",
+      "completed_at": "2026-12-07T01:05:56.476971",
+      "errors": [],
+      "artifact_ids": [
+        "val-validation",
+        "val-review"
+      ]
+    },
+    {
+      "index": 33,
+      "key": "val-review",
+      "agent": "小克",
+      "name": "产品确认评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.486248",
+      "completed_at": "2026-12-07T01:05:56.493130",
+      "errors": [],
+      "artifact_ids": [
+        "val-validation",
+        "val-review"
+      ]
+    },
+    {
+      "index": 34,
+      "key": "measurement",
+      "agent": "小仓",
+      "name": "测量计划/报告 (MAN.6)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.499720",
+      "completed_at": "2026-12-07T01:05:56.508758",
+      "errors": [],
+      "artifact_ids": [
+        "measurement",
+        "measurement-review"
+      ]
+    },
+    {
+      "index": 35,
+      "key": "measurement-review",
+      "agent": "小克",
+      "name": "测量评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.515520",
+      "completed_at": "2026-12-07T01:05:56.522245",
+      "errors": [],
+      "artifact_ids": [
+        "measurement",
+        "measurement-review"
+      ]
+    },
+    {
+      "index": 36,
+      "key": "risk-assessment",
+      "agent": "小仓",
+      "name": "风险评估与登记 (MAN.5)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.529060",
+      "completed_at": "2026-12-07T01:05:56.546700",
+      "errors": [],
+      "artifact_ids": [
+        "risk-assessment",
+        "risk-review"
+      ]
+    },
+    {
+      "index": 37,
+      "key": "risk-review",
+      "agent": "小克",
+      "name": "风险评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.553668",
+      "completed_at": "2026-12-07T01:05:56.565653",
+      "errors": [],
+      "artifact_ids": [
+        "risk-assessment",
+        "risk-review"
+      ]
+    },
+    {
+      "index": 38,
+      "key": "acq4-monitoring",
+      "agent": "小仓",
+      "name": "供应商监控 (ACQ.4)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.572609",
+      "completed_at": "2026-12-07T01:05:56.581119",
+      "errors": [],
+      "artifact_ids": [
+        "acq4-monitoring",
+        "acq4-review"
+      ]
+    },
+    {
+      "index": 39,
+      "key": "acq4-review",
+      "agent": "小克",
+      "name": "供应商监控评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.588062",
+      "completed_at": "2026-12-07T01:05:56.596253",
+      "errors": [],
+      "artifact_ids": [
+        "acq4-monitoring",
+        "acq4-review"
+      ]
+    },
+    {
+      "index": 40,
+      "key": "reu2-reuse",
+      "agent": "小仓",
+      "name": "复用识别与评估 (REU.2)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.603013",
+      "completed_at": "2026-12-07T01:05:56.611160",
+      "errors": [],
+      "artifact_ids": [
+        "reu2-reuse",
+        "reu2-review"
+      ]
+    },
+    {
+      "index": 41,
+      "key": "reu2-review",
+      "agent": "小克",
+      "name": "复用评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.620412",
+      "completed_at": "2026-12-07T01:05:56.628266",
+      "errors": [],
+      "artifact_ids": [
+        "reu2-reuse",
+        "reu2-review"
+      ]
+    },
+    {
+      "index": 42,
+      "key": "pim3-improvement",
+      "agent": "小仓",
+      "name": "过程改进 (PIM.3)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.637037",
+      "completed_at": "2026-12-07T01:05:56.652469",
+      "errors": [],
+      "artifact_ids": [
+        "pim3-improvement",
+        "pim3-review"
+      ]
+    },
+    {
+      "index": 43,
+      "key": "pim3-review",
+      "agent": "小克",
+      "name": "过程改进评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.659680",
+      "completed_at": "2026-12-07T01:05:56.670432",
+      "errors": [],
+      "artifact_ids": [
+        "pim3-improvement",
+        "pim3-review"
+      ]
+    },
+    {
+      "index": 44,
+      "key": "hwe1-requirements",
+      "agent": "小仓",
+      "name": "硬件需求分析 (HWE.1)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.678949",
+      "completed_at": "2026-12-07T01:05:56.700122",
+      "errors": [],
+      "artifact_ids": [
+        "hwe1-requirements",
+        "hwe1-review"
+      ]
+    },
+    {
+      "index": 45,
+      "key": "hwe1-review",
+      "agent": "小克",
+      "name": "硬件需求评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.707476",
+      "completed_at": "2026-12-07T01:05:56.717191",
+      "errors": [],
+      "artifact_ids": [
+        "hwe1-requirements",
+        "hwe1-review"
+      ]
+    },
+    {
+      "index": 46,
+      "key": "hwe2-design",
+      "agent": "小仓",
+      "name": "硬件设计 (HWE.2)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.724583",
+      "completed_at": "2026-12-07T01:05:56.733179",
+      "errors": [],
+      "artifact_ids": [
+        "hwe2-design",
+        "hwe2-review"
+      ]
+    },
+    {
+      "index": 47,
+      "key": "hwe2-review",
+      "agent": "小克",
+      "name": "硬件设计评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.739974",
+      "completed_at": "2026-12-07T01:05:56.748149",
+      "errors": [],
+      "artifact_ids": [
+        "hwe2-design",
+        "hwe2-review"
+      ]
+    },
+    {
+      "index": 48,
+      "key": "hwe3-implementation",
+      "agent": "小仓",
+      "name": "硬件实现核对 (HWE.3)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.758047",
+      "completed_at": "2026-12-07T01:05:56.773113",
+      "errors": [],
+      "artifact_ids": [
+        "hwe3-implementation",
+        "hwe3-review"
+      ]
+    },
+    {
+      "index": 49,
+      "key": "hwe3-review",
+      "agent": "小克",
+      "name": "硬件实现评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.781800",
+      "completed_at": "2026-12-07T01:05:56.790198",
+      "errors": [],
+      "artifact_ids": [
+        "hwe3-implementation",
+        "hwe3-review"
+      ]
+    },
+    {
+      "index": 50,
+      "key": "hwe4-verification",
+      "agent": "小仓",
+      "name": "硬件验证 (HWE.4)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.796983",
+      "completed_at": "2026-12-07T01:05:56.806874",
+      "errors": [],
+      "artifact_ids": [
+        "hwe4-verification",
+        "hwe4-review"
+      ]
+    },
+    {
+      "index": 51,
+      "key": "hwe4-review",
+      "agent": "小克",
+      "name": "硬件验证评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.815798",
+      "completed_at": "2026-12-07T01:05:56.824385",
+      "errors": [],
+      "artifact_ids": [
+        "hwe4-verification",
+        "hwe4-review"
+      ]
+    },
+    {
+      "index": 52,
+      "key": "mle1-requirements",
+      "agent": "小仓",
+      "name": "机器学习需求分析 (MLE.1)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.832783",
+      "completed_at": "2026-12-07T01:05:56.854914",
+      "errors": [],
+      "artifact_ids": [
+        "mle1-requirements",
+        "mle1-review"
+      ]
+    },
+    {
+      "index": 53,
+      "key": "mle1-review",
+      "agent": "小克",
+      "name": "机器学习需求评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.862071",
+      "completed_at": "2026-12-07T01:05:56.872415",
+      "errors": [],
+      "artifact_ids": [
+        "mle1-requirements",
+        "mle1-review"
+      ]
+    },
+    {
+      "index": 54,
+      "key": "mle2-approach",
+      "agent": "小仓",
+      "name": "机器学习方案 (MLE.2)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.881042",
+      "completed_at": "2026-12-07T01:05:56.889641",
+      "errors": [],
+      "artifact_ids": [
+        "mle2-approach",
+        "mle2-review"
+      ]
+    },
+    {
+      "index": 55,
+      "key": "mle2-review",
+      "agent": "小克",
+      "name": "机器学习方案评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.896460",
+      "completed_at": "2026-12-07T01:05:56.907236",
+      "errors": [],
+      "artifact_ids": [
+        "mle2-approach",
+        "mle2-review"
+      ]
+    },
+    {
+      "index": 56,
+      "key": "mle3-training",
+      "agent": "小仓",
+      "name": "机器学习训练记录 (MLE.3)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.913912",
+      "completed_at": "2026-12-07T01:05:56.923683",
+      "errors": [],
+      "artifact_ids": [
+        "mle3-training",
+        "mle3-review"
+      ]
+    },
+    {
+      "index": 57,
+      "key": "mle3-review",
+      "agent": "小克",
+      "name": "机器学习训练评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.930744",
+      "completed_at": "2026-12-07T01:05:56.937608",
+      "errors": [],
+      "artifact_ids": [
+        "mle3-training",
+        "mle3-review"
+      ]
+    },
+    {
+      "index": 58,
+      "key": "mle4-evaluation",
+      "agent": "小仓",
+      "name": "机器学习评估 (MLE.4)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.944780",
+      "completed_at": "2026-12-07T01:05:56.953405",
+      "errors": [],
+      "artifact_ids": [
+        "mle4-evaluation",
+        "mle4-review"
+      ]
+    },
+    {
+      "index": 59,
+      "key": "mle4-review",
+      "agent": "小克",
+      "name": "机器学习评估评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.960175",
+      "completed_at": "2026-12-07T01:05:56.968748",
+      "errors": [],
+      "artifact_ids": [
+        "mle4-evaluation",
+        "mle4-review"
+      ]
+    },
+    {
+      "index": 60,
+      "key": "sup1-quality",
+      "agent": "小仓",
+      "name": "质量保证计划 (SUP.1)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.976007",
+      "completed_at": "2026-12-07T01:05:56.984712",
+      "errors": [],
+      "artifact_ids": [
+        "sup1-quality",
+        "sup1-review"
+      ]
+    },
+    {
+      "index": 61,
+      "key": "sup1-review",
+      "agent": "小克",
+      "name": "质量保证评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:56.991803",
+      "completed_at": "2026-12-07T01:05:56.997892",
+      "errors": [],
+      "artifact_ids": [
+        "sup1-quality",
+        "sup1-review"
+      ]
+    },
+    {
+      "index": 62,
+      "key": "sup8-config",
+      "agent": "小仓",
+      "name": "配置管理与基线 (SUP.8)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:57.003660",
+      "completed_at": "2026-12-07T01:05:57.080849",
+      "errors": [],
+      "artifact_ids": [
+        "sup8-config",
+        "sup8-review"
+      ]
+    },
+    {
+      "index": 63,
+      "key": "sup8-review",
+      "agent": "小克",
+      "name": "配置管理评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:57.088079",
+      "completed_at": "2026-12-07T01:05:57.160204",
+      "errors": [],
+      "artifact_ids": [
+        "sup8-config",
+        "sup8-review"
+      ]
+    },
+    {
+      "index": 64,
+      "key": "sup9-problem",
+      "agent": "小仓",
+      "name": "问题与缺陷记录 (SUP.9)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:57.165248",
+      "completed_at": "2026-12-07T01:05:57.171323",
+      "errors": [],
+      "artifact_ids": [
+        "sup9-problem",
+        "sup9-review"
+      ]
+    },
+    {
+      "index": 65,
+      "key": "sup9-review",
+      "agent": "小克",
+      "name": "问题解决评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:57.176399",
+      "completed_at": "2026-12-07T01:05:57.182043",
+      "errors": [],
+      "artifact_ids": [
+        "sup9-problem",
+        "sup9-review"
+      ]
+    },
+    {
+      "index": 66,
+      "key": "sup10-change",
+      "agent": "小仓",
+      "name": "变更请求记录 (SUP.10)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:57.186675",
+      "completed_at": "2026-12-07T01:05:57.192469",
+      "errors": [],
+      "artifact_ids": [
+        "sup10-change",
+        "sup10-review"
+      ]
+    },
+    {
+      "index": 67,
+      "key": "sup10-review",
+      "agent": "小克",
+      "name": "变更请求评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:57.197241",
+      "completed_at": "2026-12-07T01:05:57.202668",
+      "errors": [],
+      "artifact_ids": [
+        "sup10-change",
+        "sup10-review"
+      ]
+    },
+    {
+      "index": 68,
+      "key": "man1-charter",
+      "agent": "小仓",
+      "name": "项目章程 (MAN.1)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:57.207405",
+      "completed_at": "2026-12-07T01:05:59.779217",
+      "errors": [],
+      "artifact_ids": [
+        "man1-charter",
+        "man1-review"
+      ]
+    },
+    {
+      "index": 69,
+      "key": "man1-review",
+      "agent": "小克",
+      "name": "项目章程评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.784446",
+      "completed_at": "2026-12-07T01:05:59.789389",
+      "errors": [],
+      "artifact_ids": [
+        "man1-charter",
+        "man1-review"
+      ]
+    },
+    {
+      "index": 70,
+      "key": "man2-requirements",
+      "agent": "小仓",
+      "name": "需求基线与变更 (MAN.2)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.795472",
+      "completed_at": "2026-12-07T01:05:59.801501",
+      "errors": [],
+      "artifact_ids": [
+        "man2-requirements",
+        "man2-review"
+      ]
+    },
+    {
+      "index": 71,
+      "key": "man2-review",
+      "agent": "小克",
+      "name": "需求管理评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.806668",
+      "completed_at": "2026-12-07T01:05:59.812352",
+      "errors": [],
+      "artifact_ids": [
+        "man2-requirements",
+        "man2-review"
+      ]
+    },
+    {
+      "index": 72,
+      "key": "man3-project",
+      "agent": "小仓",
+      "name": "项目计划与里程碑 (MAN.3)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.817432",
+      "completed_at": "2026-12-07T01:05:59.823010",
+      "errors": [],
+      "artifact_ids": [
+        "man3-project",
+        "man3-review"
+      ]
+    },
+    {
+      "index": 73,
+      "key": "man3-review",
+      "agent": "小克",
+      "name": "项目管理评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.828267",
+      "completed_at": "2026-12-07T01:05:59.832961",
+      "errors": [],
+      "artifact_ids": [
+        "man3-project",
+        "man3-review"
+      ]
+    },
+    {
+      "index": 74,
+      "key": "man4-quality",
+      "agent": "小仓",
+      "name": "质量管理 (MAN.4)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.837914",
+      "completed_at": "2026-12-07T01:05:59.843701",
+      "errors": [],
+      "artifact_ids": [
+        "man4-quality",
+        "man4-review"
+      ]
+    },
+    {
+      "index": 75,
+      "key": "man4-review",
+      "agent": "小克",
+      "name": "质量管理评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.850114",
+      "completed_at": "2026-12-07T01:05:59.855891",
+      "errors": [],
+      "artifact_ids": [
+        "man4-quality",
+        "man4-review"
+      ]
+    },
+    {
+      "index": 76,
+      "key": "acq1-preparation",
+      "agent": "小仓",
+      "name": "采购准备 (ACQ.1)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.860559",
+      "completed_at": "2026-12-07T01:05:59.866613",
+      "errors": [],
+      "artifact_ids": [
+        "acq1-preparation",
+        "acq1-review"
+      ]
+    },
+    {
+      "index": 77,
+      "key": "acq1-review",
+      "agent": "小克",
+      "name": "采购准备评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.872416",
+      "completed_at": "2026-12-07T01:05:59.878075",
+      "errors": [],
+      "artifact_ids": [
+        "acq1-preparation",
+        "acq1-review"
+      ]
+    },
+    {
+      "index": 78,
+      "key": "acq2-selection",
+      "agent": "小仓",
+      "name": "供应商选择 (ACQ.2)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.883230",
+      "completed_at": "2026-12-07T01:05:59.889004",
+      "errors": [],
+      "artifact_ids": [
+        "acq2-selection",
+        "acq2-review"
+      ]
+    },
+    {
+      "index": 79,
+      "key": "acq2-review",
+      "agent": "小克",
+      "name": "供应商选择评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.894056",
+      "completed_at": "2026-12-07T01:05:59.899632",
+      "errors": [],
+      "artifact_ids": [
+        "acq2-selection",
+        "acq2-review"
+      ]
+    },
+    {
+      "index": 80,
+      "key": "acq3-contract",
+      "agent": "小仓",
+      "name": "合同协议 (ACQ.3)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.904985",
+      "completed_at": "2026-12-07T01:05:59.911190",
+      "errors": [],
+      "artifact_ids": [
+        "acq3-contract",
+        "acq3-review"
+      ]
+    },
+    {
+      "index": 81,
+      "key": "acq3-review",
+      "agent": "小克",
+      "name": "合同协议评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.916127",
+      "completed_at": "2026-12-07T01:05:59.921620",
+      "errors": [],
+      "artifact_ids": [
+        "acq3-contract",
+        "acq3-review"
+      ]
+    },
+    {
+      "index": 82,
+      "key": "spl1-tendering",
+      "agent": "小仓",
+      "name": "供方投标 (SPL.1)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.926483",
+      "completed_at": "2026-12-07T01:05:59.932729",
+      "errors": [],
+      "artifact_ids": [
+        "spl1-tendering",
+        "spl1-review"
+      ]
+    },
+    {
+      "index": 83,
+      "key": "spl1-review",
+      "agent": "小克",
+      "name": "供方投标评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.937960",
+      "completed_at": "2026-12-07T01:05:59.943634",
+      "errors": [],
+      "artifact_ids": [
+        "spl1-tendering",
+        "spl1-review"
+      ]
+    },
+    {
+      "index": 84,
+      "key": "sup2-verification",
+      "agent": "小仓",
+      "name": "验证 (SUP.2)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.948452",
+      "completed_at": "2026-12-07T01:05:59.955078",
+      "errors": [],
+      "artifact_ids": [
+        "sup2-verification",
+        "sup2-review"
+      ]
+    },
+    {
+      "index": 85,
+      "key": "sup2-review",
+      "agent": "小克",
+      "name": "验证评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.959973",
+      "completed_at": "2026-12-07T01:05:59.965516",
+      "errors": [],
+      "artifact_ids": [
+        "sup2-verification",
+        "sup2-review"
+      ]
+    },
+    {
+      "index": 86,
+      "key": "sup3-validation",
+      "agent": "小仓",
+      "name": "确认 (SUP.3)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.970349",
+      "completed_at": "2026-12-07T01:05:59.976423",
+      "errors": [],
+      "artifact_ids": [
+        "sup3-validation",
+        "sup3-review"
+      ]
+    },
+    {
+      "index": 87,
+      "key": "sup3-review",
+      "agent": "小克",
+      "name": "确认评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.981679",
+      "completed_at": "2026-12-07T01:05:59.987262",
+      "errors": [],
+      "artifact_ids": [
+        "sup3-validation",
+        "sup3-review"
+      ]
+    },
+    {
+      "index": 88,
+      "key": "sup4-joint-review",
+      "agent": "小仓",
+      "name": "联合评审 (SUP.4)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:05:59.992946",
+      "completed_at": "2026-12-07T01:05:59.999018",
+      "errors": [],
+      "artifact_ids": [
+        "sup4-joint-review",
+        "sup4-review"
+      ]
+    },
+    {
+      "index": 89,
+      "key": "sup4-review",
+      "agent": "小克",
+      "name": "联合评审门禁 (确定性)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.004401",
+      "completed_at": "2026-12-07T01:06:00.010083",
+      "errors": [],
+      "artifact_ids": [
+        "sup4-joint-review",
+        "sup4-review"
+      ]
+    },
+    {
+      "index": 90,
+      "key": "sup5-audit",
+      "agent": "小仓",
+      "name": "审计 (SUP.5)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.015688",
+      "completed_at": "2026-12-07T01:06:00.021960",
+      "errors": [],
+      "artifact_ids": [
+        "sup5-audit",
+        "sup5-review"
+      ]
+    },
+    {
+      "index": 91,
+      "key": "sup5-review",
+      "agent": "小克",
+      "name": "审计评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.026993",
+      "completed_at": "2026-12-07T01:06:00.032649",
+      "errors": [],
+      "artifact_ids": [
+        "sup5-audit",
+        "sup5-review"
+      ]
+    },
+    {
+      "index": 92,
+      "key": "sup6-evaluation",
+      "agent": "小仓",
+      "name": "产品评价 (SUP.6)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.038174",
+      "completed_at": "2026-12-07T01:06:00.044082",
+      "errors": [],
+      "artifact_ids": [
+        "sup6-evaluation",
+        "sup6-review"
+      ]
+    },
+    {
+      "index": 93,
+      "key": "sup6-review",
+      "agent": "小克",
+      "name": "产品评价评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.049232",
+      "completed_at": "2026-12-07T01:06:00.054784",
+      "errors": [],
+      "artifact_ids": [
+        "sup6-evaluation",
+        "sup6-review"
+      ]
+    },
+    {
+      "index": 94,
+      "key": "sup7-documentation",
+      "agent": "小仓",
+      "name": "文档管理 (SUP.7)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.059922",
+      "completed_at": "2026-12-07T01:06:00.100454",
+      "errors": [],
+      "artifact_ids": [
+        "sup7-documentation",
+        "sup7-review"
+      ]
+    },
+    {
+      "index": 95,
+      "key": "sup7-review",
+      "agent": "小克",
+      "name": "文档管理评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.109031",
+      "completed_at": "2026-12-07T01:06:00.162997",
+      "errors": [],
+      "artifact_ids": [
+        "sup7-documentation",
+        "sup7-review"
+      ]
+    },
+    {
+      "index": 96,
+      "key": "pim1-establishment",
+      "agent": "小仓",
+      "name": "过程建立 (PIM.1)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.170830",
+      "completed_at": "2026-12-07T01:06:00.179190",
+      "errors": [],
+      "artifact_ids": [
+        "pim1-establishment",
+        "pim1-review"
+      ]
+    },
+    {
+      "index": 97,
+      "key": "pim1-review",
+      "agent": "小克",
+      "name": "过程建立评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.186316",
+      "completed_at": "2026-12-07T01:06:00.195272",
+      "errors": [],
+      "artifact_ids": [
+        "pim1-establishment",
+        "pim1-review"
+      ]
+    },
+    {
+      "index": 98,
+      "key": "pim2-assessment",
+      "agent": "小仓",
+      "name": "过程评估 (PIM.2)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.202498",
+      "completed_at": "2026-12-07T01:06:00.211355",
+      "errors": [],
+      "artifact_ids": [
+        "pim2-assessment",
+        "pim2-review"
+      ]
+    },
+    {
+      "index": 99,
+      "key": "pim2-review",
+      "agent": "小克",
+      "name": "过程评估评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.220240",
+      "completed_at": "2026-12-07T01:06:00.228499",
+      "errors": [],
+      "artifact_ids": [
+        "pim2-assessment",
+        "pim2-review"
+      ]
+    },
+    {
+      "index": 100,
+      "key": "reu1-assets",
+      "agent": "小仓",
+      "name": "复用资产管理 (REU.1)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.235505",
+      "completed_at": "2026-12-07T01:06:00.244926",
+      "errors": [],
+      "artifact_ids": [
+        "reu1-assets",
+        "reu1-review"
+      ]
+    },
+    {
+      "index": 101,
+      "key": "reu1-review",
+      "agent": "小克",
+      "name": "复用资产评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.254767",
+      "completed_at": "2026-12-07T01:06:00.265129",
+      "errors": [],
+      "artifact_ids": [
+        "reu1-assets",
+        "reu1-review"
+      ]
+    },
+    {
+      "index": 102,
+      "key": "spl2-release",
+      "agent": "小仓",
+      "name": "产品发布清单 (SPL.2)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.272850",
+      "completed_at": "2026-12-07T01:06:00.323868",
+      "errors": [],
+      "artifact_ids": [
+        "spl2-release",
+        "spl2-review"
+      ]
+    },
+    {
+      "index": 103,
+      "key": "spl2-review",
+      "agent": "小克",
+      "name": "发布评审 (确定性门禁)",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.331569",
+      "completed_at": "2026-12-07T01:06:00.386697",
+      "errors": [],
+      "artifact_ids": [
+        "spl2-release",
+        "spl2-review"
+      ]
+    },
+    {
+      "index": 104,
+      "key": "final-report",
+      "agent": "小明",
+      "name": "最终报告",
+      "status": "completed",
+      "started_at": "2026-12-07T01:06:00.394183",
+      "completed_at": "2026-12-07T01:06:07.929177",
+      "errors": [],
+      "artifact_ids": [
+        "final-report"
+      ]
+    }
+  ],
+  "gates": {
+    "schema": "gate-summary-v1",
+    "session": "run-20261207-010336",
+    "timestamp": "2026-12-06T17:06:08.337114+00:00",
+    "orchestration": "10-stage gate orchestration over execution units",
+    "gates": [
+      {
+        "gate": "G0",
+        "name": "SYS 系统层 Gate",
+        "status": "passed",
+        "step_keys": [
+          "sys-requirements",
+          "sys-architecture",
+          "sys-verification",
+          "sys-integration",
+          "sys-validation",
+          "sys-req-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "sys-requirements": "46d99779a15e1705e09f836b5eaa1150e39e2bfdfc295d53ba0def204796dae1",
+          "sys-architecture": "2eb0303dfc2804423b51d4faa840b521b46e7e03f52032b87d19f4748957f6b1",
+          "sys-verification": "9a31b0cd2c08ce97c29972f897485cf2e4f077667a9659ffb8788a2ae936d9e5",
+          "sys-integration": "57424da28827a1845ce0ddd712d05afead62370bbb1b929acdd69c1581b7f85e",
+          "sys-validation": "d95331e243e32419644ce2a0ffe23742e1a85930aff6d3233504b77e7cd69e5d",
+          "sys-req-review": "aa9420377a78dba77a054c7b88d96112d6d3020fa63fdccd494107e0035e27a0"
+        }
+      },
+      {
+        "gate": "G1",
+        "name": "SWE.1 需求 Gate",
+        "status": "passed",
+        "step_keys": [
+          "spec-check",
+          "super-analysis",
+          "prd",
+          "prd-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "spec-check": "6168a537dbe4e5d5ec1a6650156a9b97cc03146aeb258887d85fcd7209959dbc",
+          "super-analysis": "284ec08e2b1e9501cd5688ce06112e164e1360a8bd6d4692cd25001aa66b7eec",
+          "prd": "eec9fe0a361e20843d81acec5effee98d6893be1f61bd3ada4778f583e38d62a",
+          "prd-review": "d7abd9bb26e4df63331f735d2214c3ddaab3665abe80c9555a6cb65400e55c59"
+        }
+      },
+      {
+        "gate": "G2",
+        "name": "SWE.2 架构 Gate",
+        "status": "failed",
+        "step_keys": [
+          "architecture",
+          "arch-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "architecture": "59c7bd5c50ef0356105a0d451c95d786e185667e814a3ef501390b94aaeb4fe3",
+          "arch-review": "3998a6b1a0ba3c12bc835e9eab5eca2def828b2b22d3847cb4dddb1f65800f05"
+        }
+      },
+      {
+        "gate": "G3",
+        "name": "SWE.3 实现 Gate",
+        "status": "skipped",
+        "step_keys": [
+          "development",
+          "development-review",
+          "codegen-deploy",
+          "internal-code-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "development": "de958b35fd33a1ae6e6e5a986543531fad34bfd67cfbe78a50c3a95f4562f63a",
+          "development-review": "d1b21699076e8ce4c703f950ee4a74a0224ee9d44eeb986e69260bd5ddebef45",
+          "internal-code-review": "b5f9090579f0940c2bac1fbbaa43866add7c0389f6f2b25a8f6fc3602392dac6"
+        }
+      },
+      {
+        "gate": "G4",
+        "name": "方案评审 Gate",
+        "status": "skipped",
+        "step_keys": [
+          "claude-review"
+        ],
+        "advisory": true,
+        "artifact_hashes": {
+          "claude-review": "40170f5d534a9b6a049e4f5729d8f545b73cf36fbe42f9e95dab91028d6bccc7"
+        }
+      },
+      {
+        "gate": "G5",
+        "name": "测试规划 Gate",
+        "status": "passed",
+        "step_keys": [
+          "test-planning"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "test-planning": "e980631039d3045729ff9eeb40fdc7cb3e8f88e76c1dda434adddc5bf5dd2069"
+        }
+      },
+      {
+        "gate": "G6",
+        "name": "SWE.4 单元验证 Gate",
+        "status": "not-run",
+        "step_keys": [
+          "test-case-gen",
+          "test-codegen",
+          "verify-loop",
+          "c-unit-test"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "test-codegen": "c64df772900023e80f3211f805e7f172b62df9241a58da814d8bd7835d155322",
+          "verify-loop": "872a04fb3bd150231f94585aa214d089c72914a4d88af74e4b85717406e84f71",
+          "c-unit-test": "f6cbf61d1e84d56fbfa8e99a662b6c8d943196b21ef547d31acb41b41db7817e"
+        }
+      },
+      {
+        "gate": "G7",
+        "name": "SWE.5 集成 Gate",
+        "status": "skipped",
+        "step_keys": [
+          "code-review",
+          "misra-review",
+          "integration-test",
+          "qemu-verify",
+          "coverage-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "code-review": "59a921146c089f79fb2e05ff5b7e4e4fe699699aa232276f1ba244e003073cbf",
+          "misra-review": "b12ae32b3ad9c8eca04c69c854d5b9b5affaccebba8403a7e77ee842a7ff0913",
+          "integration-test": "ac3acbb53d406cb3cdabe501102f0b47a046815af9a6111ea2ca0942da7c7037",
+          "qemu-verify": "4e6588e5314783959fd856767f57bddaa086f40cec586496bc26dec691e3f200",
+          "coverage-review": "c7c54953f445436bfeb8340e067da0e079fde14442a4fa0b14a9e732a113cba5"
+        }
+      },
+      {
+        "gate": "G8",
+        "name": "安全门禁 Gate",
+        "status": "skipped",
+        "step_keys": [
+          "review-critical-safety",
+          "fault-injection"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "review-critical-safety": "43f75898acf8268bc90d69c30d8b5bca7c6c240e6313d6d74610b815ad537e3a",
+          "fault-injection": "f2ac4e569e76c4d2308e3964572ea17801d30468ec6f69e850d1e60f3240b156"
+        }
+      },
+      {
+        "gate": "G9",
+        "name": "合并门禁 Gate",
+        "status": "skipped",
+        "step_keys": [
+          "merge-gate"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "merge-gate": "8cc40f2e00aa976f259c23d3979c0ba8de1abc8b4c3eb326223205a0e9308c16"
+        }
+      },
+      {
+        "gate": "G10",
+        "name": "SWE.6 合格性 Gate",
+        "status": "passed",
+        "step_keys": [
+          "test-qualification"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "test-qualification": "fc59ff47518b10c0655bd81f65b323364889b2c2254e59524191213b70935a7d"
+        }
+      },
+      {
+        "gate": "G11",
+        "name": "VAL.1 确认 Gate",
+        "status": "passed",
+        "step_keys": [
+          "val-validation",
+          "val-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "val-validation": "c4a96e2a039ec0f5db507ea6fd55721b2515d0ccce2e4be24c2e91085b40a425",
+          "val-review": "b963a6f37a4f4bd6a944a65c9fd35a847cc6cf7f9f59dab287ad019da78870a6"
+        }
+      },
+      {
+        "gate": "G12",
+        "name": "MAN.6 测量 Gate",
+        "status": "passed",
+        "step_keys": [
+          "measurement",
+          "measurement-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "measurement": "7502f2ff5a099a5c9be96f17b0a774cf07e5767d660d7a26a536fe446fb4cb40",
+          "measurement-review": "5952f900b22c1201c5264d8d5e9b165ea6d37799103fd831fb0c37c50331155c"
+        }
+      },
+      {
+        "gate": "G13",
+        "name": "MAN.5 风险管理 Gate",
+        "status": "passed",
+        "step_keys": [
+          "risk-assessment",
+          "risk-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "risk-assessment": "ff21500c53cc9c517c152c94f0431e8e623c022993fd62c7848fa83bec0d33ec",
+          "risk-review": "e922a1ffc6f8e0028952d4860f6ccd2f88675e3f6bc7a8aa0acfb90d7e14ec68"
+        }
+      },
+      {
+        "gate": "G14",
+        "name": "ACQ.4 供应商监控 Gate",
+        "status": "passed",
+        "step_keys": [
+          "acq4-monitoring",
+          "acq4-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "acq4-monitoring": "a53bd05e86f161a89b32bfcba6a5fc4f3022936039bb028fd46ad2f8d5051474",
+          "acq4-review": "34b25334de965c14907c520d257eea8fe1256777cde26705ff13c41d8867c0e2"
+        }
+      },
+      {
+        "gate": "G15",
+        "name": "REU.2 复用管理 Gate",
+        "status": "passed",
+        "step_keys": [
+          "reu2-reuse",
+          "reu2-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "reu2-reuse": "645bdb51bac06b1783082ccefb2d353348c8372982cecb9f6817321aebf3e6ef",
+          "reu2-review": "37aea9cfde83e9e041b4556481b88a2dd180bd1560ef79f77c9e4631f1b7f9f6"
+        }
+      },
+      {
+        "gate": "G16",
+        "name": "PIM.3 过程改进 Gate",
+        "status": "passed",
+        "step_keys": [
+          "pim3-improvement",
+          "pim3-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "pim3-improvement": "4fcaa4ca150c4251094aec0321f1df239e189e8d9dfc6ff5c21665a508f86f61",
+          "pim3-review": "2a888abfba66e55b3add7af61e59f880b7d43b056fb97674cd4679472c784bea"
+        }
+      },
+      {
+        "gate": "G17",
+        "name": "HWE 硬件工程 Gate",
+        "status": "passed",
+        "step_keys": [
+          "hwe1-requirements",
+          "hwe1-review",
+          "hwe2-design",
+          "hwe2-review",
+          "hwe3-implementation",
+          "hwe3-review",
+          "hwe4-verification",
+          "hwe4-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "hwe1-requirements": "800288c27fdff84bbd579a6e02f265a477b014c2b95ca14ef0bd3e43737ec654",
+          "hwe1-review": "12976c3a4ab634868ee444ae26cf3ce9544d7a6c04ae2e67d9c648abbe594ca9",
+          "hwe2-design": "eafbd9085cebc4ab2508480e73663064ea7f92926b0ddca0b13327556b805773",
+          "hwe2-review": "396f22f4c0dc00b8ebb428e304b88423e140d6e0404a72874c2f9b7896d83e95",
+          "hwe3-implementation": "65aa094da1b468a9720fd728c4f024cbfc247af6ee9af12fbceb705ae8c9869a",
+          "hwe3-review": "2ea1a940d6ee759b4c0c08f9ca91cf77ed305cda75b21d244f1bd71421872ffb",
+          "hwe4-verification": "f3cdc3722c681e0ae5acc1d0429ad2d62d3b8b10fc1ccf7b463d728ad6996fcc",
+          "hwe4-review": "c4836b653be12df4a8d9a4adbcbd70cd06fd38db66e116cbdccc4cfff6f81c9a"
+        }
+      },
+      {
+        "gate": "G18",
+        "name": "MLE 机器学习工程 Gate",
+        "status": "passed",
+        "step_keys": [
+          "mle1-requirements",
+          "mle1-review",
+          "mle2-approach",
+          "mle2-review",
+          "mle3-training",
+          "mle3-review",
+          "mle4-evaluation",
+          "mle4-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "mle1-requirements": "ce2038c095850490e1f6e1a2404bc46f2072ebf16a7fa7625c1a9dd2b2368f3b",
+          "mle1-review": "e30fb6d2f09d0808dd94a99edd1806be3d7cf3ccf1c9ffd14b65f17b479ea7cf",
+          "mle2-approach": "63b877741bbd7af2f13ad77400489dc3b6d38af41737a911b9d8a01671bc7ab3",
+          "mle2-review": "eee6ad071d57077e2ffd66c60f99fcd35386b4232230f9389e035b6c1a1ef816",
+          "mle3-training": "4d2f8cf160c4c91281c48ff76a9e8546749abcc3ca9ff9508a2c35d06981064d",
+          "mle3-review": "4f646603219d2bac090532d22d8105a2aec361fb2085ef483f0091bfc9570b40",
+          "mle4-evaluation": "891d71ebbd5ec2c0a1a6a614b5e14aa8f27bba1cb7d62d3bdda5bafdb2bfac1d",
+          "mle4-review": "b2d79aeaf1cb19f02a333a3d1616d022c90120b3b1d3a2f74ee6669051acee94"
+        }
+      },
+      {
+        "gate": "G19",
+        "name": "SUP 支持过程 Gate",
+        "status": "passed",
+        "step_keys": [
+          "sup1-quality",
+          "sup1-review",
+          "sup8-config",
+          "sup8-review",
+          "sup9-problem",
+          "sup9-review",
+          "sup10-change",
+          "sup10-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "sup1-quality": "c94c29f838c8c901d21d352e8e7e1ec0d7ff691155d58c003ab6fc9644607343",
+          "sup1-review": "aada25678d55acd09fb07173260647c7aa5e3264e240c99b19d286cc4e88bf1e",
+          "sup8-config": "f47e1aecc32aefc002171c7739a32a06405144e85b7fbdf7100273a04f419962",
+          "sup8-review": "2b2ee00ce7e6cc1b0da38ada7d4998fd231ba49890bf4566341460804ec3031f",
+          "sup9-problem": "4927140e1759e5de18d7aac3085f000f5458b0f394738f001d2c68a92a15171d",
+          "sup9-review": "90ce322e690f8962e98987aa27abd6bfb8b959ed5984a9dc91fcd6ca63f465b4",
+          "sup10-change": "751fe758321f76cdd00ae0f277f06a3086f81a5622994d4707cfa362202401ed",
+          "sup10-review": "46ec3779f8556e13a398fe33f3f20ac0fe133e09500991ea9b409cf113cabc8d"
+        }
+      },
+      {
+        "gate": "G20",
+        "name": "MAN 管理过程 Gate",
+        "status": "passed",
+        "step_keys": [
+          "man1-charter",
+          "man1-review",
+          "man2-requirements",
+          "man2-review",
+          "man3-project",
+          "man3-review",
+          "man4-quality",
+          "man4-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "man1-charter": "29faf51cb2ad4ffd91697db22e34b7fbb469938ac855d210c71a625dc4493a6a",
+          "man1-review": "39bf24a78a1237d21e8095c03ab9a89aebfa0879e8d0a3bc9769a2e65c6fad3d",
+          "man2-requirements": "59cc9e7f65e6928731bc6186cd6e9c4f83733b025e37d77fd18416ad9bfed8d7",
+          "man2-review": "eb92528676a4cb6c5bf1f9ff5e8163855cc1a0ac4663a9274d5e7c31ffef25b8",
+          "man3-project": "37d9bb25f9cb759ec19e84bcfe085681f6f91838ca10103c4f1f09d04b5ce799",
+          "man3-review": "7aa2b3100d71cd925df4366e3934e249418302b38b5787f65b601beca026d767",
+          "man4-quality": "d19ab163281d99f0dbd034ddc4a48b4fae4528538bc2a024d173f0884ac1bcd5",
+          "man4-review": "30e9c82c459df84ccc3cc4767824358037392e23378ae56191c4d241014f62f1"
+        }
+      },
+      {
+        "gate": "G21",
+        "name": "ACQ/SPL 采购与供应 Gate",
+        "status": "passed",
+        "step_keys": [
+          "acq1-preparation",
+          "acq1-review",
+          "acq2-selection",
+          "acq2-review",
+          "acq3-contract",
+          "acq3-review",
+          "spl1-tendering",
+          "spl1-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "acq1-preparation": "7fc3088386a06f61fa3bdc6c1b3cddb5d744270e3de1e31e74b1f904886c0827",
+          "acq1-review": "43a163361f1d54b8213087f0066a8e5fb05240dcb425fcdf8d19b58eb7857336",
+          "acq2-selection": "44221cb6ce3c655994883d1f18d80832638f10ceaa22339f6688f47157be0869",
+          "acq2-review": "29b35346381295a34386c858871c51cb2bc2d07d7a9ac4fccbe2af63fc135977",
+          "acq3-contract": "9231594b17e83a9ed030dbea014795dd21a6bed90d5e4ccfba814c08d81bc7ed",
+          "acq3-review": "216de7887dd12f582e1daaf614ba61eb3860726d66f5d1fd8f0e275c233c5fc2",
+          "spl1-tendering": "940ce605c9438345df3ab142448d5306bb260a8a067243972dec8f5d5d042916",
+          "spl1-review": "81022b905a66b704a9e3171238823cfa988d2d905adeb51181abd420b56bf926"
+        }
+      },
+      {
+        "gate": "G22",
+        "name": "SUP 扩展支持过程 Gate",
+        "status": "passed",
+        "step_keys": [
+          "sup2-verification",
+          "sup2-review",
+          "sup3-validation",
+          "sup3-review",
+          "sup4-joint-review",
+          "sup4-review",
+          "sup5-audit",
+          "sup5-review",
+          "sup6-evaluation",
+          "sup6-review",
+          "sup7-documentation",
+          "sup7-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "sup2-verification": "f8a0594f090175a65c6b2a02f7aab795b3632a5bb40c8f729b3005a7bdbc8117",
+          "sup2-review": "cb0ebc6d8340ef515be3fdb11c89117e7188c24cd27174ca1270ec64e00ff4fa",
+          "sup3-validation": "517387e0096068f8b2e1f9ede975fbe1c302e66887bc3d7392cd9dbf7d705c08",
+          "sup3-review": "1e6201a636534922239f9b2d1a55edc9da580589dff7a6133028d1fa24cb3963",
+          "sup4-joint-review": "b9754dd47674959ed28a559499ab028683b0f1cd808f3f47bcecb83d9de5b346",
+          "sup4-review": "ccde36a353435fb50b8d6c8d6312bc77671392fb1f00cef9c7029f663c434b6e",
+          "sup5-audit": "bb97641549a0c7324f79d38353570a3633f40bcda4bdbca7a20ca5b57a78a980",
+          "sup5-review": "291f88c4fb718d34b20684eeb49bd964f045479193ca5a25169f0b0c5180e265",
+          "sup6-evaluation": "7acf5bf5887e2d513c30c573e8c6a1836624afd3e3955963dbe4bb61734af153",
+          "sup6-review": "fec41171633d31396b9930d491f6e410cc2912d6a58a9e5a8229de06f1134853",
+          "sup7-documentation": "be68fd00c007cc890431f3b3b07d8829577247a35f7f8c5a53919e01fd6a970f",
+          "sup7-review": "95c03066e8690ae4c455cd32a3c920e6c997f762abc1570f9b1853d3d217e519"
+        }
+      },
+      {
+        "gate": "G23",
+        "name": "PIM/REU 组织过程 Gate",
+        "status": "passed",
+        "step_keys": [
+          "pim1-establishment",
+          "pim1-review",
+          "pim2-assessment",
+          "pim2-review",
+          "reu1-assets",
+          "reu1-review"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "pim1-establishment": "30873ad679c5a396bccbd5c1006adb279b9937b56cde9e2ecfce38f1b89fce30",
+          "pim1-review": "d8be9850de2d4bb2e047042e22115b697b8c6f41ebdce50269ec39f7022a69e0",
+          "pim2-assessment": "c68f971364353781222931ae455028809522e7d0c1a894055a4d7b5fc0a4be53",
+          "pim2-review": "8bc58c8fb12e93a77c27d425dfc3799312ed9f8965d95f4f5a7af7d626c712f0",
+          "reu1-assets": "c6564f68cb5ff71340e1e9579c3b4ef9bb95f625c5b5642e2bb3230514fee8b4",
+          "reu1-review": "3b0f12ba2bfeff30e020dd76ea65123bd2de05f99990e4700dcfde306717501c"
+        }
+      },
+      {
+        "gate": "G24",
+        "name": "SPL.2 产品发布 Gate",
+        "status": "passed",
+        "step_keys": [
+          "spl2-release",
+          "spl2-review",
+          "final-report"
+        ],
+        "advisory": false,
+        "artifact_hashes": {
+          "spl2-release": "37cfadd68aebbfe94ad71c3823864340681eb830ab51d4f48ba38ac11f6f298c",
+          "spl2-review": "34c08865689ddb78d998e4b8b590e8352abe0985e40f03f87b14f84c17fdf42b",
+          "final-report": "435d06f3e5a0607a44c5498ade59a3e78abed90124d96fd6c77a99dfdf2f8f31"
+        }
+      }
+    ],
+    "worst_gate_status": "failed",
+    "artifact_index": {
+      "acq1-preparation.json": "7fc3088386a06f61fa3bdc6c1b3cddb5d744270e3de1e31e74b1f904886c0827",
+      "acq1-review.json": "43a163361f1d54b8213087f0066a8e5fb05240dcb425fcdf8d19b58eb7857336",
+      "acq2-review.json": "29b35346381295a34386c858871c51cb2bc2d07d7a9ac4fccbe2af63fc135977",
+      "acq2-selection.json": "44221cb6ce3c655994883d1f18d80832638f10ceaa22339f6688f47157be0869",
+      "acq3-contract.json": "9231594b17e83a9ed030dbea014795dd21a6bed90d5e4ccfba814c08d81bc7ed",
+      "acq3-review.json": "216de7887dd12f582e1daaf614ba61eb3860726d66f5d1fd8f0e275c233c5fc2",
+      "acq4-monitoring.json": "a53bd05e86f161a89b32bfcba6a5fc4f3022936039bb028fd46ad2f8d5051474",
+      "acq4-review.json": "34b25334de965c14907c520d257eea8fe1256777cde26705ff13c41d8867c0e2",
+      "arch-review.json": "3998a6b1a0ba3c12bc835e9eab5eca2def828b2b22d3847cb4dddb1f65800f05",
+      "architecture.md": "59c7bd5c50ef0356105a0d451c95d786e185667e814a3ef501390b94aaeb4fe3",
+      "c-coverage-gate.json": "592e011bd0bf83180e6a24a8a7e044f2dc77aca736005600b525088d07af4d4e",
+      "c-unit-test.json": "f6cbf61d1e84d56fbfa8e99a662b6c8d943196b21ef547d31acb41b41db7817e",
+      "claude-review.json": "40170f5d534a9b6a049e4f5729d8f545b73cf36fbe42f9e95dab91028d6bccc7",
+      "code-review-unified.json": "56bab732f2f9cb855bf1605a6c504d24dc636c0cb7a34f4163c9737faa5e854c",
+      "code-review.json": "59a921146c089f79fb2e05ff5b7e4e4fe699699aa232276f1ba244e003073cbf",
+      "codex-verify.json": "035f6307e29815c1215364e059448a5534af8b3e1fe2fe394bfe6c586fcb7def",
+      "contracts.json": "49e7576f213b67c36db7fe0259ba9dba395a087d7395aef87bf78b3599042a19",
+      "coverage-review.json": "c7c54953f445436bfeb8340e067da0e079fde14442a4fa0b14a9e732a113cba5",
+      "critical-safety-report.json": "43f75898acf8268bc90d69c30d8b5bca7c6c240e6313d6d74610b815ad537e3a",
+      "ctest-junit.xml": "6bce50b7ad4d9aa583c34c36dd0ab01c30a20ea0552cfeba451f3401a5399d06",
+      "development-plan.md": "de958b35fd33a1ae6e6e5a986543531fad34bfd67cfbe78a50c3a95f4562f63a",
+      "development-review.json": "d1b21699076e8ce4c703f950ee4a74a0224ee9d44eeb986e69260bd5ddebef45",
+      "embedded-build-review.json": "0adeca6b6d5b1333c48ca3eb9e7a8438431c7a67f507494a1dd3c4f6c3a4e9c7",
+      "embedded-peripheral-review.json": "feea05b72279f4f4ce3f2df92532a0f250af1254bd80c904434ac109d75c7bc0",
+      "embedded-realtime-review.json": "4125614c2564dd76f3c120885018b2ff5ff13c49499e1300606c4f85df89e429",
+      "embedded-runtime-review.json": "8042dd5f6b4ff08d4408f561ebe5fd760ac760d5f87925c628bfe0a2ecb4c6a3",
+      "fault-injection-report.md": "f2ac4e569e76c4d2308e3964572ea17801d30468ec6f69e850d1e60f3240b156",
+      "final-report.md": "435d06f3e5a0607a44c5498ade59a3e78abed90124d96fd6c77a99dfdf2f8f31",
+      "hwe1-requirements.json": "800288c27fdff84bbd579a6e02f265a477b014c2b95ca14ef0bd3e43737ec654",
+      "hwe1-review.json": "12976c3a4ab634868ee444ae26cf3ce9544d7a6c04ae2e67d9c648abbe594ca9",
+      "hwe2-design.json": "eafbd9085cebc4ab2508480e73663064ea7f92926b0ddca0b13327556b805773",
+      "hwe2-review.json": "396f22f4c0dc00b8ebb428e304b88423e140d6e0404a72874c2f9b7896d83e95",
+      "hwe3-implementation.json": "65aa094da1b468a9720fd728c4f024cbfc247af6ee9af12fbceb705ae8c9869a",
+      "hwe3-review.json": "2ea1a940d6ee759b4c0c08f9ca91cf77ed305cda75b21d244f1bd71421872ffb",
+      "hwe4-review.json": "c4836b653be12df4a8d9a4adbcbd70cd06fd38db66e116cbdccc4cfff6f81c9a",
+      "hwe4-verification.json": "f3cdc3722c681e0ae5acc1d0429ad2d62d3b8b10fc1ccf7b463d728ad6996fcc",
+      "integration-test.json": "ac3acbb53d406cb3cdabe501102f0b47a046815af9a6111ea2ca0942da7c7037",
+      "internal-code-review.json": "b5f9090579f0940c2bac1fbbaa43866add7c0389f6f2b25a8f6fc3602392dac6",
+      "man1-charter.json": "29faf51cb2ad4ffd91697db22e34b7fbb469938ac855d210c71a625dc4493a6a",
+      "man1-review.json": "39bf24a78a1237d21e8095c03ab9a89aebfa0879e8d0a3bc9769a2e65c6fad3d",
+      "man2-requirements.json": "59cc9e7f65e6928731bc6186cd6e9c4f83733b025e37d77fd18416ad9bfed8d7",
+      "man2-review.json": "eb92528676a4cb6c5bf1f9ff5e8163855cc1a0ac4663a9274d5e7c31ffef25b8",
+      "man3-project.json": "37d9bb25f9cb759ec19e84bcfe085681f6f91838ca10103c4f1f09d04b5ce799",
+      "man3-review.json": "7aa2b3100d71cd925df4366e3934e249418302b38b5787f65b601beca026d767",
+      "man4-quality.json": "d19ab163281d99f0dbd034ddc4a48b4fae4528538bc2a024d173f0884ac1bcd5",
+      "man4-review.json": "30e9c82c459df84ccc3cc4767824358037392e23378ae56191c4d241014f62f1",
+      "measurement-review.json": "5952f900b22c1201c5264d8d5e9b165ea6d37799103fd831fb0c37c50331155c",
+      "measurement.json": "7502f2ff5a099a5c9be96f17b0a774cf07e5767d660d7a26a536fe446fb4cb40",
+      "merge-gate-report.json": "8cc40f2e00aa976f259c23d3979c0ba8de1abc8b4c3eb326223205a0e9308c16",
+      "misra-review.json": "b12ae32b3ad9c8eca04c69c854d5b9b5affaccebba8403a7e77ee842a7ff0913",
+      "mle1-requirements.json": "ce2038c095850490e1f6e1a2404bc46f2072ebf16a7fa7625c1a9dd2b2368f3b",
+      "mle1-review.json": "e30fb6d2f09d0808dd94a99edd1806be3d7cf3ccf1c9ffd14b65f17b479ea7cf",
+      "mle2-approach.json": "63b877741bbd7af2f13ad77400489dc3b6d38af41737a911b9d8a01671bc7ab3",
+      "mle2-review.json": "eee6ad071d57077e2ffd66c60f99fcd35386b4232230f9389e035b6c1a1ef816",
+      "mle3-review.json": "4f646603219d2bac090532d22d8105a2aec361fb2085ef483f0091bfc9570b40",
+      "mle3-training.json": "4d2f8cf160c4c91281c48ff76a9e8546749abcc3ca9ff9508a2c35d06981064d",
+      "mle4-evaluation.json": "891d71ebbd5ec2c0a1a6a614b5e14aa8f27bba1cb7d62d3bdda5bafdb2bfac1d",
+      "mle4-review.json": "b2d79aeaf1cb19f02a333a3d1616d022c90120b3b1d3a2f74ee6669051acee94",
+      "pim1-establishment.json": "30873ad679c5a396bccbd5c1006adb279b9937b56cde9e2ecfce38f1b89fce30",
+      "pim1-review.json": "d8be9850de2d4bb2e047042e22115b697b8c6f41ebdce50269ec39f7022a69e0",
+      "pim2-assessment.json": "c68f971364353781222931ae455028809522e7d0c1a894055a4d7b5fc0a4be53",
+      "pim2-review.json": "8bc58c8fb12e93a77c27d425dfc3799312ed9f8965d95f4f5a7af7d626c712f0",
+      "pim3-improvement.json": "4fcaa4ca150c4251094aec0321f1df239e189e8d9dfc6ff5c21665a508f86f61",
+      "pim3-review.json": "2a888abfba66e55b3add7af61e59f880b7d43b056fb97674cd4679472c784bea",
+      "prd-review.json": "d7abd9bb26e4df63331f735d2214c3ddaab3665abe80c9555a6cb65400e55c59",
+      "prd.md": "eec9fe0a361e20843d81acec5effee98d6893be1f61bd3ada4778f583e38d62a",
+      "qemu-run.json": "2b978cfe0cf98090d1f1d9d201d0a9fcf4aeebc9ce4de3a958d0d2e0fd10944f",
+      "qemu-verify.json": "4e6588e5314783959fd856767f57bddaa086f40cec586496bc26dec691e3f200",
+      "qualification-test.json": "fc59ff47518b10c0655bd81f65b323364889b2c2254e59524191213b70935a7d",
+      "reu1-assets.json": "c6564f68cb5ff71340e1e9579c3b4ef9bb95f625c5b5642e2bb3230514fee8b4",
+      "reu1-review.json": "3b0f12ba2bfeff30e020dd76ea65123bd2de05f99990e4700dcfde306717501c",
+      "reu2-reuse.json": "645bdb51bac06b1783082ccefb2d353348c8372982cecb9f6817321aebf3e6ef",
+      "reu2-review.json": "37aea9cfde83e9e041b4556481b88a2dd180bd1560ef79f77c9e4631f1b7f9f6",
+      "review-bsp.json": "0cdd300b670c6e52a92779ae4f9ce2cbd2c266bc76533074ff08b3ddf4517208",
+      "review-build.json": "3ae203d787515f1a1879297032368535ecf670aa744e2475731bb7f73cdb1e22",
+      "review-interrupt.json": "bd075dedfe3c1e25ae9c79754f61000cb9ffdfe8ec3dcdff1e4d00fe4ab94489",
+      "review-linker.json": "307d2a74a0e8e491b01e970e4a0546c071844c37b54f15399afb46693498e687",
+      "review-memory.json": "b78038078faf8810a6191e33222ad6929846ee215e11bb88ddf782b0ff35da81",
+      "review-mmio.json": "b290cfd4c26b98444fccc59810589911a52add0878702a7638b4fb07155a1271",
+      "review-nvm.json": "4777e624d522ad196eedd81ba107b2796986c7947a24a58b434b7320facfd52d",
+      "review-power.json": "0616cf80fa1a256a2c1cd2dd02ace9a9d4ff1ef1d5fa288b894e4267ef4ed9fa",
+      "review-rtos.json": "b45810de1da67786b20c5935c23c91dbd6a34c616a6288d8ade40acc4d404bdf",
+      "review-stack.json": "cd78163bf5b1849a4c738bb1f2833599de1185a25722c631e85d2930ccbb1f9d",
+      "review-startup.json": "6a576eb67b7b98fc160ae6eab98bda8689cef8634f0f83a588683835eab21108",
+      "review-timing.json": "452938fd628eb40c25eeacb0f30b3a2298a5eb90396433207d9bc7d3f1bb3c04",
+      "review-watchdog.json": "e6c41dbb9a68cd9da1f038fd6b9f475ed1b4ab15bfa872a20d0dd33c49b17e0b",
+      "risk-assessment.json": "ff21500c53cc9c517c152c94f0431e8e623c022993fd62c7848fa83bec0d33ec",
+      "risk-review.json": "e922a1ffc6f8e0028952d4860f6ccd2f88675e3f6bc7a8aa0acfb90d7e14ec68",
+      "self-test-report.md": "bc8448a65d33428c4df0dcb92a16753d6893f1947e03c1dc8be9fc17f530db3e",
+      "self-test-review.json": "e80e497ce0c6b504bdc4b9d0386487f5cd8e5ba62006fe767ea0a86fc96d8d15",
+      "spec-check.json": "6168a537dbe4e5d5ec1a6650156a9b97cc03146aeb258887d85fcd7209959dbc",
+      "spl1-review.json": "81022b905a66b704a9e3171238823cfa988d2d905adeb51181abd420b56bf926",
+      "spl1-tendering.json": "940ce605c9438345df3ab142448d5306bb260a8a067243972dec8f5d5d042916",
+      "spl2-release.json": "37cfadd68aebbfe94ad71c3823864340681eb830ab51d4f48ba38ac11f6f298c",
+      "spl2-review.json": "34c08865689ddb78d998e4b8b590e8352abe0985e40f03f87b14f84c17fdf42b",
+      "startup-analysis.md": "284ec08e2b1e9501cd5688ce06112e164e1360a8bd6d4692cd25001aa66b7eec",
+      "sup1-quality.json": "c94c29f838c8c901d21d352e8e7e1ec0d7ff691155d58c003ab6fc9644607343",
+      "sup1-review.json": "aada25678d55acd09fb07173260647c7aa5e3264e240c99b19d286cc4e88bf1e",
+      "sup10-change.json": "751fe758321f76cdd00ae0f277f06a3086f81a5622994d4707cfa362202401ed",
+      "sup10-review.json": "46ec3779f8556e13a398fe33f3f20ac0fe133e09500991ea9b409cf113cabc8d",
+      "sup2-review.json": "cb0ebc6d8340ef515be3fdb11c89117e7188c24cd27174ca1270ec64e00ff4fa",
+      "sup2-verification.json": "f8a0594f090175a65c6b2a02f7aab795b3632a5bb40c8f729b3005a7bdbc8117",
+      "sup3-review.json": "1e6201a636534922239f9b2d1a55edc9da580589dff7a6133028d1fa24cb3963",
+      "sup3-validation.json": "517387e0096068f8b2e1f9ede975fbe1c302e66887bc3d7392cd9dbf7d705c08",
+      "sup4-joint-review.json": "b9754dd47674959ed28a559499ab028683b0f1cd808f3f47bcecb83d9de5b346",
+      "sup4-review.json": "ccde36a353435fb50b8d6c8d6312bc77671392fb1f00cef9c7029f663c434b6e",
+      "sup5-audit.json": "bb97641549a0c7324f79d38353570a3633f40bcda4bdbca7a20ca5b57a78a980",
+      "sup5-review.json": "291f88c4fb718d34b20684eeb49bd964f045479193ca5a25169f0b0c5180e265",
+      "sup6-evaluation.json": "7acf5bf5887e2d513c30c573e8c6a1836624afd3e3955963dbe4bb61734af153",
+      "sup6-review.json": "fec41171633d31396b9930d491f6e410cc2912d6a58a9e5a8229de06f1134853",
+      "sup7-documentation.json": "be68fd00c007cc890431f3b3b07d8829577247a35f7f8c5a53919e01fd6a970f",
+      "sup7-review.json": "95c03066e8690ae4c455cd32a3c920e6c997f762abc1570f9b1853d3d217e519",
+      "sup8-config.json": "f47e1aecc32aefc002171c7739a32a06405144e85b7fbdf7100273a04f419962",
+      "sup8-review.json": "2b2ee00ce7e6cc1b0da38ada7d4998fd231ba49890bf4566341460804ec3031f",
+      "sup9-problem.json": "4927140e1759e5de18d7aac3085f000f5458b0f394738f001d2c68a92a15171d",
+      "sup9-review.json": "90ce322e690f8962e98987aa27abd6bfb8b959ed5984a9dc91fcd6ca63f465b4",
+      "sys-spec-alignment.json": "ec6cb0fe718f1d9353ade601d3bc5d1704cf396f7fcd5930013139a4b2c53a81",
+      "test-cases.json": "53ab6c6f8d563e09dee0a603212b36925f504b9bca05911524f4a6013f4f2362",
+      "test-codegen.json": "c64df772900023e80f3211f805e7f172b62df9241a58da814d8bd7835d155322",
+      "test-plan.md": "e980631039d3045729ff9eeb40fdc7cb3e8f88e76c1dda434adddc5bf5dd2069",
+      "val-review.json": "b963a6f37a4f4bd6a944a65c9fd35a847cc6cf7f9f59dab287ad019da78870a6",
+      "val-validation.json": "c4a96e2a039ec0f5db507ea6fd55721b2515d0ccce2e4be24c2e91085b40a425",
+      "verify-loop.json": "872a04fb3bd150231f94585aa214d089c72914a4d88af74e4b85717406e84f71"
+    },
+    "artifact_index_count": 123,
+    "not_run_gates": [
+      "G6"
+    ],
+    "stale_gates": []
+  },
+  "artifacts": {
+    "sys-requirements": {
+      "url": "/demo-replay/artifacts/sys-requirements.md",
+      "size": 3064,
+      "sha256": "46d99779a15e1705e09f836b5eaa1150e39e2bfdfc295d53ba0def204796dae1",
+      "source_path": "/tmp/yuleosh-run2/docs/system-requirements.md"
+    },
+    "sys-architecture": {
+      "url": "/demo-replay/artifacts/sys-architecture.md",
+      "size": 5054,
+      "sha256": "2eb0303dfc2804423b51d4faa840b521b46e7e03f52032b87d19f4748957f6b1",
+      "source_path": "/tmp/yuleosh-run2/docs/system-architecture.md"
+    },
+    "sys-verification": {
+      "url": "/demo-replay/artifacts/sys-verification.md",
+      "size": 7332,
+      "sha256": "9a31b0cd2c08ce97c29972f897485cf2e4f077667a9659ffb8788a2ae936d9e5",
+      "source_path": "/tmp/yuleosh-run2/docs/system-verification.md"
+    },
+    "sys-integration": {
+      "url": "/demo-replay/artifacts/sys-integration.md",
+      "size": 5364,
+      "sha256": "57424da28827a1845ce0ddd712d05afead62370bbb1b929acdd69c1581b7f85e",
+      "source_path": "/tmp/yuleosh-run2/docs/system-integration.md"
+    },
+    "sys-validation": {
+      "url": "/demo-replay/artifacts/sys-validation.md",
+      "size": 5288,
+      "sha256": "d95331e243e32419644ce2a0ffe23742e1a85930aff6d3233504b77e7cd69e5d",
+      "source_path": "/tmp/yuleosh-run2/docs/system-validation.md"
+    },
+    "sys-req-review": {
+      "url": "/demo-replay/artifacts/sys-req-review.json",
+      "size": 268,
+      "sha256": "aa9420377a78dba77a054c7b88d96112d6d3020fa63fdccd494107e0035e27a0",
+      "source_path": "/tmp/yuleosh-run2/.osh/evidence/sys-review.json"
+    },
+    "sys_spec_alignment": {
+      "url": "/demo-replay/artifacts/sys_spec_alignment.json",
+      "size": 194,
+      "sha256": "ec6cb0fe718f1d9353ade601d3bc5d1704cf396f7fcd5930013139a4b2c53a81",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/sys-spec-alignment.json"
+    },
+    "spec-check": {
+      "url": "/demo-replay/artifacts/spec-check.json",
+      "size": 376,
+      "sha256": "6168a537dbe4e5d5ec1a6650156a9b97cc03146aeb258887d85fcd7209959dbc",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/spec-check.json"
+    },
+    "super-analysis": {
+      "url": "/demo-replay/artifacts/super-analysis.md",
+      "size": 16681,
+      "sha256": "284ec08e2b1e9501cd5688ce06112e164e1360a8bd6d4692cd25001aa66b7eec",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/startup-analysis.md"
+    },
+    "architecture": {
+      "url": "/demo-replay/artifacts/architecture.md",
+      "size": 16924,
+      "sha256": "59c7bd5c50ef0356105a0d451c95d786e185667e814a3ef501390b94aaeb4fe3",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/architecture.md"
+    },
+    "prd": {
+      "url": "/demo-replay/artifacts/prd.md",
+      "size": 40486,
+      "sha256": "eec9fe0a361e20843d81acec5effee98d6893be1f61bd3ada4778f583e38d62a",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/prd.md"
+    },
+    "prd-review": {
+      "url": "/demo-replay/artifacts/prd-review.json",
+      "size": 20309,
+      "sha256": "d7abd9bb26e4df63331f735d2214c3ddaab3665abe80c9555a6cb65400e55c59",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/prd-review.json"
+    },
+    "arch-review": {
+      "url": "/demo-replay/artifacts/arch-review.json",
+      "size": 14792,
+      "sha256": "3998a6b1a0ba3c12bc835e9eab5eca2def828b2b22d3847cb4dddb1f65800f05",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/arch-review.json"
+    },
+    "development": {
+      "url": "/demo-replay/artifacts/development.md",
+      "size": 25405,
+      "sha256": "de958b35fd33a1ae6e6e5a986543531fad34bfd67cfbe78a50c3a95f4562f63a",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/development-plan.md"
+    },
+    "claude-review": {
+      "url": "/demo-replay/artifacts/claude-review.json",
+      "size": 173,
+      "sha256": "40170f5d534a9b6a049e4f5729d8f545b73cf36fbe42f9e95dab91028d6bccc7",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/claude-review.json"
+    },
+    "codegen-deploy": {
+      "url": "/demo-replay/artifacts/codegen-deploy.json",
+      "size": 66,
+      "sha256": "0251331603a94476ab84dc304f2930841e5b3f2eb8c6297a16760223d69ef074",
+      "source_path": "/tmp/yuleosh-run2/.yuleosh/reports/codegen-deploy.json"
+    },
+    "development-review": {
+      "url": "/demo-replay/artifacts/development-review.json",
+      "size": 15209,
+      "sha256": "d1b21699076e8ce4c703f950ee4a74a0224ee9d44eeb986e69260bd5ddebef45",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/development-review.json"
+    },
+    "internal-code-review": {
+      "url": "/demo-replay/artifacts/internal-code-review.json",
+      "size": 339,
+      "sha256": "b5f9090579f0940c2bac1fbbaa43866add7c0389f6f2b25a8f6fc3602392dac6",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/internal-code-review.json"
+    },
+    "test-planning": {
+      "url": "/demo-replay/artifacts/test-planning.md",
+      "size": 19533,
+      "sha256": "e980631039d3045729ff9eeb40fdc7cb3e8f88e76c1dda434adddc5bf5dd2069",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/test-plan.md"
+    },
+    "test-cases": {
+      "url": "/demo-replay/artifacts/test-cases.json",
+      "size": 257,
+      "sha256": "53ab6c6f8d563e09dee0a603212b36925f504b9bca05911524f4a6013f4f2362",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/test-cases.json"
+    },
+    "test-case-gen": {
+      "url": "/demo-replay/artifacts/test-case-gen.json",
+      "size": 257,
+      "sha256": "53ab6c6f8d563e09dee0a603212b36925f504b9bca05911524f4a6013f4f2362",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/test-cases.json"
+    },
+    "test-codegen": {
+      "url": "/demo-replay/artifacts/test-codegen.json",
+      "size": 249,
+      "sha256": "c64df772900023e80f3211f805e7f172b62df9241a58da814d8bd7835d155322",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/test-codegen.json"
+    },
+    "self-test": {
+      "url": "/demo-replay/artifacts/self-test.md",
+      "size": 1365,
+      "sha256": "bc8448a65d33428c4df0dcb92a16753d6893f1947e03c1dc8be9fc17f530db3e",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/self-test-report.md"
+    },
+    "verify-loop": {
+      "url": "/demo-replay/artifacts/verify-loop.json",
+      "size": 764,
+      "sha256": "872a04fb3bd150231f94585aa214d089c72914a4d88af74e4b85717406e84f71",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/verify-loop.json"
+    },
+    "c-unit-test": {
+      "url": "/demo-replay/artifacts/c-unit-test.json",
+      "size": 782,
+      "sha256": "f6cbf61d1e84d56fbfa8e99a662b6c8d943196b21ef547d31acb41b41db7817e",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/c-unit-test.json"
+    },
+    "code-review": {
+      "url": "/demo-replay/artifacts/code-review.json",
+      "size": 1179,
+      "sha256": "56bab732f2f9cb855bf1605a6c504d24dc636c0cb7a34f4163c9737faa5e854c",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/code-review-unified.json"
+    },
+    "misra-review": {
+      "url": "/demo-replay/artifacts/misra-review.json",
+      "size": 386,
+      "sha256": "b12ae32b3ad9c8eca04c69c854d5b9b5affaccebba8403a7e77ee842a7ff0913",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/misra-review.json"
+    },
+    "integration-test": {
+      "url": "/demo-replay/artifacts/integration-test.json",
+      "size": 933,
+      "sha256": "ac3acbb53d406cb3cdabe501102f0b47a046815af9a6111ea2ca0942da7c7037",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/integration-test.json"
+    },
+    "qemu-verify": {
+      "url": "/demo-replay/artifacts/qemu-verify.json",
+      "size": 580,
+      "sha256": "4e6588e5314783959fd856767f57bddaa086f40cec586496bc26dec691e3f200",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/qemu-verify.json"
+    },
+    "coverage-review": {
+      "url": "/demo-replay/artifacts/coverage-review.json",
+      "size": 696,
+      "sha256": "c7c54953f445436bfeb8340e067da0e079fde14442a4fa0b14a9e732a113cba5",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/coverage-review.json"
+    },
+    "review-critical-safety": {
+      "url": "/demo-replay/artifacts/review-critical-safety.json",
+      "size": 1201,
+      "sha256": "43f75898acf8268bc90d69c30d8b5bca7c6c240e6313d6d74610b815ad537e3a",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/critical-safety-report.json"
+    },
+    "fault-injection": {
+      "url": "/demo-replay/artifacts/fault-injection.md",
+      "size": 3449,
+      "sha256": "f2ac4e569e76c4d2308e3964572ea17801d30468ec6f69e850d1e60f3240b156",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/fault-injection-report.md"
+    },
+    "merge-gate": {
+      "url": "/demo-replay/artifacts/merge-gate.json",
+      "size": 318,
+      "sha256": "8cc40f2e00aa976f259c23d3979c0ba8de1abc8b4c3eb326223205a0e9308c16",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/merge-gate-report.json"
+    },
+    "test-qualification": {
+      "url": "/demo-replay/artifacts/test-qualification.json",
+      "size": 4983,
+      "sha256": "fc59ff47518b10c0655bd81f65b323364889b2c2254e59524191213b70935a7d",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/qualification-test.json"
+    },
+    "val-validation": {
+      "url": "/demo-replay/artifacts/val-validation.md",
+      "size": 1662,
+      "sha256": "24d67dceef61ad303746109a275572e89b9db33341b3a01895f620d7613a673f",
+      "source_path": "/tmp/yuleosh-run2/docs/validation-report.md"
+    },
+    "val-review": {
+      "url": "/demo-replay/artifacts/val-review.md",
+      "size": 1662,
+      "sha256": "24d67dceef61ad303746109a275572e89b9db33341b3a01895f620d7613a673f",
+      "source_path": "/tmp/yuleosh-run2/docs/validation-report.md"
+    },
+    "measurement": {
+      "url": "/demo-replay/artifacts/measurement.md",
+      "size": 1541,
+      "sha256": "09802a3b3da9a1586ad3afd73f841c2dbf565f88f8e33d28bea5d194e85f8e3b",
+      "source_path": "/tmp/yuleosh-run2/docs/measurement-report.md"
+    },
+    "measurement-review": {
+      "url": "/demo-replay/artifacts/measurement-review.md",
+      "size": 1541,
+      "sha256": "09802a3b3da9a1586ad3afd73f841c2dbf565f88f8e33d28bea5d194e85f8e3b",
+      "source_path": "/tmp/yuleosh-run2/docs/measurement-report.md"
+    },
+    "risk-assessment": {
+      "url": "/demo-replay/artifacts/risk-assessment.md",
+      "size": 918,
+      "sha256": "e0056b53085dc6539c6692c84acf9866e4a08f8f42adb9c55f52b31e539e1ad5",
+      "source_path": "/tmp/yuleosh-run2/docs/risk-report.md"
+    },
+    "risk-review": {
+      "url": "/demo-replay/artifacts/risk-review.md",
+      "size": 918,
+      "sha256": "e0056b53085dc6539c6692c84acf9866e4a08f8f42adb9c55f52b31e539e1ad5",
+      "source_path": "/tmp/yuleosh-run2/docs/risk-report.md"
+    },
+    "acq4-monitoring": {
+      "url": "/demo-replay/artifacts/acq4-monitoring.md",
+      "size": 720,
+      "sha256": "8ec07e45cca07151eb76fe89566f412363738c0c3ef100c7acefed3af876535d",
+      "source_path": "/tmp/yuleosh-run2/docs/supplier-monitoring-report.md"
+    },
+    "acq4-review": {
+      "url": "/demo-replay/artifacts/acq4-review.md",
+      "size": 720,
+      "sha256": "8ec07e45cca07151eb76fe89566f412363738c0c3ef100c7acefed3af876535d",
+      "source_path": "/tmp/yuleosh-run2/docs/supplier-monitoring-report.md"
+    },
+    "reu2-reuse": {
+      "url": "/demo-replay/artifacts/reu2-reuse.md",
+      "size": 695,
+      "sha256": "8c27ca9447933ca0ec4b0f301d06434ad30305da05041bbc54d53a90c23c3080",
+      "source_path": "/tmp/yuleosh-run2/docs/reuse-report.md"
+    },
+    "reu2-review": {
+      "url": "/demo-replay/artifacts/reu2-review.md",
+      "size": 695,
+      "sha256": "8c27ca9447933ca0ec4b0f301d06434ad30305da05041bbc54d53a90c23c3080",
+      "source_path": "/tmp/yuleosh-run2/docs/reuse-report.md"
+    },
+    "pim3-improvement": {
+      "url": "/demo-replay/artifacts/pim3-improvement.md",
+      "size": 1075,
+      "sha256": "7f786cd0f15e5cb53b9dae51499261a6fe039d0bfc4034bd795156bfc40a0bcd",
+      "source_path": "/tmp/yuleosh-run2/docs/process-improvement-report.md"
+    },
+    "pim3-review": {
+      "url": "/demo-replay/artifacts/pim3-review.md",
+      "size": 1075,
+      "sha256": "7f786cd0f15e5cb53b9dae51499261a6fe039d0bfc4034bd795156bfc40a0bcd",
+      "source_path": "/tmp/yuleosh-run2/docs/process-improvement-report.md"
+    },
+    "hwe1-requirements": {
+      "url": "/demo-replay/artifacts/hwe1-requirements.md",
+      "size": 971,
+      "sha256": "2f38d792bdd47ebfe7cd7eca46c098274393c704c473c5843c973d4b5dde9667",
+      "source_path": "/tmp/yuleosh-run2/docs/hw-requirements.md"
+    },
+    "hwe1-review": {
+      "url": "/demo-replay/artifacts/hwe1-review.md",
+      "size": 971,
+      "sha256": "2f38d792bdd47ebfe7cd7eca46c098274393c704c473c5843c973d4b5dde9667",
+      "source_path": "/tmp/yuleosh-run2/docs/hw-requirements.md"
+    },
+    "hwe2-design": {
+      "url": "/demo-replay/artifacts/hwe2-design.md",
+      "size": 623,
+      "sha256": "64b68d1ab42664e5dbe42ad8e09118e1cd85893ea84f84c62e01836c8f76881c",
+      "source_path": "/tmp/yuleosh-run2/docs/hw-design.md"
+    },
+    "hwe2-review": {
+      "url": "/demo-replay/artifacts/hwe2-review.md",
+      "size": 623,
+      "sha256": "64b68d1ab42664e5dbe42ad8e09118e1cd85893ea84f84c62e01836c8f76881c",
+      "source_path": "/tmp/yuleosh-run2/docs/hw-design.md"
+    },
+    "hwe3-implementation": {
+      "url": "/demo-replay/artifacts/hwe3-implementation.md",
+      "size": 661,
+      "sha256": "fd8a91797ec050c2ddfa601e8c265f5adf2d9176b0d9a9a67649dfa64586ddc3",
+      "source_path": "/tmp/yuleosh-run2/docs/hw-implementation-report.md"
+    },
+    "hwe3-review": {
+      "url": "/demo-replay/artifacts/hwe3-review.md",
+      "size": 661,
+      "sha256": "fd8a91797ec050c2ddfa601e8c265f5adf2d9176b0d9a9a67649dfa64586ddc3",
+      "source_path": "/tmp/yuleosh-run2/docs/hw-implementation-report.md"
+    },
+    "hwe4-verification": {
+      "url": "/demo-replay/artifacts/hwe4-verification.md",
+      "size": 700,
+      "sha256": "d4557628b51053d196fe98adbb0e42204198535bb4201e70c55634b512e5a742",
+      "source_path": "/tmp/yuleosh-run2/docs/hw-verification-report.md"
+    },
+    "hwe4-review": {
+      "url": "/demo-replay/artifacts/hwe4-review.md",
+      "size": 700,
+      "sha256": "d4557628b51053d196fe98adbb0e42204198535bb4201e70c55634b512e5a742",
+      "source_path": "/tmp/yuleosh-run2/docs/hw-verification-report.md"
+    },
+    "mle1-requirements": {
+      "url": "/demo-replay/artifacts/mle1-requirements.md",
+      "size": 1022,
+      "sha256": "aa68b2cc34a1cc33b750133e93f3667e4c43e56f54f95b5b2f5a39502e72ec0d",
+      "source_path": "/tmp/yuleosh-run2/docs/ml-requirements.md"
+    },
+    "mle1-review": {
+      "url": "/demo-replay/artifacts/mle1-review.md",
+      "size": 1022,
+      "sha256": "aa68b2cc34a1cc33b750133e93f3667e4c43e56f54f95b5b2f5a39502e72ec0d",
+      "source_path": "/tmp/yuleosh-run2/docs/ml-requirements.md"
+    },
+    "mle2-approach": {
+      "url": "/demo-replay/artifacts/mle2-approach.md",
+      "size": 645,
+      "sha256": "c63f757c551fa120d99508048469d65a0ad8aee9a7a34826fd97d5ff9b031282",
+      "source_path": "/tmp/yuleosh-run2/docs/ml-approach.md"
+    },
+    "mle2-review": {
+      "url": "/demo-replay/artifacts/mle2-review.md",
+      "size": 645,
+      "sha256": "c63f757c551fa120d99508048469d65a0ad8aee9a7a34826fd97d5ff9b031282",
+      "source_path": "/tmp/yuleosh-run2/docs/ml-approach.md"
+    },
+    "mle3-training": {
+      "url": "/demo-replay/artifacts/mle3-training.md",
+      "size": 567,
+      "sha256": "ac6c5ed2cb24584cb84fbe5211ebde2c3baa000cb0c30545dbb90b2c406de6de",
+      "source_path": "/tmp/yuleosh-run2/docs/ml-training-report.md"
+    },
+    "mle3-review": {
+      "url": "/demo-replay/artifacts/mle3-review.md",
+      "size": 567,
+      "sha256": "ac6c5ed2cb24584cb84fbe5211ebde2c3baa000cb0c30545dbb90b2c406de6de",
+      "source_path": "/tmp/yuleosh-run2/docs/ml-training-report.md"
+    },
+    "mle4-evaluation": {
+      "url": "/demo-replay/artifacts/mle4-evaluation.md",
+      "size": 654,
+      "sha256": "9f807ae0b4f4da6ea9b11f519d62b3285d4ad9dbe2d4736134258891c7a2e412",
+      "source_path": "/tmp/yuleosh-run2/docs/ml-evaluation-report.md"
+    },
+    "mle4-review": {
+      "url": "/demo-replay/artifacts/mle4-review.md",
+      "size": 654,
+      "sha256": "9f807ae0b4f4da6ea9b11f519d62b3285d4ad9dbe2d4736134258891c7a2e412",
+      "source_path": "/tmp/yuleosh-run2/docs/ml-evaluation-report.md"
+    },
+    "sup1-quality": {
+      "url": "/demo-replay/artifacts/sup1-quality.md",
+      "size": 864,
+      "sha256": "f5445f712d5f48ddc2e50ce031694bb11a089baa44e55e622a490d782f08d46e",
+      "source_path": "/tmp/yuleosh-run2/docs/qa-plan.md"
+    },
+    "sup1-review": {
+      "url": "/demo-replay/artifacts/sup1-review.md",
+      "size": 864,
+      "sha256": "f5445f712d5f48ddc2e50ce031694bb11a089baa44e55e622a490d782f08d46e",
+      "source_path": "/tmp/yuleosh-run2/docs/qa-plan.md"
+    },
+    "sup8-config": {
+      "url": "/demo-replay/artifacts/sup8-config.md",
+      "size": 1798,
+      "sha256": "de07dedf9f8da5cb91af05d7c7afbaf8f31717a9b38eed1d8f0796f222ef2eb0",
+      "source_path": "/tmp/yuleosh-run2/docs/configuration-management.md"
+    },
+    "sup8-review": {
+      "url": "/demo-replay/artifacts/sup8-review.md",
+      "size": 1798,
+      "sha256": "de07dedf9f8da5cb91af05d7c7afbaf8f31717a9b38eed1d8f0796f222ef2eb0",
+      "source_path": "/tmp/yuleosh-run2/docs/configuration-management.md"
+    },
+    "sup9-problem": {
+      "url": "/demo-replay/artifacts/sup9-problem.md",
+      "size": 603,
+      "sha256": "3e25dad36c8b93531d3236ed711103a7977873c8a0be1d05c44801ad7283d148",
+      "source_path": "/tmp/yuleosh-run2/docs/known-issues.md"
+    },
+    "sup9-review": {
+      "url": "/demo-replay/artifacts/sup9-review.md",
+      "size": 603,
+      "sha256": "3e25dad36c8b93531d3236ed711103a7977873c8a0be1d05c44801ad7283d148",
+      "source_path": "/tmp/yuleosh-run2/docs/known-issues.md"
+    },
+    "sup10-change": {
+      "url": "/demo-replay/artifacts/sup10-change.md",
+      "size": 604,
+      "sha256": "4219e1dfef04e7b4253ad689445e06378585b1ec1cd85f536b9c677eaf93f34f",
+      "source_path": "/tmp/yuleosh-run2/docs/change-requests.md"
+    },
+    "sup10-review": {
+      "url": "/demo-replay/artifacts/sup10-review.md",
+      "size": 604,
+      "sha256": "4219e1dfef04e7b4253ad689445e06378585b1ec1cd85f536b9c677eaf93f34f",
+      "source_path": "/tmp/yuleosh-run2/docs/change-requests.md"
+    },
+    "man1-charter": {
+      "url": "/demo-replay/artifacts/man1-charter.md",
+      "size": 1894,
+      "sha256": "9a38aab716b1c5219a166891be8da3d0c78d810fa06bdb4e3b2f48a8b5196a5a",
+      "source_path": "/tmp/yuleosh-run2/docs/project-charter.md"
+    },
+    "man1-review": {
+      "url": "/demo-replay/artifacts/man1-review.md",
+      "size": 1894,
+      "sha256": "9a38aab716b1c5219a166891be8da3d0c78d810fa06bdb4e3b2f48a8b5196a5a",
+      "source_path": "/tmp/yuleosh-run2/docs/project-charter.md"
+    },
+    "man2-requirements": {
+      "url": "/demo-replay/artifacts/man2-requirements.md",
+      "size": 686,
+      "sha256": "74456ab19dc338cbf9761c9c347f6ed9f4fc53fb2cf2730d73acba81dd415c4e",
+      "source_path": "/tmp/yuleosh-run2/docs/requirements-baseline.md"
+    },
+    "man2-review": {
+      "url": "/demo-replay/artifacts/man2-review.md",
+      "size": 686,
+      "sha256": "74456ab19dc338cbf9761c9c347f6ed9f4fc53fb2cf2730d73acba81dd415c4e",
+      "source_path": "/tmp/yuleosh-run2/docs/requirements-baseline.md"
+    },
+    "man3-project": {
+      "url": "/demo-replay/artifacts/man3-project.md",
+      "size": 767,
+      "sha256": "98e03996e270fd129b66a37fb359c3552a931f1cc8d302a9f5c395e860fa27b7",
+      "source_path": "/tmp/yuleosh-run2/docs/project-plan.md"
+    },
+    "man3-review": {
+      "url": "/demo-replay/artifacts/man3-review.md",
+      "size": 767,
+      "sha256": "98e03996e270fd129b66a37fb359c3552a931f1cc8d302a9f5c395e860fa27b7",
+      "source_path": "/tmp/yuleosh-run2/docs/project-plan.md"
+    },
+    "man4-quality": {
+      "url": "/demo-replay/artifacts/man4-quality.md",
+      "size": 882,
+      "sha256": "a721307c4ce1923f641a86a24b49d514f06e2e86df1e1cce09ec058c3b0629a6",
+      "source_path": "/tmp/yuleosh-run2/docs/quality-management.md"
+    },
+    "man4-review": {
+      "url": "/demo-replay/artifacts/man4-review.md",
+      "size": 882,
+      "sha256": "a721307c4ce1923f641a86a24b49d514f06e2e86df1e1cce09ec058c3b0629a6",
+      "source_path": "/tmp/yuleosh-run2/docs/quality-management.md"
+    },
+    "acq1-preparation": {
+      "url": "/demo-replay/artifacts/acq1-preparation.md",
+      "size": 942,
+      "sha256": "bb8c667308bc7492097ac825bfe31a62efdac014890b22bfa60bebbb5d05145d",
+      "source_path": "/tmp/yuleosh-run2/docs/acquisition-plan.md"
+    },
+    "acq1-review": {
+      "url": "/demo-replay/artifacts/acq1-review.md",
+      "size": 942,
+      "sha256": "bb8c667308bc7492097ac825bfe31a62efdac014890b22bfa60bebbb5d05145d",
+      "source_path": "/tmp/yuleosh-run2/docs/acquisition-plan.md"
+    },
+    "acq2-selection": {
+      "url": "/demo-replay/artifacts/acq2-selection.md",
+      "size": 972,
+      "sha256": "32ccdd882372301af6a8c1ac48afcdd4a21236aa5d65a4eede4afba88a0421db",
+      "source_path": "/tmp/yuleosh-run2/docs/supplier-selection.md"
+    },
+    "acq2-review": {
+      "url": "/demo-replay/artifacts/acq2-review.md",
+      "size": 972,
+      "sha256": "32ccdd882372301af6a8c1ac48afcdd4a21236aa5d65a4eede4afba88a0421db",
+      "source_path": "/tmp/yuleosh-run2/docs/supplier-selection.md"
+    },
+    "acq3-contract": {
+      "url": "/demo-replay/artifacts/acq3-contract.md",
+      "size": 895,
+      "sha256": "d5371edff268e7d8e4103b6fc1e9339c59de99ebf490f49ee49b399748b3010b",
+      "source_path": "/tmp/yuleosh-run2/docs/contract-agreement.md"
+    },
+    "acq3-review": {
+      "url": "/demo-replay/artifacts/acq3-review.md",
+      "size": 895,
+      "sha256": "d5371edff268e7d8e4103b6fc1e9339c59de99ebf490f49ee49b399748b3010b",
+      "source_path": "/tmp/yuleosh-run2/docs/contract-agreement.md"
+    },
+    "spl1-tendering": {
+      "url": "/demo-replay/artifacts/spl1-tendering.md",
+      "size": 887,
+      "sha256": "108069b4ae2b8fa2e7ca3a4a4b1cf7da24e99b60f62965e5c2c38e2b3c821877",
+      "source_path": "/tmp/yuleosh-run2/docs/tender-plan.md"
+    },
+    "spl1-review": {
+      "url": "/demo-replay/artifacts/spl1-review.md",
+      "size": 887,
+      "sha256": "108069b4ae2b8fa2e7ca3a4a4b1cf7da24e99b60f62965e5c2c38e2b3c821877",
+      "source_path": "/tmp/yuleosh-run2/docs/tender-plan.md"
+    },
+    "sup2-verification": {
+      "url": "/demo-replay/artifacts/sup2-verification.md",
+      "size": 917,
+      "sha256": "010fae236e50055fd134bfee034f6264521b7dcdeff9bdd372476c4c93babe2b",
+      "source_path": "/tmp/yuleosh-run2/docs/verification-plan.md"
+    },
+    "sup2-review": {
+      "url": "/demo-replay/artifacts/sup2-review.md",
+      "size": 917,
+      "sha256": "010fae236e50055fd134bfee034f6264521b7dcdeff9bdd372476c4c93babe2b",
+      "source_path": "/tmp/yuleosh-run2/docs/verification-plan.md"
+    },
+    "sup3-validation": {
+      "url": "/demo-replay/artifacts/sup3-validation.md",
+      "size": 919,
+      "sha256": "86b49213bcdee9f803872c10381d13d325013e288402b27eaea6f13250aaa877",
+      "source_path": "/tmp/yuleosh-run2/docs/product-validation.md"
+    },
+    "sup3-review": {
+      "url": "/demo-replay/artifacts/sup3-review.md",
+      "size": 919,
+      "sha256": "86b49213bcdee9f803872c10381d13d325013e288402b27eaea6f13250aaa877",
+      "source_path": "/tmp/yuleosh-run2/docs/product-validation.md"
+    },
+    "sup4-joint-review": {
+      "url": "/demo-replay/artifacts/sup4-joint-review.md",
+      "size": 927,
+      "sha256": "0a900879fb00559343928e4a88cb1739fb2bf731ff32d3e581980ffa8cf7bac9",
+      "source_path": "/tmp/yuleosh-run2/docs/joint-review-report.md"
+    },
+    "sup4-review": {
+      "url": "/demo-replay/artifacts/sup4-review.md",
+      "size": 927,
+      "sha256": "0a900879fb00559343928e4a88cb1739fb2bf731ff32d3e581980ffa8cf7bac9",
+      "source_path": "/tmp/yuleosh-run2/docs/joint-review-report.md"
+    },
+    "sup5-audit": {
+      "url": "/demo-replay/artifacts/sup5-audit.md",
+      "size": 862,
+      "sha256": "7d5e09da64660895c9f3e0f39859a2d725dd3a5f724679cc6b2b2a59ae4c7639",
+      "source_path": "/tmp/yuleosh-run2/docs/audit-report.md"
+    },
+    "sup5-review": {
+      "url": "/demo-replay/artifacts/sup5-review.md",
+      "size": 862,
+      "sha256": "7d5e09da64660895c9f3e0f39859a2d725dd3a5f724679cc6b2b2a59ae4c7639",
+      "source_path": "/tmp/yuleosh-run2/docs/audit-report.md"
+    },
+    "sup6-evaluation": {
+      "url": "/demo-replay/artifacts/sup6-evaluation.md",
+      "size": 897,
+      "sha256": "c060d5054c501770fa01b94592fbc681a5b089da4625a233751e673ecc80e8d3",
+      "source_path": "/tmp/yuleosh-run2/docs/product-evaluation.md"
+    },
+    "sup6-review": {
+      "url": "/demo-replay/artifacts/sup6-review.md",
+      "size": 897,
+      "sha256": "c060d5054c501770fa01b94592fbc681a5b089da4625a233751e673ecc80e8d3",
+      "source_path": "/tmp/yuleosh-run2/docs/product-evaluation.md"
+    },
+    "sup7-documentation": {
+      "url": "/demo-replay/artifacts/sup7-documentation.md",
+      "size": 5213,
+      "sha256": "263a150ea9381618d3efc493e2f40d1fd4877976222719bbf1f33971e47ffa48",
+      "source_path": "/tmp/yuleosh-run2/docs/documentation-plan.md"
+    },
+    "sup7-review": {
+      "url": "/demo-replay/artifacts/sup7-review.md",
+      "size": 5213,
+      "sha256": "263a150ea9381618d3efc493e2f40d1fd4877976222719bbf1f33971e47ffa48",
+      "source_path": "/tmp/yuleosh-run2/docs/documentation-plan.md"
+    },
+    "pim1-establishment": {
+      "url": "/demo-replay/artifacts/pim1-establishment.md",
+      "size": 927,
+      "sha256": "228a828d333c890f5f73820c21cff5e71c108502ffc8080d8a29c3b1437e4951",
+      "source_path": "/tmp/yuleosh-run2/docs/process-definition.md"
+    },
+    "pim1-review": {
+      "url": "/demo-replay/artifacts/pim1-review.md",
+      "size": 927,
+      "sha256": "228a828d333c890f5f73820c21cff5e71c108502ffc8080d8a29c3b1437e4951",
+      "source_path": "/tmp/yuleosh-run2/docs/process-definition.md"
+    },
+    "pim2-assessment": {
+      "url": "/demo-replay/artifacts/pim2-assessment.md",
+      "size": 910,
+      "sha256": "c7591932f7f1c4983947feca3dfde95cb86667a8059368afbe2a4bd0afb59bd1",
+      "source_path": "/tmp/yuleosh-run2/docs/process-assessment.md"
+    },
+    "pim2-review": {
+      "url": "/demo-replay/artifacts/pim2-review.md",
+      "size": 910,
+      "sha256": "c7591932f7f1c4983947feca3dfde95cb86667a8059368afbe2a4bd0afb59bd1",
+      "source_path": "/tmp/yuleosh-run2/docs/process-assessment.md"
+    },
+    "reu1-assets": {
+      "url": "/demo-replay/artifacts/reu1-assets.md",
+      "size": 924,
+      "sha256": "1b1ab7c605d198920148a206535441088961872f9a5e574c954b029d472285ad",
+      "source_path": "/tmp/yuleosh-run2/docs/reuse-asset-library.md"
+    },
+    "reu1-review": {
+      "url": "/demo-replay/artifacts/reu1-review.md",
+      "size": 924,
+      "sha256": "1b1ab7c605d198920148a206535441088961872f9a5e574c954b029d472285ad",
+      "source_path": "/tmp/yuleosh-run2/docs/reuse-asset-library.md"
+    },
+    "spl2-release": {
+      "url": "/demo-replay/artifacts/spl2-release.md",
+      "size": 9260,
+      "sha256": "3f9bd2b60e2fc896543d53bc67fd67575c54683737d39d516cb5ad44b055be7b",
+      "source_path": "/tmp/yuleosh-run2/docs/release-plan.md"
+    },
+    "spl2-review": {
+      "url": "/demo-replay/artifacts/spl2-review.md",
+      "size": 9260,
+      "sha256": "3f9bd2b60e2fc896543d53bc67fd67575c54683737d39d516cb5ad44b055be7b",
+      "source_path": "/tmp/yuleosh-run2/docs/release-plan.md"
+    },
+    "final-report": {
+      "url": "/demo-replay/artifacts/final-report.md",
+      "size": 7373,
+      "sha256": "435d06f3e5a0607a44c5498ade59a3e78abed90124d96fd6c77a99dfdf2f8f31",
+      "source_path": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/final-report.md"
+    }
+  },
+  "source_spec": {
+    "url": "/demo-replay/source-spec.md",
+    "sha256": "570e45c06d69193e3938bb07cb035df1d21f8f3d61a9b6b7c88b1d030196cc32"
+  },
+  "evidence_pack": {
+    "url": "/demo-replay/evidence-pack.zip",
+    "sha256": "82e1974777964e33bdb12ae57e05e3f84ce843b71c663d5cf3ea5fd5679c97ce"
+  },
+  "timeline_supported": true
+}

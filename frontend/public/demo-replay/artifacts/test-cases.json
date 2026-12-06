@@ -1,0 +1,10 @@
+{
+  "session": "run-20261207-010336",
+  "spec_path": "/tmp/yuleosh-run2/docs/spec.md",
+  "generated_at": "2026-12-07T01:05:52.761007",
+  "test_count": 0,
+  "status": "empty",
+  "test_cases": [],
+  "context_isolation": "spec-only",
+  "source_body_leak": []
+}

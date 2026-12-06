@@ -1,0 +1,20 @@
+{
+  "step": "qemu-verify",
+  "session": "run-20261207-010336",
+  "timestamp": "2026-12-06T17:05:56.053124+00:00",
+  "status": "passed",
+  "merged": true,
+  "sections": [
+    {
+      "name": "qemu-run",
+      "report": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/qemu-run.json",
+      "status": "skipped"
+    },
+    {
+      "name": "c-coverage-gate",
+      "report": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/c-coverage-gate.json",
+      "status": "passed"
+    }
+  ],
+  "summary": "qemu-verify合并审查完成 — status=passed (qemu-run=skipped, c-coverage-gate=passed)"
+}

@@ -1,0 +1,20 @@
+{
+  "step": "integration-test",
+  "agent": "小克",
+  "session": "run-20261207-010336",
+  "timestamp": "2026-12-07T01:05:54.575901",
+  "spec_scenarios_total": 5,
+  "spec_scenarios": [
+    "Scenario: 上电默认流水",
+    "Scenario: 按钮切换模式",
+    "Scenario: 消抖（单次按下只切一次）",
+    "Scenario: 低功耗空闲",
+    "Scenario: 安全配置"
+  ],
+  "test_runner": "ctest-integration",
+  "returncode": 0,
+  "output": "Test project /tmp/yuleosh-run2/cmake-build-coverage\n    Start 2: led_chaser_integration\n1/2 Test #2: led_chaser_integration ............   Passed    0.00 sec\n    Start 3: led_chaser_system_scenario_test\n2/2 Test #3: led_chaser_system_scenario_test ...   Passed    0.00 sec\n\n100% tests passed, 0 tests failed out of 2\n\nLabel Time Summary:\nintegration    =   0.00 sec*proc (2 tests)\n\nTotal Test time (real) =   0.01 sec\n",
+  "passed": 2,
+  "failed": 0,
+  "status": "passed"
+}

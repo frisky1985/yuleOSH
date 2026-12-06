@@ -1,0 +1,35 @@
+{
+  "step": "code-review-unified",
+  "session": "run-20261207-010336",
+  "timestamp": "2026-12-06T17:05:53.623333+00:00",
+  "status": "skipped",
+  "merged": true,
+  "sections": [
+    {
+      "name": "code",
+      "report": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/code-review.json",
+      "status": "skipped"
+    },
+    {
+      "name": "embedded-build",
+      "report": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/embedded-build-review.json",
+      "status": "skipped"
+    },
+    {
+      "name": "embedded-runtime",
+      "report": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/embedded-runtime-review.json",
+      "status": "skipped"
+    },
+    {
+      "name": "embedded-peripheral",
+      "report": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/embedded-peripheral-review.json",
+      "status": "skipped"
+    },
+    {
+      "name": "embedded-realtime",
+      "report": "/tmp/yuleosh-run2/.osh/sessions/d21cb0a7f8ab/embedded-realtime-review.json",
+      "status": "skipped"
+    }
+  ],
+  "summary": "code-review合并审查完成 — status=skipped (code=skipped, embedded-build=skipped, embedded-runtime=skipped, embedded-peripheral=skipped, embedded-realtime=skipped)"
+}

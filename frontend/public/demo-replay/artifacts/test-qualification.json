@@ -1,0 +1,110 @@
+{
+  "session": "run-20261207-010336",
+  "reviewer": "小明",
+  "step": "test-qualification",
+  "timestamp": "2026-12-07T01:05:56.459141",
+  "status": "passed",
+  "verdict": "passed",
+  "verdict_reason": "All 5 scenarios covered and 1/1 tests passed",
+  "spec_path": "/tmp/yuleosh-run2/docs/spec.md",
+  "project_dir": "/tmp/yuleosh-run2",
+  "scenarios": [
+    {
+      "raw": "### Scenario: 上电默认流水\n- GIVEN 系统已上电且时钟/GPIO 已初始化\n- WHEN 进入主循环\n- THEN the system SHALL light PA0 first\n- AND the system SHALL advance PA0 → PA7 every 200 ms, wrapping to PA0",
+      "given": [],
+      "when": "",
+      "then": []
+    },
+    {
+      "raw": "### Scenario: 按钮切换模式\n- GIVEN 当前为 `CHASE` 模式\n- WHEN 用户按下并松开 PB0（连续稳定低 ≥ `LED_DEBOUNCE_TICKS` 个 200 ms tick）\n- THEN the system SHALL switch to `BOUNCE`\n- AND a second press SHALL switch to `BLINK_ALL`, then `BREATHE`, then back to `CHASE`",
+      "given": [],
+      "when": "",
+      "then": []
+    },
+    {
+      "raw": "### Scenario: 消抖（单次按下只切一次）\n- GIVEN 按钮存在机械抖动（多次边沿 < 200 ms）\n- WHEN 用户按住按钮至连续稳定低跨越 `LED_DEBOUNCE_TICKS` 个 tick\n- THEN the system SHALL advance mode exactly **once** (not N times)",
+      "given": [],
+      "when": "",
+      "then": []
+    },
+    {
+      "raw": "### Scenario: 低功耗空闲\n- GIVEN 无 tick 且未按按钮\n- WHEN 主循环到达空闲点\n- THEN the system SHALL execute `WFI` and consume no active CPU until next interrupt",
+      "given": [],
+      "when": "",
+      "then": []
+    },
+    {
+      "raw": "### Scenario: 安全配置\n- GIVEN 初始化完成、任意 GPIO 访问发生前\n- WHEN 系统执行 RCC / GPIO 外设初始化序列\n- THEN `RCC->APB2ENR` SHALL have IOPA and IOPB set\n- AND `GPIOA->CRL` for PA0–PA7 SHALL be output push-pull 2 MHz\n- AND `GPIOB->CRL` for PB0 SHALL be input pull-up\n\n---",
+      "given": [],
+      "when": "",
+      "then": []
+    }
+  ],
+  "scenario_count": 5,
+  "coverage": {
+    "total_scenarios": 5,
+    "covered": [
+      {
+        "scenario": "Scenario",
+        "raw": "### Scenario: 上电默认流水\n- GIVEN 系统已上电且时钟/GPIO 已初始化\n- WHEN 进入主循环\n- THEN the system SHALL light PA0 first\n- AND the system SHALL advance PA0 → PA7 every 200 ms, wrapping to PA0",
+        "test_files": [
+          "/tmp/yuleosh-run2/tests/system/scenario_test.c"
+        ],
+        "match_score": 1
+      },
+      {
+        "scenario": "Scenario",
+        "raw": "### Scenario: 按钮切换模式\n- GIVEN 当前为 `CHASE` 模式\n- WHEN 用户按下并松开 PB0（连续稳定低 ≥ `LED_DEBOUNCE_TICKS` 个 200 ms tick）\n- THEN the system SHALL switch to `BOUNCE`\n- AND a second press SHALL switch to `BLINK_ALL`, then `BREATHE`, then back to `CHASE`",
+        "test_files": [
+          "/tmp/yuleosh-run2/tests/system/scenario_test.c"
+        ],
+        "match_score": 1
+      },
+      {
+        "scenario": "Scenario",
+        "raw": "### Scenario: 消抖（单次按下只切一次）\n- GIVEN 按钮存在机械抖动（多次边沿 < 200 ms）\n- WHEN 用户按住按钮至连续稳定低跨越 `LED_DEBOUNCE_TICKS` 个 tick\n- THEN the system SHALL advance mode exactly **once** (not N times)",
+        "test_files": [
+          "/tmp/yuleosh-run2/tests/system/scenario_test.c"
+        ],
+        "match_score": 1
+      },
+      {
+        "scenario": "Scenario",
+        "raw": "### Scenario: 低功耗空闲\n- GIVEN 无 tick 且未按按钮\n- WHEN 主循环到达空闲点\n- THEN the system SHALL execute `WFI` and consume no active CPU until next interrupt",
+        "test_files": [
+          "/tmp/yuleosh-run2/tests/system/scenario_test.c"
+        ],
+        "match_score": 1
+      },
+      {
+        "scenario": "Scenario",
+        "raw": "### Scenario: 安全配置\n- GIVEN 初始化完成、任意 GPIO 访问发生前\n- WHEN 系统执行 RCC / GPIO 外设初始化序列\n- THEN `RCC->APB2ENR` SHALL have IOPA and IOPB set\n- AND `GPIOA->CRL` for PA0–PA7 SHALL be output push-pull 2 MHz\n- AND `GPIOB->CRL` for PB0 SHALL be input pull-up\n\n---",
+        "test_files": [
+          "/tmp/yuleosh-run2/tests/system/scenario_test.c"
+        ],
+        "match_score": 1
+      }
+    ],
+    "uncovered": [],
+    "coverage_pct": 100.0,
+    "covered_count": 5,
+    "uncovered_count": 0
+  },
+  "test_results": {
+    "executed": 1,
+    "passed": 1,
+    "failed": 0,
+    "errors": [],
+    "details": [
+      {
+        "file": "/tmp/yuleosh-run2/tests/system/scenario_test.c",
+        "binary": "/tmp/yuleosh-run2/cmake-build-coverage/scenario_test",
+        "succeeded": true,
+        "returncode": 0
+      }
+    ]
+  },
+  "summary": "合格性测试: PASSED — 场景=5, 覆盖=5/5, 通过=1/1, 失败=0/1",
+  "target_environment_execution": "no HIL device available (registered & online)",
+  "target_environment_passed": false
+}
