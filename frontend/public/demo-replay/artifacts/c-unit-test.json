@@ -1,0 +1,15 @@
+{
+  "step": "c-unit-test",
+  "agent": "小克",
+  "session": "run-20261207-090114",
+  "timestamp": "2026-12-07T09:03:54.033730",
+  "c_files": 3,
+  "c_header_files": 1,
+  "c_test_files": 2,
+  "test_runner": "ctest",
+  "returncode": 0,
+  "output": "Test project /tmp/yuleosh-run/cmake-build-coverage\n    Start 1: led_chaser_tests\n1/1 Test #1: led_chaser_tests .................   Passed    0.00 sec\n\n100% tests passed, 0 tests failed out of 1\n\nTotal Test time (real) =   0.00 sec\n\nTest project /tmp/yuleosh-run/cmake-build-coverage\n    Start 1: led_chaser_tests\n1/1 Test #1: led_chaser_tests .................   Passed    0.00 sec\n\n100% tests passed, 0 tests failed out of 1\n\nTotal Test time (real) =   0.00 sec\n",
+  "passed": 1,
+  "failed": 0,
+  "status": "passed"
+}

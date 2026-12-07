@@ -1,0 +1,51 @@
+{
+  "gate": "critical_safety",
+  "timestamp": "2026-12-07T01:03:57.085291",
+  "project": "/tmp/yuleosh-run",
+  "rules": {
+    "DIVISION_BY_ZERO": "CRIT-DIV-001",
+    "BUFFER_OVERFLOW": "CRIT-BUF-001",
+    "NULL_DEREF": "CRIT-NULL-001",
+    "UNBOUNDED_RECURSION": "CRIT-REC-001",
+    "INFINITE_LOOP": "CRIT-LOOP-001",
+    "INTEGER_OVERFLOW": "CRIT-INT-001",
+    "STACK_OVERFLOW": "CRIT-STK-001",
+    "MEMORY_LEAK": "CRIT-MEM-001"
+  },
+  "violations": [],
+  "summary": {
+    "total": 0,
+    "by_rule": {},
+    "by_file": {}
+  },
+  "compiler_flags": {
+    "ubsan": [
+      "-Wdiv-by-zero",
+      "-Wfloat-equal",
+      "-Wconversion",
+      "-Wnull-dereference",
+      "-Wformat=2",
+      "-fstack-protector-strong",
+      "-fstack-clash-protection",
+      "-mthumb",
+      "-mcpu=cortex-m7",
+      "-mfloat-abi=hard",
+      "-mfpu=fpv5-d16",
+      "-specs=nano.specs"
+    ],
+    "asan": [
+      "-Wdiv-by-zero",
+      "-Wfloat-equal",
+      "-Wconversion",
+      "-Wnull-dereference",
+      "-Wformat=2",
+      "-fstack-protector-strong",
+      "-fstack-clash-protection",
+      "-mthumb",
+      "-mcpu=cortex-m7",
+      "-mfloat-abi=hard",
+      "-mfpu=fpv5-d16",
+      "-specs=nano.specs"
+    ]
+  }
+}

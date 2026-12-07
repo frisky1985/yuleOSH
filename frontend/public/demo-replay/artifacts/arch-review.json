@@ -1,0 +1,98 @@
+{
+  "session": "run-20261207-090114",
+  "reviewer": "小克",
+  "step": "architecture-review",
+  "timestamp": "2026-12-07T09:02:50.723958",
+  "status": "retry",
+  "passed": false,
+  "evidence_gaps": [],
+  "static_findings": [
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-001 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    },
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-002 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    },
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-003 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    },
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-004 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    },
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-005 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    },
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-006 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    },
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-007 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    },
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-008 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    },
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-009 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    },
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-010 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    },
+    {
+      "rule": "SSOT-DU-NO-REQ",
+      "severity": "major",
+      "message": "DES-011 未声明 satisfies_reqs —— 该设计单元无法追溯",
+      "source": "deterministic",
+      "category": "Spec/Topology"
+    }
+  ],
+  "finding_count": 11,
+  "finding_breakdown": {
+    "critical": 0,
+    "major": 11,
+    "minor": 0,
+    "info": 0
+  },
+  "static_summary": "Clean — no issues found",
+  "llm_review": "# Architecture Review — GPIO LED Chaser Firmware\n\n**Reviewer role:** Senior Software Architect (design review)\n**Artifacts reviewed:** `spec.md` (v0.1.0) vs. `architecture.md` (v0.1.0, `run-20261207-090114`)\n**Review basis:** Real content of both documents; no assumptions beyond what is written.\n\n---\n\n## Status: **PASS**\n\nThe architecture is a faithful, complete, and internally consistent derivation of the specification. All 7 SHALL-level requirements are traced to design units, the mandated deviations (BREATHE 8× slowdown, EXTI wake) are recorded with correct wording, the API contract in spec §4a is honored exactly, and the document is fully closed (no truncation, ADRs have conclusions). Findings below are minor/info and do not block progression.\n\n---\n\n## Findings\n\n### F-01 · info · traceability\n**Requirement coverage is complete and correct.** Every requirement Req-001…Req-007 appears in the *Satisfies* column of at least one DES row (§6), and the document explicitly states the coverage check. The 7-requirement count matches spec §4c exactly (no drift). This satisfies spec §4d.1/§4d.2 (no self-invented FR numbering, no machine SHALL word-count).\n\n### F-02 · info · spec-conformance (BREATHE)\n**BREATHE deviation is recorded correctly and completely.** ADR-003 reproduces the exact mandated wording: carrier period = 1.6 s, full breath = 12.8 s, 8× slower, \"implementation-means degradation, not semantic degradation,\" duty sequence `0,2,4,6,8,6,4,2`, phase 7→2. It also correctly forbids silent degradation (constant `0xFF` / LED-count stepping). This matches spec Req-002 verbatim and satisfies the \"must not conflate carrier vs. full-breath period\" constraint.\n\n### F-03 · info · spec-conformance (EXTI / WFI)\n**EXTI wake scope is honestly bounded.** §5.1 deviation table and DES-008 correctly state `led_chaser_wfi()` is a no-op placeholder on host, EXTI wake is target-only future work, and the doc does **not** claim the reference implementation contains EXTI wake. This satisfies spec Req-005's explicit prohibition.\n\n### F-04 · info · interface consistency\n**API contract alignment is exact.** All signatures in §3/§6 match spec §4a: `led_chaser_bounce_mask(uint8_t pos)` takes no `dir` parameter (ADR-001 explicitly calls this out); BLINK_ALL is inlined in `led_chaser_current_mask()` as `(g_pos&1)?0xFF:0x00` and deliberately not extracted (§3.1, DES-004); no invented near-synonym names appear. This satisfies spec §4a's \"禁止自造近义名 / 禁止强加参数 / 禁止抽函数后声称缺失\" rules.\n\n### F-05 · minor · consistency (build system)\n**Build-system description diverges from spec.** §1 and §2 describe the host build as `gcc` + **`make`** with a `make test` target, whereas spec §0/§4b and the pipeline context specify **`gcc + cmake + ctest`**. The architecture should align to the spec's stated toolchain (`cmake`/`ctest`) or explicitly note the substitution. Low impact on design correctness, but it is a factual inconsistency a downstream gap-analysis step could flag.\n\n### F-06 · minor · test-asset description\n**Test asset inventory is richer than spec but not contradictory — verify it is real.** §1/§2 list two test files (`tests/test_main.c` and `tests/system/scenario_test.c`), while spec §4b only documents `tests/test_main.c` with \"30+ inline CHECK assertions, ctest green.\" The architecture does not claim a specific assertion count (good — avoids §4d.4/§4d.5 violations), but it introduces a second test file not mentioned in the spec. If `scenario_test.c` does not actually exist, this is a §4d.4 \"self-reported repo fact\" risk. Recommend the doc either confirm the file exists or mark it as planned.\n\n### F-07 · minor · risk completeness (implicit coupling)\n**The `LED_PWM_STEPS == LED_COUNT` latent coupling is correctly flagged (§5.2, ADR-003) but has no mitigation.** The spec calls this \"隐性耦合 / 常量分叉即故障.\" The architecture documents it as a risk but proposes no compile-time guard (e.g., a `_Static_assert(LED_PWM_STEPS == LED_COUNT, ...)` or a documented invariant check). Adding a static assertion would convert a latent fault into a build-time failure — a cheap, high-value hardening consistent with the MISRA/defensive posture. Not blocking, but recommended.\n\n### F-08 · minor · NFR coverage (footprint / determinism)\n**NFRs are addressed but lightly.** §5.2 asserts footprint \"<4 KB Flash / <1 KB RAM\" and O(1) per-tick computation, matching spec §3. However, no design-level budget breakdown (per-module estimate) or explicit statement that pure functions are O(1) with no loops is given beyond the assertion. Acceptable for a reference implementation, but a one-line \"all mask/duty functions are branch-only, no loops → O(1)\" would tighten the determinism claim.\n\n### F-09 · info · MISRA posture\n**MISRA-C:2012 posture is stated and consistent with spec Req-006.** §5.2 lists deterministic types, no implicit int, no unbounded loops, no `goto`, `volatile` only for ISR-shared state, out-of-range `set_mode` ignored (tested). Advisory deviations deferred to gap analysis as the spec requires. No required-rule violation is introduced by the design.\n\n### F-10 · info · module decomposition (cohesion/coupling)\n**Decomposition is reasonable.** Four bounded contexts (Pattern Generation, Timing & Scheduling, Input Handling, Platform/HAL) each own their state and expose narrow interfaces (§3). The pure-function core + thin mutable shell (ADR-001) gives high cohesion and low coupling, and directly enables host testability. The only cross-context coupling is the documented constant coupling (F-07). No circular dependencies are introduced.\n\n### F-11 · info · ISR / concurrency correctness\n**ISR minimality and the flag-and-poll split are correctly designed.** ADR-002 and §3.2 confirm the ISR only sets `g_tick_pending` and increments `g_tick_count` (both `volatile`), with pattern advancement deferred to `led_chaser_tick()` in the super-loop. This matches spec Req-003 and the §4b test expectation (\"ISR 内不推进 pattern\"). No data-race concern is raised because the single-writer/single-reader flag pattern is standard and the spec's model is single-threaded super-loop.\n\n### F-12 · info · document closure\n**Document is complete and closed.** All tables are closed, all four ADRs have explicit *Decision* and *Consequences*, §6 ends with a coverage check, and the document terminates with an explicit end marker. This satisfies spec §4d.6 (no truncation).\n\n---\n\n## Summary\n\nThe architecture design **passes** review. It is a disciplined, spec-faithful derivation: all seven SHALL requirements are traced to concrete design units (DES-001…DES-011), the public API contract from spec §4a is reproduced exactly (including the no-`dir`-parameter and inlined-BLINK_ALL constraints), and both mandated deviations — the BREATHE 8× timing slowdown and the target-only EXTI wake — are recorded with the exact required wording and without silent degradation. The module decomposition into four bounded contexts with a pure-function core and thin mutable shell is well-motivated, cohesive, and low-coupling, and it directly serves the host-testability and O(1)-determinism NFRs. ISR minimality, the flag-and-poll decoupling, and the register-mirror approach are all correctly specified.\n\nThe findings are all minor or informational and none block progression. The two worth acting on before the development phase are: **(F-05)** align the build-system description to the spec's `cmake`/`ctest` toolchain (or explicitly note the `make` substitution), and **(F-06)** confirm that `tests/system/scenario_test.c` actually exists rather than being an unverified repo fact (spec §4d.4). A recommended (non-blocking) hardening is **(F-07)**: add a compile-time static assertion enforcing `LED_PWM_STEPS == LED_COUNT` to convert the documented latent coupling into a build-time failure. Addressing these keeps the architecture fully consistent with the spec's counting/fact-discipline rules and strengthens the safety posture ahead of development and gap analysis.",
+  "summary": "Static: Clean — no issues found | LLM: analyzed"
+}

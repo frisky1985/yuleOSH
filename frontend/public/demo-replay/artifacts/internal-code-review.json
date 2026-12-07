@@ -1,0 +1,9 @@
+{
+  "step": "internal-code-review",
+  "session": "run-20261207-090114",
+  "reviewer": "小克",
+  "timestamp": "2026-12-07T09:03:24.588522",
+  "status": "skipped",
+  "reason": "本次 run 无代码部署 (codegen-deploy status=skipped) — 代码审查无审查对象; 基线代码质量由项目 CI 把关",
+  "deploy_status": "skipped"
+}

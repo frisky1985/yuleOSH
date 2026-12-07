@@ -1,0 +1,7 @@
+{
+  "step": "claude-review",
+  "session": "run-20261207-090114",
+  "timestamp": "2026-12-07T09:03:09.487907",
+  "status": "skipped",
+  "reason": "claude CLI not installed"
+}
