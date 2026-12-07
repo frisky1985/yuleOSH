@@ -1,0 +1,30 @@
+{
+  "session": "run-20261207-090114",
+  "reviewer": "小马",
+  "timestamp": "2026-12-07T09:03:56.876892",
+  "status": "passed",
+  "summary": {
+    "all_tests_passed": true,
+    "coverage_met": true,
+    "coverage": {
+      "line_coverage_pct": null,
+      "condition_coverage_pct": null,
+      "line_threshold_pct": 50.0,
+      "condition_threshold_pct": 50.0,
+      "coverage_met": true
+    },
+    "test_failures": [],
+    "module_risks": {
+      "total": 0,
+      "critical": 0,
+      "high": 0,
+      "medium": 0
+    },
+    "regressions": 0
+  },
+  "module_risk_assessment": [],
+  "regression_analysis": [],
+  "recommendations": [
+    "Coverage data not available for detailed analysis."
+  ]
+}

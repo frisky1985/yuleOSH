@@ -1,0 +1,25 @@
+{
+  "step": "verify-loop",
+  "session": "run-20261207-090114",
+  "timestamp": "2026-12-07T01:03:53.804813+00:00",
+  "status": "passed",
+  "merged": true,
+  "sections": [
+    {
+      "name": "self-test",
+      "report": "/tmp/yuleosh-run/.osh/sessions/2cbf9ac46fcc/self-test-report.md",
+      "status": "passed"
+    },
+    {
+      "name": "codex-verify",
+      "report": "/tmp/yuleosh-run/.osh/sessions/2cbf9ac46fcc/codex-verify.json",
+      "status": "skipped"
+    },
+    {
+      "name": "self-test-review",
+      "report": "/tmp/yuleosh-run/.osh/sessions/2cbf9ac46fcc/self-test-review.json",
+      "status": "skipped"
+    }
+  ],
+  "summary": "verify-loop合并审查完成 — status=passed (self-test=passed, codex-verify=skipped, self-test-review=skipped)"
+}

@@ -1,0 +1,186 @@
+{
+  "session": "run-20261207-090114",
+  "reviewer": "小克",
+  "step": "development-plan-review",
+  "timestamp": "2026-12-07T09:03:24.574298",
+  "status": "passed",
+  "findings": [
+    {
+      "severity": "major",
+      "category": "coverage",
+      "description": "Architecture module '4. Architecture Decision Records' is not covered in the Development Plan",
+      "recommendation": "Add tasks for module '4. Architecture Decision Records' with implementation and testing steps"
+    },
+    {
+      "severity": "minor",
+      "category": "granularity",
+      "description": "43 tasks may be overly granular — consider grouping related items",
+      "recommendation": "Review task decomposition and split or group tasks as needed"
+    }
+  ],
+  "finding_count": 2,
+  "finding_breakdown": {
+    "critical": 0,
+    "major": 1,
+    "minor": 1,
+    "info": 0
+  },
+  "static_checks": {
+    "tasks_found": 43,
+    "tasks_sample": [
+      {
+        "id": "`make",
+        "description": "test`（或仓库实际测试目标）在宿主机成功执行，退出码 0。",
+        "est_time": ""
+      },
+      {
+        "id": "测试输出显示",
+        "description": "**59 条 `CHECK` 断言**全部通过（custom-Check harness）。",
+        "est_time": ""
+      },
+      {
+        "id": "目录结构与",
+        "description": "architecture §2 一致（2 源文件 + 2 测试文件）。",
+        "est_time": ""
+      },
+      {
+        "id": "`chase_mask(pos)`",
+        "description": "对 `pos=0..7` 返回单 bit 掩码 `1<<pos`；`pos=255` 时 `255%8=7` → `0x80`（wrap 正确）。",
+        "est_time": ""
+      },
+      {
+        "id": "`current_mask()`",
+        "description": "只读无副作用（连续两次调用返回值一致）。",
+        "est_time": ""
+      },
+      {
+        "id": "既有断言覆盖上述行为且通过",
+        "description": "。",
+        "est_time": ""
+      },
+      {
+        "id": "`on_timer_isr()`",
+        "description": "仅置 `tick_pending` 并 `tick_count++`，**不推进 pattern**（断言：调用 ISR 后 `current_mask()` 不变）。",
+        "est_time": ""
+      },
+      {
+        "id": "`tick()`",
+        "description": "推进 pattern 并 8 步 wrap（`pos` 0→7→0）。",
+        "est_time": ""
+      },
+      {
+        "id": "常量",
+        "description": "`LED_TICK_MS == 200`；TIM2 参数镜像 `PSC=7199`、`ARR=1999`（见 T-06）。",
+        "est_time": ""
+      },
+      {
+        "id": "`led_mode_t`",
+        "description": "枚举名为 `LED_MODE_CHASE/BOUNCE/BLINK_ALL/BREATHE/COUNT`（无裸 `MODE_*`）。",
+        "est_time": ""
+      }
+    ],
+    "mode": "task-plan",
+    "report_completeness": null,
+    "module_coverage": {
+      "total_modules": 6,
+      "covered": 5,
+      "coverage_pct": 83.3,
+      "details": [
+        {
+          "module": "1. Project Overview",
+          "covered": true,
+          "match_ratio": 1.0,
+          "matched_terms": [
+            "Project",
+            "Overview"
+          ]
+        },
+        {
+          "module": "2. Directory Structure",
+          "covered": true,
+          "match_ratio": 1.0,
+          "matched_terms": [
+            "Directory",
+            "Structure"
+          ]
+        },
+        {
+          "module": "3. Bounded Contexts",
+          "covered": true,
+          "match_ratio": 1.0,
+          "matched_terms": [
+            "Bounded",
+            "Contexts"
+          ]
+        },
+        {
+          "module": "4. Architecture Decision Records",
+          "covered": false,
+          "match_ratio": 0.33,
+          "matched_terms": [
+            "Architecture"
+          ]
+        },
+        {
+          "module": "5. Key Design Considerations",
+          "covered": true,
+          "match_ratio": 1.0,
+          "matched_terms": [
+            "Design",
+            "Considerations"
+          ]
+        },
+        {
+          "module": "6. Design Units",
+          "covered": true,
+          "match_ratio": 0.5,
+          "matched_terms": [
+            "Design"
+          ]
+        }
+      ]
+    },
+    "acceptance_criteria": {
+      "has_criteria": true,
+      "indicators": [
+        "验收标准",
+        "验证",
+        "verify"
+      ],
+      "score": 60
+    },
+    "dependency_modeling": {
+      "has_dependencies": true,
+      "matched_keywords": [
+        "依赖",
+        "顺序",
+        "order",
+        "后",
+        "并行"
+      ],
+      "score": 75
+    },
+    "effort_estimation": {
+      "total_tasks": 43,
+      "tasks_with_estimates": 0,
+      "estimate_keywords_found": [
+        "天",
+        "day",
+        "周",
+        "SP",
+        "人天"
+      ],
+      "score": 50
+    },
+    "task_granularity": {
+      "total_tasks": 43,
+      "vague_tasks": 0,
+      "assessment": "too_fine",
+      "issues": [
+        "43 tasks may be overly granular — consider grouping related items"
+      ]
+    }
+  },
+  "llm_review": "# Development Plan Review — GPIO LED Chaser Firmware\n\n**Document reviewed:** `development.md` v1.0.0 (run-20261207-090114)\n**Against:** `spec.md` v0.1.0, `architecture.md` v0.1.0\n\n---\n\n## Status: **PASS**\n\nThe plan is contract-faithful, well-structured, and correctly scoped. It respects the spec §4a API freeze, avoids the \"rewrite the interface\" trap, and carries honest disclosure of deviations. A handful of minor/major refinements are recommended but none are blocking.\n\n---\n\n## Findings\n\n### F-01 · Coverage — Architecture module coverage matrix is sound\n- **Severity:** info · **Category:** coverage\n- **Description:** §1.3 maps every architecture module (§1–§6, DES-001…DES-011) to implementation + test tasks. All 7 SHALL requirements (Req-001…007) are traceable to at least one task. This directly closes the \"coverage root cause\" the plan itself cites.\n- **Recommendation:** None. Keep this matrix; it is the strongest part of the plan.\n\n### F-02 · Coverage — `main()` super-loop / lifecycle (DES-010) has no dedicated task\n- **Severity:** minor · **Category:** coverage\n- **Description:** DES-010 (`led_chaser_init`, `main` super-loop) is only implicitly covered by T-01 (build baseline) and T-07 (WFI/constants). No task explicitly verifies the super-loop's flag-and-poll wiring (`g_tick_pending` observed → `led_chaser_tick()` called → `led_chaser_handle_button()` called once per tick) or `led_chaser_init()` default-mode/PA0-first behavior (Scenario \"上电默认流水\").\n- **Recommendation:** Add an AC to T-07 (or a small T-07b) asserting: after `led_chaser_init()`, `current_mask()` lights PA0; and that the super-loop calls `handle_button()` exactly once per tick. This is the one architecture unit without a crisp owner.\n\n### F-03 · Granularity — Tasks are appropriately atomic and independently testable\n- **Severity:** info · **Category:** granularity\n- **Description:** 13 tasks, each with a single concern, explicit `Files`, and machine/human-judgeable AC. The Verify/Harden/Target trichotomy (§1.1) is a clean organizing principle. Task count (13) is well within the anti-truncation guidance (≤24).\n- **Recommendation:** None.\n\n### F-04 · Criteria — Acceptance criteria are concrete and mostly verifiable\n- **Severity:** info · **Category:** criteria\n- **Description:** ACs cite exact values (e.g. `apb2enr == 0x0C`, `breathe_duty` sequence `0,2,4,6,8,6,4,2`, `init_order[0] == 0`). These are directly checkable against the existing test suite.\n- **Recommendation:** None.\n\n### F-05 · Criteria — T-08 \"assertion count ≥ 59 (only increase)\" is a weak DoD\n- **Severity:** minor · **Category:** criteria\n- **Description:** \"≥ 59 assertions\" measures quantity, not the specific new boundary cases. A task could add trivial assertions and still pass. The listed boundary cases (chase_mask(255), bounce endpoints, full duty sequence) are good but not tied to a per-case pass criterion.\n- **Recommendation:** Rewrite T-08 AC as a checklist: each named boundary case must have a dedicated `CHECK` that fails if the behavior regresses (e.g. \"mutation of `breathe_duty` phase 7 to 0 must fail a test\"). Tie count to \"≥59 **and** each listed case covered.\"\n\n### F-06 · Dependency — Dependency graph is correct but one edge is questionable\n- **Severity:** minor · **Category:** dependency\n- **Description:** §4 states \"T-03 depends on T-06 (TIM2 constants).\" But T-03 verifies ISR/tick behavior; the TIM2 `PSC`/`ARR` mirror values are actually asserted in T-06's AC (item 4). The dependency is really \"T-03 references T-06's constants\" — a soft link, not a hard blocker. Meanwhile T-04→T-02 is a genuine hard dependency (correctly identified). The critical path (T-01→T-06→T-03→T-04→T-08→T-10) is plausible.\n- **Recommendation:** Downgrade T-03→T-06 to a \"reference\" note rather than a blocking edge, or move the TIM2 constant assertion fully into T-06 and let T-03 depend only on T-01. Clarify hard vs. soft edges in the graph.\n\n### F-07 · Dependency — M2 (test hardening) blocked on all of M1 is over-serialized\n- **Severity:** minor · **Category:** dependency\n- **Description:** §4 gates all of M2 behind \"M1 全部完成.\" But T-08 (unit assertions for Req-001/002/003/004/006) could begin as each corresponding M1 task (T-02…T-06) completes, since it hardens the same functions. Full serialization adds latency without benefit.\n- **Recommendation:** Allow T-08 sub-items to start per-module as T-02…T-06 land; keep only the final \"all green\" gate at M2 exit.\n\n### F-08 · Estimation — Estimates are reasonable but uncalibrated\n- **Severity:** minor · **Category:** estimation\n- **Description:** Total 9.0 d (P0 6.5 d, P1 1.0 d, P2 1.5 d). Given the reference implementation and 59-assertion suite already exist, \"verify + harden\" effort of 6.5 d is plausible but on the high side for pure verification (T-04 at 1.0 d and T-06 at 1.0 d are the largest). No basis/assumption stated for the person-day figures.\n- **Recommendation:** Add a one-line estimation basis (e.g. \"assumes reviewer familiar with codebase; verification ≈ 0.5 d/module\"). Consider trimming T-04/T-06 if the existing tests already cover the ACs — verification of passing tests should be faster than authoring them.\n\n### F-09 · Risk — Risk register is strong and honest\n- **Severity:** info · **Category:** risk\n- **Description:** R-01 (interface rewrite), R-02 (BREATHE silent degradation), R-05 (test-count drift), R-06 (HAL hallucination) directly target the spec's stated blockers. TD-01…TD-07 correctly surface the `LED_PWM_STEPS`/`LED_COUNT` coupling, the 1.6 s vs 12.8 s conflation, and the ctest-vs-make-test discrepancy.\n- **Recommendation:** None. This is exemplary disclosure discipline.\n\n### F-10 · Risk — No explicit risk for \"existing tests already fail / are stale\"\n- **Severity:** major · **Category:** risk\n- **Description:** The entire plan assumes the 59-assertion suite currently passes (`make test` green). If the baseline is red or the assertion count differs from 59, T-01's AC (\"59 CHECK assertions all pass\") fails and cascades into M2. The plan treats \"baseline is green\" as fact without a contingency.\n- **Recommendation:** Add a risk row: \"Baseline test suite not green / assertion count ≠ 59.\" Mitigation: T-01 must first *record* actual pass/fail and actual count before any hardening; if red, triage becomes a P0 blocker ahead of M1. Also reconcile the spec §4b \"ctest 全绿\" vs plan \"make test, not ctest\" discrepancy explicitly (the plan does this in TD-05 — good — but the risk of the two documents disagreeing should be logged).\n\n### F-11 · Risk — Target-only tasks (T-11/T-12/T-13) lack a \"not in reference scope\" gate\n- **Severity:** minor · **Category:** risk\n- **Description:** T-11/T-12/T-13 are correctly marked P1/P2 target-only, but their ACs (\"compiles under `LED_CHASER_TARGET`\") cannot be verified in this host-only pipeline. There is a risk a downstream reviewer treats them as required-for-done.\n- **Recommendation:** Add an explicit note in §6 gate: \"M3 is out of reference-implementation scope; its tasks are documented future work, not acceptance blockers for this pipeline run.\" Prevent M3 from being counted toward completion.\n\n### F-12 · Criteria — T-01 AC \"59 CHECK assertions\" hard-codes a number that may drift\n- **Severity:** minor · **Category:** criteria\n- **Description:** T-01 AC item 2 asserts exactly 59 assertions. If T-08 adds assertions, the number changes; if the baseline differs, T-01 fails. Coupling a baseline-verification task to a mutable count is fragile.\n- **Recommendation:** Change T-01 AC to \"record the actual assertion count and pass/fail at baseline; assert all currently-present assertions pass\" — decouple from the literal 59.\n\n---\n\n## Summary\n\nThis is a **high-quality, contract-faithful development plan** that correctly internalizes the spec's central discipline: the API in `src/led_chaser.h` is frozen, so every task is framed as *verify/harden*, never *rewrite*. Coverage is complete (all 7 SHALL requirements and all architecture DES units are traceable), granularity is good (13 atomic tasks with explicit files and concrete ACs), and the risk register is unusually honest — it proactively flags the BREATHE 8× deviation, the `LED_PWM_STEPS`/`LED_COUNT` coupling, the HAL-simulation boundary, and the ctest-vs-make-test discrepancy rather than papering over them.\n\nThe plan is **PASS**-worthy. The recommended refinements are non-blocking: (1) give DES-010 (super-loop/init) an explicit AC owner (F-02); (2) strengthen T-08's DoD from a count threshold to a per-case checklist (F-05); (3) add a contingency risk for a non-green or count-mismatched baseline (F-10) — the single most material gap, since the whole plan rests on \"59 assertions currently pass\"; (4) decouple T-01 from the literal 59 (F-12); and (5) clarify hard-vs-soft dependency edges and de-serialize M2 where safe (F-06, F-07). None of these undermine the plan's integrity; addressing F-10 and F-12 before execution would make the baseline assumption auditable rather than asserted.",
+  "summary": "Static: 5/6 modules covered, 43 tasks, acceptance_score=60, granularity=too_fine | LLM: analyzed"
+}
