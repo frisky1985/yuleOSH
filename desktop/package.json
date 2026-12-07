@@ -27,7 +27,8 @@
     "jest": "^29.7.0"
   },
   "overrides": {
-    "tar": "^7.5.19",
+    "tar": "^8.1.4",
+    "glob": "^14.0.8",
     "app-builder-lib": ">=26.15.0",
     "builder-util-runtime": "^9.7.0",
     "brace-expansion": ">=2.1.2",
