@@ -7,7 +7,7 @@
     "predev": "python3 ../scripts/gen_role_contract.py",
     "dev": "next dev",
     "prebuild": "python3 ../scripts/gen_role_contract.py",
-    "build": "next build && python3 scripts/inject-meta-csp.py",
+    "build": "next build && python3 scripts/inject-meta-csp.py && node scripts/mirror-prefix-assets.mjs",
     "start": "next start",
     "lint": "eslint",
     "lint:ratchet": "node scripts/lint-ratchet.mjs",
