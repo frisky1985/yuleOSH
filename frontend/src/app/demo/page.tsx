@@ -1,408 +1,268 @@
-'use client';
+"use client";
 
-import { useReducer, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-/* ─── Types ─── */
+import { ReplayEvidencePanel } from "@/components/demo/replay-evidence-panel";
+import {
+  appBasePath,
+  buildReplayTimeline,
+  formatDuration,
+  groupReplaySteps,
+  loadReplayManifest,
+  outcomeMeta,
+  replayStepStatusAt,
+  statusLabel,
+  type ReplayManifest,
+  type ReplayStepStatus,
+} from "@/lib/demo-replay";
 
-interface StepDef {
-  index: number;
-  key: string;
-  agent: string;
-  name: string;
-}
+const SPEEDS = [1, 2, 4] as const;
 
-interface Step extends StepDef {
-  status: 'pending' | 'running' | 'completed';
-  summary: string;
-  duration: number;
-}
-
-type Phase = 'idle' | 'running' | 'complete';
-
-/* ─── Constants ─── */
-
-const STEP_ICONS: Record<string, string> = {
-  'spec-check':         '📋',
-  'super-analysis':     '🤖',
-  'prd':                '📄',
-  'prd-review':         '👁️',
-  'architecture':       '🏗️',
-  'arch-review':        '🔎',
-  'development':        '💻',
-  'devplan-review':     '📝',
-  'internal-code-review':'🔍',
-  'test-planning':      '🧪',
-  'self-test':          '✅',
-  'self-test-review':   '📊',
-  'c-unit-test':        '⚙️',
-  'integration-test':   '🔗',
-  'code-review':        '👓',
-  'misra-review':       '📏',
-  'coverage-review':    '🎯',
-  'review-linker':      '🔗',
-  'review-startup':     '🚀',
-  'review-rtos':        '⚡',
-  'review-memory':      '🧠',
-  'review-bsp':         '🔌',
-  'review-build':       '🛠️',
-  'review-power':       '🔋',
-  'review-stack':       '📐',
-  'review-mmio':        '🔢',
-  'test-qualification': '🏁',
-  'final-report':       '📊',
+const STATUS_TONE: Record<ReplayStepStatus, string> = {
+  completed: "text-emerald-400",
+  failed: "text-red-400",
+  skipped: "text-amber-400",
+  running: "text-blue-400",
+  pending: "text-slate-500",
+  "not-run": "text-slate-600",
 };
 
-const OUTRO_SUMMARIES: Record<string, string> = {
-  'spec-check':         'Parsed OpenSpec document: all requirements and scenarios detected.',
-  'super-analysis':     'S.U.P.E.R analysis: Strengths=4, Weaknesses=2, Opportunities=3.',
-  'prd':                'PRD generated with user stories and acceptance criteria.',
-  'prd-review':         'PRD review passed: all requirements clear and testable.',
-  'architecture':       'C4 L2 diagram: components and interfaces defined.',
-  'arch-review':        'Architecture review passed: no design flaws found.',
-  'development':        'Implemented source files, 100% lint pass.',
-  'devplan-review':     'Development plan review: milestones and deliverables confirmed.',
-  'internal-code-review':'Code pre-review: 2 style suggestions, 0 blockers.',
-  'test-planning':      'Test plan: unit, integration, and qualification test suites defined.',
-  'self-test':          'All self-tests passed. Coverage targets met.',
-  'self-test-review':   'Self-test review: results verified and documented.',
-  'c-unit-test':        'C unit tests (Unity): all test cases passed.',
-  'integration-test':   'Integration tests: all interface tests passed.',
-  'code-review':        'Code review: approved with minor suggestions.',
-  'misra-review':       'MISRA compliance: all mandatory rules checked.',
-  'coverage-review':    'Coverage review: above threshold for all modules.',
-  'review-linker':      'Linker script review: memory layout verified.',
-  'review-startup':     'Startup code review: boot sequence validated.',
-  'review-rtos':        'RTOS config review: task priorities and stack sizes correct.',
-  'review-memory':      'Memory safety review: no buffer overflows detected.',
-  'review-bsp':         'BSP review: board support package verified.',
-  'review-build':       'Build verification: no warnings, reproducible build.',
-  'review-power':       'Power review: low-power modes and consumption OK.',
-  'review-stack':       'Stack analysis: worst-case usage within limits.',
-  'review-mmio':        'MMIO review: memory-mapped IO registers validated.',
-  'test-qualification': 'Qualification tests: all pass criteria met.',
-  'final-report':       'Evidence pack generated: artifacts and reports compiled.',
-};
-
-/* ─── Step duration: faster for simpler steps, slower for complex ones ─── */
-function getDefaultDuration(stepKey: string): number {
-  // Simpler steps
-  if (['spec-check', 'prd-review', 'arch-review', 'devplan-review',
-       'self-test-review', 'review-linker', 'review-startup',
-       'review-rtos', 'review-memory', 'review-bsp', 'review-build',
-       'review-power', 'review-stack', 'review-mmio'].includes(stepKey)) {
-    return 400;
-  }
-  // Medium steps
-  if (['super-analysis', 'internal-code-review', 'test-planning',
-       'self-test', 'coverage-review', 'misra-review'].includes(stepKey)) {
-    return 700;
-  }
-  // Complex steps
-  if (['prd', 'architecture', 'development', 'code-review',
-       'c-unit-test', 'integration-test', 'test-qualification'].includes(stepKey)) {
-    return 1000;
-  }
-  // Final report
-  if (stepKey === 'final-report') return 500;
-  return 600;
-}
-
-/* ─── Reducer ─── */
-
-interface State {
-  phase: Phase;
-  stepDefs: StepDef[];
-  steps: Step[];
-}
-
-type Action =
-  | { type: 'SET_DEFS'; stepDefs: StepDef[] }
-  | { type: 'START' }
-  | { type: 'MARK_RUNNING'; index: number }
-  | { type: 'MARK_COMPLETED'; index: number; summary: string }
-  | { type: 'FINISH' };
-
-function initState(): State {
-  return { phase: 'idle', stepDefs: [], steps: [] };
-}
-
-function steplize(defs: StepDef[]): Step[] {
-  return defs.map((d) => ({
-    ...d,
-    status: 'pending' as const,
-    summary: '',
-    duration: getDefaultDuration(d.key),
-  }));
-}
-
-function reducer(state: State, action: Action): State {
-  switch (action.type) {
-    case 'SET_DEFS':
-      return { ...state, stepDefs: action.stepDefs, steps: steplize(action.stepDefs) };
-
-    case 'START':
-      return { ...state, phase: 'running', steps: steplize(state.stepDefs) };
-
-    case 'MARK_RUNNING':
-      return {
-        ...state,
-        phase: 'running',
-        steps: state.steps.map((s, i) =>
-          i === action.index
-            ? { ...s, status: 'running' as const }
-            : i < action.index
-              ? { ...s, status: 'completed' as const }
-              : { ...s, status: 'pending' as const }
-        ),
-      };
-
-    case 'MARK_COMPLETED':
-      return {
-        ...state,
-        steps: state.steps.map((s, i) =>
-          i === action.index ? { ...s, status: 'completed' as const, summary: action.summary } : s
-        ),
-      };
-
-    case 'FINISH':
-      return { ...state, phase: 'complete' as const };
-
-    default:
-      return state;
-  }
-}
-
-/* ─── Component ─── */
+const OUTCOME_TONE = {
+  green: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
+  amber: "border-amber-500/40 bg-amber-500/10 text-amber-300",
+  red: "border-red-500/40 bg-red-500/10 text-red-300",
+  slate: "border-slate-600/40 bg-slate-600/10 text-slate-300",
+} as const;
 
 export default function DemoPage() {
-  const [state, dispatch] = useReducer(reducer, undefined, initState);
-  const { phase, steps } = state;
+  const [manifest, setManifest] = useState<ReplayManifest | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
+  const elapsedRef = useRef(0);
 
-  /* ── Fetch pipeline steps from backend ── */
+  const base = useMemo(
+    () => (typeof window === "undefined" ? "" : appBasePath(window.location.pathname)),
+    [],
+  );
+
   useEffect(() => {
-    fetch('/api/v1/pipeline/steps')
-      .then((r) => r.json())
+    let cancelled = false;
+    loadReplayManifest(`${base}/demo-replay/manifest.json`)
       .then((data) => {
-        if (data.ok && data.data) {
-          dispatch({ type: 'SET_DEFS', stepDefs: data.data.steps });
-        } else {
-          // Fallback: use hardcoded list
-          dispatch({ type: 'SET_DEFS', stepDefs: FALLBACK_STEPS });
-        }
+        if (!cancelled) setManifest(data);
       })
-      .catch(() => {
-        dispatch({ type: 'SET_DEFS', stepDefs: FALLBACK_STEPS });
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
       });
-  }, []);
-
-  /* ── Pipeline runner ── */
-  useEffect(() => {
-    if (phase !== 'running' || steps.length === 0) return;
-
-    let currentStep = 0;
-    let runningTimer: ReturnType<typeof setTimeout>;
-    let gapTimer: ReturnType<typeof setTimeout>;
-
-    function scheduleNext() {
-      if (currentStep >= steps.length) {
-        dispatch({ type: 'FINISH' });
-        return;
-      }
-
-      dispatch({ type: 'MARK_RUNNING', index: currentStep });
-
-      const dur = steps[currentStep].duration;
-
-      runningTimer = setTimeout(() => {
-        dispatch({
-          type: 'MARK_COMPLETED',
-          index: currentStep,
-          summary: OUTRO_SUMMARIES[steps[currentStep].key] || '',
-        });
-        currentStep++;
-        gapTimer = setTimeout(scheduleNext, 200);
-      }, dur);
-    }
-
-    scheduleNext();
     return () => {
-      clearTimeout(runningTimer);
-      clearTimeout(gapTimer);
+      cancelled = true;
     };
-    // 有意仅依赖 steps.length：steps 每次 dispatch 都会生成新数组，纳入依赖会
-    // 立即清理进行中的计时器并从第 0 步重排，破坏动画节奏；此处以长度作为「启动一次」的信号。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, steps.length]);
+  }, [base]);
 
-  const handleStart = useCallback(() => {
-    dispatch({ type: 'START' });
+  const timeline = useMemo(
+    () => (manifest ? (manifest.timeline_supported ? buildReplayTimeline(manifest.steps) : null) : null),
+    [manifest],
+  );
+  const duration = timeline?.duration ?? 0;
+  const stages = useMemo(() => (manifest ? groupReplaySteps(manifest.steps) : []), [manifest]);
+
+  useEffect(() => {
+    if (!playing || !timeline) return;
+    const id = setInterval(() => {
+      const next = Math.min(timeline.duration, elapsedRef.current + 0.1 * speed);
+      elapsedRef.current = next;
+      setElapsed(next);
+      if (next >= timeline.duration) {
+        clearInterval(id);
+        setPlaying(false);
+      }
+    }, 100);
+    return () => clearInterval(id);
+  }, [playing, speed, timeline]);
+
+  const seek = useCallback((value: number) => {
+    elapsedRef.current = value;
+    setElapsed(value);
   }, []);
 
-  const completed = steps.filter((s) => s.status === 'completed').length;
-  const currentlyRunning = steps.filter((s) => s.status === 'running').length;
-  const progress = steps.length > 0
-    ? Math.round(((completed + currentlyRunning) / steps.length) * 100)
-    : 0;
+  const togglePlay = useCallback(() => {
+    if (!timeline) return;
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    if (elapsedRef.current >= timeline.duration) seek(0);
+    setPlaying(true);
+  }, [playing, timeline, seek]);
+
+  if (error) {
+    return (
+      <main className="min-h-screen bg-slate-950 px-4 py-20 text-slate-200">
+        <div className="mx-auto max-w-2xl rounded-2xl border border-red-500/30 bg-red-500/5 p-6">
+          <h1 className="mb-2 text-xl font-semibold text-red-300">回放数据加载失败</h1>
+          <p className="mb-4 text-sm text-slate-400">{error}</p>
+          <p className="text-xs text-slate-500">
+            该页面只展示真实运行导出物。请先执行
+            <code className="mx-1 rounded bg-slate-900 px-1.5 py-0.5 text-slate-300">
+              python3 scripts/export_demo_replay.py --session-dir &lt;run&gt; --project &lt;name&gt;
+            </code>
+            生成 <code className="rounded bg-slate-900 px-1.5 py-0.5 text-slate-300">frontend/public/demo-replay</code> 后再构建。
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!manifest) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">
+        <p className="animate-pulse text-sm">加载真实运行回放…</p>
+      </main>
+    );
+  }
+
+  const outcome = outcomeMeta(manifest.run.outcome);
+  const artifactCount = Object.keys(manifest.artifacts).length;
 
   return (
-    <main className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-950 to-black text-white">
-      <div className="max-w-4xl mx-auto px-4 py-12">
-        <header className="text-center mb-12">
-          <h1 className="text-4xl font-bold mb-3 bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-transparent">
-            yuleOSH Pipeline Demo
+    <main className="min-h-screen bg-slate-950 text-slate-100">
+      <div className="mx-auto max-w-6xl px-4 py-10">
+        <header className="mb-8">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <span className="rounded-full border border-blue-500/40 bg-blue-500/10 px-3 py-1 text-xs font-medium text-blue-300">
+              真实运行回放
+            </span>
+            <span className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-400">
+              REAL RUN · 非合成数据
+            </span>
+          </div>
+          <h1 className="text-2xl font-bold text-slate-50 sm:text-3xl">
+            yuleOSH Pipeline · 真实运行回放
           </h1>
-          <p className="text-gray-400">
-            AI 驱动的嵌入式开发全流程 — 从需求到证据包，{steps.length} 步一键自动化
+          <p className="mt-2 text-sm text-slate-400">
+            {manifest.run.project} · Run {manifest.run.id}
+            {manifest.run.source_commit ? ` · ${manifest.run.source_commit.slice(0, 10)}` : ""}
           </p>
         </header>
 
-        {phase === 'idle' && steps.length === 0 && (
-          <div className="text-center py-10">
-            <div className="animate-pulse text-gray-500">加载步骤定义中...</div>
+        <section className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="运行概况">
+          <Stat label="Run ID" value={manifest.run.id} mono />
+          <Stat label="项目" value={manifest.run.project} />
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+            <p className="text-xs text-slate-500">结果</p>
+            <span className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-xs ${OUTCOME_TONE[outcome.tone]}`}>
+              {outcome.label}
+            </span>
           </div>
-        )}
+          <Stat label="步数" value={`${manifest.steps.length} 步`} />
+          <Stat label="时间线" value={timeline ? "可播放" : "不可用"} />
+          <Stat label="产物数" value={String(artifactCount)} />
+          <Stat label="源 Commit" value={manifest.run.source_commit?.slice(0, 10) ?? "—"} mono />
+          <Stat label="Spec SHA-256" value={manifest.run.spec_sha256 ? `${manifest.run.spec_sha256.slice(0, 12)}…` : "—"} mono />
+        </section>
 
-        {phase === 'idle' && steps.length > 0 && (
-          <div className="text-center py-20">
-            <div className="text-6xl mb-6">🚀</div>
-            <h2 className="text-2xl font-bold mb-4">准备好体验了吗？</h2>
-            <p className="text-gray-400 mb-2">共 {steps.length} 步全流程，AI 自动编排</p>
-            <p className="text-gray-500 text-sm mb-8">点击下方按钮启动模拟 Pipeline</p>
+        <section className="mb-6 rounded-2xl border border-slate-800 bg-slate-900/60 p-5" aria-label="回放控制">
+          <div className="flex flex-wrap items-center gap-3">
             <button
-              onClick={handleStart}
-              className="px-8 py-3 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 rounded-xl font-semibold text-lg transition shadow-lg shadow-purple-500/20"
+              type="button"
+              onClick={togglePlay}
+              disabled={!timeline}
+              aria-label={playing ? "暂停" : "播放"}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
             >
-              🎮 启动 Demo
+              {playing ? "⏸ 暂停" : "▶ 播放"}
             </button>
-          </div>
-        )}
-
-        {(phase === 'running' || phase === 'complete') && (
-          <>
-            <div className="bg-gray-800 rounded-full h-3 mb-4 overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-blue-500 to-purple-600 transition-all duration-500 ease-out"
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-
-            <div className="flex justify-between text-sm text-gray-500 mb-8">
-              <span>{completed}/{steps.length} 步骤完成</span>
-              <span className={phase === 'complete' ? 'text-green-400' : 'text-blue-400'}>
-                {phase === 'complete' ? '✅ 已完成' : '⏳ 运行中...'}
-              </span>
-            </div>
-
-            <div className="space-y-2 mb-12">
-              {steps.map((step) => (
-                <div
-                  key={step.key}
-                  className={`rounded-xl border p-3 transition-all duration-500 ${
-                    step.status === 'completed'
-                      ? 'bg-green-900/20 border-green-700/50 text-green-300'
-                      : step.status === 'running'
-                      ? 'bg-blue-900/20 border-blue-500 text-blue-300'
-                      : 'bg-gray-800/30 border-gray-700/30 text-gray-500'
+            <div className="flex gap-1">
+              {SPEEDS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setSpeed(s)}
+                  aria-pressed={speed === s}
+                  className={`rounded px-2 py-1 text-xs ${
+                    speed === s
+                      ? "bg-blue-500/20 text-blue-300"
+                      : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <span className="text-xl">{getIcon(step.key)}</span>
-                    <div className="flex-1">
-                      <div className="font-medium text-sm flex items-center gap-2">
-                        <span className="text-gray-400">#{step.index}</span>
-                        <span>{step.name}</span>
-                        <span className="text-xs text-gray-500">({step.agent})</span>
-                      </div>
-                      {step.summary && (
-                        <div className="text-xs mt-1 opacity-70">{step.summary}</div>
-                      )}
-                    </div>
-                    <div className="text-right text-sm">
-                      {step.status === 'completed' && '✅'}
-                      {step.status === 'running' && (
-                        <span className="inline-block w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
-                      )}
-                      {step.status === 'pending' && '⏸️'}
-                    </div>
-                  </div>
-                </div>
+                  {s}x
+                </button>
               ))}
             </div>
+            <span className="text-xs tabular-nums text-slate-400">
+              {formatDuration(elapsed)} / {formatDuration(duration)}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(duration, 0.1)}
+            step={0.1}
+            value={elapsed}
+            disabled={!timeline}
+            aria-label="时间线进度"
+            onChange={(e) => seek(Number(e.target.value))}
+            className="mt-3 w-full accent-blue-500 disabled:opacity-40"
+          />
+          {!timeline && (
+            <p className="mt-2 text-xs text-amber-400">
+              本次运行缺少完整起止时间戳，时间线不可播放（不会用模拟时长代替）。
+            </p>
+          )}
+        </section>
 
-            {phase === 'complete' && (
-              <>
-                <div className="text-center mb-6">
-                  <button
-                    onClick={handleStart}
-                    className="px-6 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-lg text-sm transition"
-                  >
-                    🔄 重新播放
-                  </button>
-                </div>
-                <div className="text-center bg-gradient-to-r from-blue-600/20 to-purple-600/20 border border-blue-800/50 rounded-2xl p-8">
-                  <h2 className="text-2xl font-bold mb-2">🎉 全流程自动化完成！</h2>
-                  <p className="text-gray-400 mb-6">
-                    {steps.length} 步全自动 AI 编排完成。注册即可解锁完整功能。
-                  </p>
-                  <div className="flex gap-4 justify-center">
-                    <a
-                      href="/pricing"
-                      className="px-8 py-3 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 rounded-xl font-semibold transition"
+        <section className="mb-6 space-y-4" aria-label="步骤明细">
+          {stages.map((stage) => (
+            <div key={stage.id} className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4">
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-slate-200">{stage.label}</h2>
+                <span className="text-xs text-slate-500">{stage.steps.length} 步</span>
+              </div>
+              <ul className="divide-y divide-slate-800/70">
+                {stage.steps.map((step) => {
+                  const replayStatus = replayStepStatusAt(step, timeline, elapsed);
+                  const isCurrent = replayStatus === "running";
+                  const isFuture = timeline ? replayStatus === "pending" : false;
+                  return (
+                    <li
+                      key={step.key}
+                      className={`flex flex-wrap items-center gap-2 py-1.5 transition-opacity ${
+                        isFuture ? "opacity-40" : "opacity-100"
+                      } ${isCurrent ? "rounded bg-blue-500/5 ring-1 ring-blue-500/30" : ""}`}
                     >
-                      查看定价 →
-                    </a>
-                    <button
-                      onClick={handleStart}
-                      className="px-8 py-3 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-xl font-semibold transition"
-                    >
-                      重新运行
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
-          </>
-        )}
+                      <span className="w-10 shrink-0 text-xs text-slate-500">#{step.index}</span>
+                      <span className="min-w-0 flex-1 truncate text-sm text-slate-200">{step.name}</span>
+                      <span className="text-xs text-slate-500">{step.agent}</span>
+                      <span className={`w-14 text-right text-xs ${STATUS_TONE[step.status]}`}>
+                        {statusLabel(step.status)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </section>
+
+        <ReplayEvidencePanel manifest={manifest} base={base} />
+
+        <footer className="mt-8 border-t border-slate-800 pt-4 text-xs text-slate-500">
+          回放数据由源 Spec 驱动，门禁与产物均来自本次真实运行，未做任何美化。
+        </footer>
       </div>
     </main>
   );
 }
 
-/* ─── Helpers ─── */
-
-function getIcon(stepKey: string): string {
-  return STEP_ICONS[stepKey] || '📌';
+function Stat({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <p className="text-xs text-slate-500">{label}</p>
+      <p className={`mt-1 truncate text-sm text-slate-200 ${mono ? "font-mono" : ""}`} title={value}>
+        {value}
+      </p>
+    </div>
+  );
 }
-
-/* ─── Fallback steps (used when backend unavailable) ─── */
-
-const FALLBACK_STEPS: StepDef[] = [
-  { index: 1,  key: 'spec-check',          agent: '小明', name: 'OpenSpec 合规检查' },
-  { index: 2,  key: 'super-analysis',      agent: '小明', name: 'S.U.P.E.R 启动分析' },
-  { index: 3,  key: 'prd',                 agent: 'Hermes', name: '产品需求分析' },
-  { index: 4,  key: 'prd-review',          agent: '小马', name: 'PRD 质量审查' },
-  { index: 5,  key: 'architecture',        agent: 'Claude', name: '架构设计' },
-  { index: 6,  key: 'arch-review',         agent: '小克', name: '架构审查' },
-  { index: 7,  key: 'development',         agent: 'Claude', name: '开发计划与代码实现' },
-  { index: 8,  key: 'devplan-review',      agent: '小克', name: '开发计划审查' },
-  { index: 9,  key: 'internal-code-review',agent: '小克', name: '代码实现预审' },
-  { index: 10, key: 'test-planning',       agent: 'Claude', name: '测试规划' },
-  { index: 11, key: 'self-test',           agent: 'Claude', name: '自测验证' },
-  { index: 12, key: 'self-test-review',    agent: '小克', name: '自测结果审查' },
-  { index: 13, key: 'c-unit-test',         agent: '小克', name: 'C 单元测试 (Unity)' },
-  { index: 14, key: 'integration-test',    agent: '小克', name: '接口集成测试' },
-  { index: 15, key: 'code-review',         agent: 'Hermes', name: '集成代码审查' },
-  { index: 16, key: 'misra-review',        agent: '小马', name: 'MISRA 合规审查' },
-  { index: 17, key: 'coverage-review',     agent: '小马', name: '测试覆盖审查' },
-  { index: 18, key: 'review-linker',       agent: '小克', name: '链接脚本审查' },
-  { index: 19, key: 'review-startup',      agent: '小克', name: '启动代码审查' },
-  { index: 20, key: 'review-rtos',         agent: '小克', name: 'RTOS 配置审查' },
-  { index: 21, key: 'review-memory',       agent: '小克', name: '内存安全审查' },
-  { index: 22, key: 'review-bsp',          agent: '小克', name: 'BSP 板级支持包验证' },
-  { index: 23, key: 'review-build',        agent: '小克', name: '编译输出验证' },
-  { index: 24, key: 'review-power',        agent: '小克', name: '低功耗审查' },
-  { index: 25, key: 'review-stack',        agent: '小克', name: '堆栈使用分析' },
-  { index: 26, key: 'review-mmio',         agent: '小克', name: 'MMIO 配置审查' },
-  { index: 27, key: 'test-qualification',  agent: '小明', name: '合格性测试' },
-  { index: 28, key: 'final-report',        agent: '小明', name: '最终报告' },
-];
