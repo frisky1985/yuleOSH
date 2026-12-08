@@ -18,12 +18,15 @@ The store is SQLite-backed (thread-safe, WAL mode) at `.yuleosh/memory.db`.
 """
 
 import difflib
+import logging
 import os
 import re
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+log = logging.getLogger("yuleosh.memory.store")
 
 
 def _now() -> str:
@@ -56,6 +59,27 @@ class MemoryStore:
     TRUST_MIN = 0.0
 
     # ── Construction ─────────────────────────────────────────────────────
+
+    def __new__(cls, db_path=None):
+        """Dispatch to the PostgreSQL backend when ``YULEOSH_DB_URL`` is a DSN.
+
+        An explicit ``db_path`` always means SQLite (tests and local tooling
+        pin their own file), so only default construction honours the DSN —
+        the same convention as :class:`yuleosh.store.Store`.
+        """
+        if cls is MemoryStore and db_path is None:
+            dsn = os.environ.get("YULEOSH_DB_URL", "").strip()
+            if dsn.startswith("postgresql://"):
+                try:
+                    from yuleosh.memory.store_pg import MemoryStorePG
+
+                    return MemoryStorePG()
+                except ImportError as exc:  # psycopg2 not installed
+                    log.warning(
+                        "YULEOSH_DB_URL set but PostgreSQL backend is "
+                        "unavailable (%s); falling back to SQLite.", exc,
+                    )
+        return object.__new__(cls)
 
     def __init__(self, db_path: str | None = None):
         if db_path is None:
@@ -402,6 +426,37 @@ class MemoryStore:
                 )
             conn.commit()
         return results
+
+    def search_facts_bm25(self, tokens: list[str],
+                          bank_id: str | None = None,
+                          limit: int = 20) -> list[dict]:
+        """Keyword (BM25) retrieval over active facts for ``tokens``.
+
+        SQLite uses the FTS5 index; the PostgreSQL backend overrides this
+        with ``tsvector``.  Malformed MATCH expressions (e.g. CJK-only
+        tokens) degrade to an empty list — the LIKE strategy still covers
+        the query.
+        """
+        if not tokens:
+            return []
+        match_expr = " OR ".join(tokens)
+        conn = self._get_conn()
+        bank_clause = " AND f.bank_id = ?" if bank_id else ""
+        params: list = [match_expr]
+        if bank_id:
+            params.append(bank_id)
+        params.append(limit)
+        sql = (
+            "SELECT f.* FROM memory_facts_fts "
+            "JOIN memory_facts f ON f.id = memory_facts_fts.rowid "
+            "WHERE memory_facts_fts MATCH ? AND f.status = 'active'"
+            + bank_clause + " LIMIT ?"
+        )
+        try:
+            rows = conn.execute(sql, params).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        return [dict(r) for r in rows]
 
     def forget(self, fact_id: int) -> bool:
         """Delete a fact by id. Returns True if a row was removed."""
