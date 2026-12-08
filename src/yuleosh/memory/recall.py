@@ -16,7 +16,6 @@ must not pollute scores.
 from __future__ import annotations
 
 import re
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from yuleosh.memory.store import MemoryStore
@@ -42,31 +41,14 @@ class FusedRecall:
     def _conn(self):
         return self._store._get_conn()
 
-    # ── strategy 1: BM25 keyword (FTS5) ────────────────────────────
+    # ── strategy 1: BM25 keyword (FTS5 / tsvector) ─────────────────
     def _bm25(self, query: str, bank_id: str | None, limit: int) -> list[dict]:
         tokens = _significant_tokens(query)
         if not tokens:
             return []
-        # OR semantics: match facts containing ANY significant token.
-        match_expr = " OR ".join(tokens)
-        conn = self._conn()
-        bank_clause = " AND f.bank_id = ?" if bank_id else ""
-        params: list = [match_expr]
-        if bank_id:
-            params.append(bank_id)
-        params.append(limit)
-        sql = (
-            "SELECT f.* FROM memory_facts_fts "
-            "JOIN memory_facts f ON f.id = memory_facts_fts.rowid "
-            "WHERE memory_facts_fts MATCH ? AND f.status = 'active'"
-            + bank_clause + " LIMIT ?"
-        )
-        try:
-            rows = conn.execute(sql, params).fetchall()
-        except sqlite3.OperationalError:
-            # Malformed MATCH query (e.g. CJK-only tokens) — degrade.
-            return []
-        return [dict(r) for r in rows]
+        # The store owns the dialect: FTS5 on SQLite, tsvector on PostgreSQL.
+        return self._store.search_facts_bm25(tokens, bank_id=bank_id,
+                                             limit=limit)
 
     # ── strategy 2: entity graph ────────────────────────────────────
     def _graph(self, query: str, bank_id: str | None, limit: int) -> list[dict]:
