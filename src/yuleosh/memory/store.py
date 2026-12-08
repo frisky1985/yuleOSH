@@ -196,6 +196,84 @@ class MemoryStore:
         conn.execute("INSERT INTO session_logs_fts(session_logs_fts) VALUES ('rebuild')")
         conn.commit()
 
+        # ── Hindsight 沉淀迁移（2026-12-08）：banks / observations /
+        #    mental_models / facts FTS5。全部幂等，不破坏现有数据。──────
+        self._ensure_column(conn, "memory_facts", "bank_id",
+                            "TEXT NOT NULL DEFAULT 'default'")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memory_facts_bank "
+            "ON memory_facts(bank_id)"
+        )
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS memory_banks (
+                bank_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                disposition TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS observations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                bank_id TEXT NOT NULL DEFAULT 'default',
+                entity TEXT NOT NULL DEFAULT '',
+                question TEXT NOT NULL DEFAULT '',
+                belief TEXT NOT NULL,
+                proof_count INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_refined_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_observations_bank_entity
+                ON observations(bank_id, entity);
+            CREATE INDEX IF NOT EXISTS idx_observations_status
+                ON observations(status);
+            CREATE TABLE IF NOT EXISTS observation_evidence (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                observation_id INTEGER NOT NULL,
+                fact_id INTEGER,
+                quote TEXT NOT NULL DEFAULT '',
+                weight REAL NOT NULL DEFAULT 1.0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (observation_id) REFERENCES observations(id) ON DELETE CASCADE,
+                FOREIGN KEY (fact_id) REFERENCES memory_facts(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_obs_evidence_obs
+                ON observation_evidence(observation_id);
+            CREATE TABLE IF NOT EXISTS mental_models (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                bank_id TEXT NOT NULL DEFAULT 'default',
+                question TEXT NOT NULL,
+                answer TEXT NOT NULL,
+                source_observation_ids TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_refreshed_at TEXT,
+                UNIQUE(bank_id, question)
+            );
+            CREATE INDEX IF NOT EXISTS idx_mental_models_bank
+                ON mental_models(bank_id);
+            CREATE VIRTUAL TABLE IF NOT EXISTS memory_facts_fts USING fts5(
+                content, content='memory_facts', content_rowid='id'
+            );
+            CREATE TRIGGER IF NOT EXISTS memory_facts_ai AFTER INSERT ON memory_facts BEGIN
+                INSERT INTO memory_facts_fts(rowid, content) VALUES (new.id, new.content);
+            END;
+            CREATE TRIGGER IF NOT EXISTS memory_facts_ad AFTER DELETE ON memory_facts BEGIN
+                INSERT INTO memory_facts_fts(memory_facts_fts, rowid, content)
+                VALUES ('delete', old.id, old.content);
+            END;
+        """)
+        # 预置 default bank（幂等）
+        conn.execute(
+            "INSERT OR IGNORE INTO memory_banks (bank_id, name, disposition, created_at) "
+            "VALUES ('default', 'Default bank', '{}', ?)",
+            (_now(),),
+        )
+        conn.commit()
+        # 回填 facts FTS（幂等）
+        conn.execute("INSERT INTO memory_facts_fts(memory_facts_fts) VALUES ('rebuild')")
+        conn.commit()
+
     def _ensure_column(self, conn: sqlite3.Connection, table: str,
                        column: str, ddl: str):
         """Idempotently add a column to an existing table (SQLite migration)."""
@@ -209,7 +287,8 @@ class MemoryStore:
                  category: str = "general", tags: str = "",
                  trust: float | None = None,
                  source: str = "", source_reliability: str = "llm",
-                 distilled_at: str | None = None) -> dict:
+                 distilled_at: str | None = None,
+                 bank_id: str | None = None) -> dict:
         """Store a new fact. Returns the created row dict.
 
         ``source_reliability`` ranks the origin of the fact
@@ -222,14 +301,15 @@ class MemoryStore:
         t = self.DEFAULT_TRUST if trust is None else max(self.TRUST_MIN,
                                                          min(self.TRUST_MAX,
                                                              float(trust)))
+        bank = bank_id or "default"
         cur = conn.execute(
             "INSERT INTO memory_facts "
             "(entity, category, content, trust, tags, created_at, updated_at, "
             " recall_count, status, source, source_reliability, "
-            " verified_count, last_used_at, distilled_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, ?, 0, NULL, ?)",
+            " verified_count, last_used_at, distilled_at, bank_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, ?, 0, NULL, ?, ?)",
             (entity, category, content, t, tags, now, now,
-             source, source_reliability, distilled_at),
+             source, source_reliability, distilled_at, bank),
         )
         conn.commit()
         fid = cur.lastrowid
@@ -247,10 +327,12 @@ class MemoryStore:
     def list_facts(self, category: str | None = None,
                    entity: str | None = None,
                    limit: int = 50, offset: int = 0,
-                   include_archived: bool = False) -> list[dict]:
+                   include_archived: bool = False,
+                   bank_id: str | None = None) -> list[dict]:
         """List facts with optional filters. Ordered by trust DESC, newest first.
 
         Archived facts are excluded unless ``include_archived=True``.
+        ``bank_id=None`` returns facts across all banks (backward compatible).
         """
         conn = self._get_conn()
         clauses, params = [], []
@@ -262,6 +344,9 @@ class MemoryStore:
         if entity:
             clauses.append("entity = ?")
             params.append(entity)
+        if bank_id:
+            clauses.append("bank_id = ?")
+            params.append(bank_id)
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         params.extend([limit, offset])
         rows = conn.execute(
@@ -273,14 +358,15 @@ class MemoryStore:
 
     def recall(self, query: str, entity: str | None = None,
                category: str | None = None, limit: int = 20,
-               reinforce: bool = True) -> list[dict]:
+               reinforce: bool = True,
+               bank_id: str | None = None) -> list[dict]:
         """Recall facts matching query text (LIKE over content/tags) with
         optional entity/category filters. Matching facts get a small trust
         bump (use-based reinforcement) unless ``reinforce=False``.
 
         ``reinforce=False`` is used by automated retrieval (e.g. LLM context
         injection) so background reads do not pollute trust scores — only
-        explicit user recalls reinforce.
+        explicit user recalls reinforce. ``bank_id=None`` searches all banks.
         """
         conn = self._get_conn()
         clauses = ["status = 'active'",
@@ -292,6 +378,9 @@ class MemoryStore:
         if category:
             clauses.append("category = ?")
             params.append(category)
+        if bank_id:
+            clauses.append("bank_id = ?")
+            params.append(bank_id)
         where = " AND ".join(clauses)
         rows = conn.execute(
             f"SELECT * FROM memory_facts WHERE {where} "
@@ -399,12 +488,13 @@ class MemoryStore:
                     self.TRUST_MIN,
                     min(self.TRUST_MAX, float(item.get("trust", self.DEFAULT_TRUST))),
                 )
+                bank = item.get("bank_id") or "default"
                 cur = conn.execute(
                     "INSERT INTO memory_facts "
                     "(entity, category, content, trust, tags, created_at, updated_at, "
                     " recall_count, status, source, source_reliability, "
-                    " verified_count, last_used_at, distilled_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, ?, 0, NULL, ?)",
+                    " verified_count, last_used_at, distilled_at, bank_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, ?, 0, NULL, ?, ?)",
                     (
                         item.get("entity", ""),
                         item.get("category", "general"),
@@ -416,6 +506,7 @@ class MemoryStore:
                         item.get("source", ""),
                         item.get("source_reliability", "llm"),
                         item.get("distilled_at") or now,
+                        bank,
                     ),
                 )
                 fid = cur.lastrowid
@@ -432,22 +523,25 @@ class MemoryStore:
         return created
 
     def find_similar(self, content: str, entity: str = "",
-                     threshold: float = 0.85, limit: int = 5) -> list[dict]:
+                     threshold: float = 0.85, limit: int = 5,
+                     bank_id: str | None = None) -> list[dict]:
         """Find existing *active* facts similar to ``content``.
 
         Deterministic dedup support (difflib ratio on normalized text).
         Requires the same entity when one is given; otherwise a token
-        pre-filter keeps the scan bounded.
+        pre-filter keeps the scan bounded. ``bank_id=None`` scans all banks.
         """
         norm = normalize_text(content)
         if not norm:
             return []
         conn = self._get_conn()
+        bank_clause = " AND bank_id = ?" if bank_id else ""
+        bank_param: list = [bank_id] if bank_id else []
         if entity:
             rows = conn.execute(
-                "SELECT * FROM memory_facts WHERE entity = ? AND status = 'active' "
-                "ORDER BY trust DESC",
-                (entity,),
+                "SELECT * FROM memory_facts WHERE entity = ? AND status = 'active'"
+                + bank_clause + " ORDER BY trust DESC",
+                (entity, *bank_param),
             ).fetchall()
         else:
             tokens = [t for t in re.split(r"\W+", norm) if len(t) >= 3][:3]
@@ -455,13 +549,15 @@ class MemoryStore:
                 like = "%" + "%".join(tokens) + "%"
                 rows = conn.execute(
                     "SELECT * FROM memory_facts WHERE content LIKE ? "
-                    "AND status = 'active' ORDER BY trust DESC LIMIT 200",
-                    (like,),
+                    "AND status = 'active'" + bank_clause
+                    + " ORDER BY trust DESC LIMIT 200",
+                    (like, *bank_param),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM memory_facts WHERE status = 'active' "
-                    "ORDER BY trust DESC LIMIT 200"
+                    "SELECT * FROM memory_facts WHERE status = 'active'"
+                    + bank_clause + " ORDER BY trust DESC LIMIT 200",
+                    (*bank_param,),
                 ).fetchall()
         out: list[dict] = []
         for r in rows:
