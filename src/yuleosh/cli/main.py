@@ -264,6 +264,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pipe_status = psub.add_parser("status", help="Show pipeline status")
     p_pipe_status.add_argument("name", nargs="?", help="Pipeline session name")
 
+    # mcp — Model Context Protocol server (route B: proxy over local HTTP API)
+    p_mcp = sub.add_parser("mcp", help="Model Context Protocol server")
+    msub = p_mcp.add_subparsers(dest="mcp_sub")
+    p_mcp_serve = msub.add_parser("serve", help="Serve yuleOSH tools over MCP (stdio)")
+    p_mcp_serve.add_argument(
+        "--api-base", default=None,
+        help="yuleOSH HTTP API base URL (default: $YULEOSH_API_BASE or http://127.0.0.1:8080)")
+
     # autonomy — 任务协调层（工单 / Router / 历史召回）
     p_auto = sub.add_parser("autonomy", help="Autonomy layer (tickets / router / recall)")
     asub = p_auto.add_subparsers(dest="autonomy_sub")
@@ -1143,6 +1151,14 @@ def main():
     elif args.command == "ui":
         from yuleosh.ui.server import main as ui_main
         ui_main()
+
+    elif args.command == "mcp":
+        if getattr(args, "mcp_sub", None) == "serve":
+            from yuleosh.mcp.server import serve as mcp_serve
+            mcp_serve(base=getattr(args, "api_base", None))
+        else:
+            parser.print_help()
+            sys.exit(1)
 
     elif args.command in ("consistency", "baseline"):
         # consistency / baseline 子命令通过 set_defaults(func=...) 绑定处理函数
