@@ -329,7 +329,9 @@ def _make_orchestrator_step_callback(project_dir: str, run_id: str, name: str,
     return _on_step
 
 
-def _run_orchestrator_job(run_id: str, spec_abs: str, project_dir: str, name: str) -> None:
+def _run_orchestrator_job(run_id: str, spec_abs: str, project_dir: str, name: str,
+                          mock: bool = False, profile: "str | None" = None,
+                          from_step: int = 0) -> None:
     """后台线程：以 OSH_HOME=project_dir 运行编排器（聚焦源码 + 产物落在项目目录）。"""
     import os as _os
     rec = _RUN_JOBS.get(run_id)
@@ -348,6 +350,7 @@ def _run_orchestrator_job(run_id: str, spec_abs: str, project_dir: str, name: st
             # 与 API 记账三者一致（此前编排器自生成 uuid，目录对不上）。
             _session = run_pipeline(
                 spec_abs, name=name, run_id=run_id,
+                mock=mock, profile=profile, from_step=from_step,
                 step_callback=_make_orchestrator_step_callback(
                     project_dir, run_id, name, rec,
                 ),
@@ -492,6 +495,16 @@ def _run_pipeline(body: dict) -> tuple[dict, int]:
     if not project_dir.is_dir():
         return json_error(f"project_dir is not a directory: {project_dir}", 400)
 
+    # MCP 最小集（路线 B）: mock/profile/from_step 透传给编排器。
+    mock = bool(body.get("mock"))
+    profile = (body.get("profile") or "").strip() or None
+    try:
+        from_step = int(body.get("from_step") or 0)
+    except (TypeError, ValueError):
+        return json_error("'from_step' must be an integer", 400)
+    if from_step < 0:
+        return json_error("'from_step' must be >= 0", 400)
+
     import uuid
     run_id = uuid.uuid4().hex[:12]
     name = body.get("name") or f"run-{run_id}"
@@ -508,11 +521,15 @@ def _run_pipeline(body: dict) -> tuple[dict, int]:
             "started_at": None,
             "finished_at": None,
             "error": None,
+            "mock": mock,
+            "profile": profile,
+            "from_step": from_step,
         }
 
     t = threading.Thread(
         target=_run_orchestrator_job,
-        args=(run_id, str(resolved), str(project_dir), name),
+        args=(run_id, str(resolved), str(project_dir), name,
+              mock, profile, from_step),
         daemon=True,
         name=f"orch-run-{run_id}",
     )
@@ -524,6 +541,9 @@ def _run_pipeline(body: dict) -> tuple[dict, int]:
         "name": name,
         "session_dir": str(session_dir),
         "status": "running",
+        "mock": mock,
+        "profile": profile,
+        "from_step": from_step,
         "note": "编排器已在后台启动；产物写入 session_dir，可用 /api/v1/artifacts/list?project=<name> 查看",
     })
 
