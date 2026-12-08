@@ -110,6 +110,13 @@ def build_memory_subparser(subparsers) -> argparse.ArgumentParser:
                    help="过时归档阈值天数（default: 30）")
     p.add_argument("--dry-run", action="store_true",
                    help="只报告动作不执行")
+    # Hindsight 沉淀 (2026-12-08): 深度综合入口
+    p.add_argument("--synthesize", action="store_true",
+                   help="在 observations 间建立连接（可写 mental model）")
+    p.add_argument("--bank", default="default",
+                   help="Bank id（--synthesize 时生效，default: default）")
+    p.add_argument("--question", default=None,
+                   help="--synthesize 时为该问题写一个 mental model")
 
     # memory feedback — P3 反馈环：步骤结果回采
     p = msub.add_parser(
@@ -120,6 +127,32 @@ def build_memory_subparser(subparsers) -> argparse.ArgumentParser:
     p.add_argument("--status", required=True,
                    choices=["passed", "failed", "retry"],
                    help="步骤结果")
+
+    # memory bank — Hindsight: isolated memory stores
+    bank = msub.add_parser("bank", help="Manage memory banks (isolated stores)")
+    bsub = bank.add_subparsers(dest="bank_sub", required=True)
+    bsub.add_parser("list", help="List memory banks")
+    bc = bsub.add_parser("create", help="Create (or ensure) a memory bank")
+    bc.add_argument("bank_id", help="Bank identifier")
+    bc.add_argument("--name", default=None, help="Human-readable name")
+    bc.add_argument("--skepticism", type=int, default=None)
+    bc.add_argument("--literalism", type=int, default=None)
+    bc.add_argument("--empathy", type=int, default=None)
+
+    # memory observe — Hindsight: consolidate facts into observations
+    p = msub.add_parser(
+        "observe", help="Consolidate facts into evidence-backed observations")
+    p.add_argument("--bank", default="default", help="Bank id (default: default)")
+    p.add_argument("--entity", default=None, help="Only this entity")
+    p.add_argument("--dry-run", action="store_true")
+
+    # memory model — Hindsight: read/refresh a standing answer
+    p = msub.add_parser(
+        "model", help="Read or refresh a mental model (standing answer)")
+    p.add_argument("question", help="Question the model answers")
+    p.add_argument("--bank", default="default", help="Bank id (default: default)")
+    p.add_argument("--refresh", action="store_true",
+                   help="Re-synthesize from current memory before reading")
 
     return mem
 
@@ -247,6 +280,15 @@ def handle_memory_command(args) -> int:
             print(f"   facts: {summary['facts']}")
 
     elif args.memory_sub == "reflect":
+        if getattr(args, "synthesize", False):
+            from yuleosh.memory.reflect import Reflector
+            r = Reflector(store=store, project_dir=args.project)
+            summary = r.synthesize(bank_id=args.bank,
+                                   question=args.question,
+                                   dry_run=args.dry_run)
+            print(f"🧠 Reflect synthesize: touched={summary['observations_touched']} "
+                  f"threshold={summary['threshold']}")
+            return 0
         from yuleosh.memory.distill import (
             Distiller,
             load_last_candidates,
@@ -278,6 +320,40 @@ def handle_memory_command(args) -> int:
         n = apply_step_result(args.step, args.status)
         print(f"🧠 Feedback: step={args.step} status={args.status} "
               f"settled={n} usage row(s)")
+
+    elif args.memory_sub == "bank":
+        from yuleosh.memory.banks import BankManager
+        bm = BankManager(store)
+        if args.bank_sub == "list":
+            for b in bm.list():
+                print(f"  {b['bank_id']}: {b['name']}  "
+                      f"disposition={b['disposition']}")
+        elif args.bank_sub == "create":
+            traits = {k: getattr(args, k)
+                      for k in ("skepticism", "literalism", "empathy")
+                      if getattr(args, k) is not None}
+            bm.ensure(args.bank_id, name=args.name)
+            if traits:
+                bm.set_disposition(args.bank_id, **traits)
+            print(f"✅ bank '{args.bank_id}' ready")
+
+    elif args.memory_sub == "observe":
+        from yuleosh.memory.observations import Consolidator
+        summary = Consolidator(store).consolidate(bank_id=args.bank)
+        print(f"🔭 Observe: created={summary['created']} "
+              f"refined={summary['refined']} facts={summary['facts']}")
+
+    elif args.memory_sub == "model":
+        from yuleosh.memory.mental_models import MentalModelEngine
+        eng = MentalModelEngine(store)
+        if args.refresh:
+            mm = eng.refresh(args.question, bank_id=args.bank)
+        else:
+            mm = eng.get(args.question, bank_id=args.bank)
+            if mm is None:
+                mm = eng.refresh(args.question, bank_id=args.bank)
+        print(f"🧠 Model: {mm['question']}")
+        print(mm["answer"])
 
     return 0
 

@@ -33,6 +33,15 @@ log = logging.getLogger("llm.memory_context")
 _ENV_ENABLED = "YULEOSH_MEMORY_LLM_ENABLED"
 _FALSE_VALUES = {"0", "false", "no", "off", ""}
 
+# Hindsight 沉淀开关 (2026-12-08): 默认开，失败非致命降级。
+_MM_ENV = "YULEOSH_MEMORY_MENTAL_MODELS"
+_FUSED_ENV = "YULEOSH_MEMORY_FUSED_RECALL"
+
+
+def _flag(env: str, default: bool = True) -> bool:
+    raw = os.environ.get(env, "1" if default else "0")
+    return raw.strip().lower() not in _FALSE_VALUES
+
 # Words that carry no retrieval signal — dropped when tokenizing a
 # natural-language LLM prompt before token-level recall.
 _STOPWORDS = {
@@ -110,7 +119,23 @@ class MemoryContextAssembler:
 
         Never reinforces trust (``reinforce=False``) — automatic
         injection must not inflate recall counts.
+
+        When ``YULEOSH_MEMORY_FUSED_RECALL`` is on (default), uses the
+        Hindsight 4-strategy fused recall (BM25 + entity graph +
+        temporal + LIKE, RRF-merged); any failure or empty result falls
+        back to the legacy single-query + token recall.
         """
+        if _flag(_FUSED_ENV):
+            try:
+                from yuleosh.memory.recall import FusedRecall
+
+                results = FusedRecall(self._store).recall_rich(
+                    query, limit=self.max_facts
+                )
+                if results:
+                    return results
+            except Exception as e:  # noqa: BLE001 — non-fatal by design
+                log.warning("Fused recall failed, falling back: %s", e)
         results = self._store.recall(
             query, limit=self.max_facts, reinforce=False
         )
@@ -197,6 +222,40 @@ class MemoryContextAssembler:
         session_items.sort(key=lambda i: i.created_at, reverse=True)
         items.extend(session_items[: self.max_sessions])
 
+        # Settled Knowledge (Hindsight mental models): pure DB read —
+        # no retrieval, no LLM. Matches questions containing the query
+        # or any significant token. Non-fatal on any error.
+        if _flag(_MM_ENV):
+            try:
+                conn = self._store._get_conn()
+                patterns = [f"%{query}%"] + [
+                    f"%{t}%" for t in _query_tokens(query)[:4]
+                ]
+                like_clause = " OR ".join(["question LIKE ?"] * len(patterns))
+                rows = conn.execute(
+                    f"SELECT * FROM mental_models WHERE ({like_clause}) "
+                    "ORDER BY updated_at DESC LIMIT ?",
+                    patterns + [3],
+                ).fetchall()
+                for r in rows:
+                    key = (r["answer"] or "").strip().lower()
+                    if not key or key in seen:
+                        continue
+                    seen.add(key)
+                    items.append(
+                        MemoryContextItem(
+                            source="mental_model",
+                            item_id=r["id"],
+                            content=r["answer"],
+                            entity=r["question"],
+                            category="mental-model",
+                        )
+                    )
+            except Exception as e:  # noqa: BLE001 — non-fatal by design
+                log.warning(
+                    "Mental model retrieval failed (non-fatal): %s", e
+                )
+
         return items
 
     # ── Formatting ─────────────────────────────────────────────────────
@@ -250,6 +309,14 @@ class MemoryContextAssembler:
                 lines.append(
                     f"- [session #{i.item_id} ({kind})] {i.content}"
                 )
+            lines.append("")
+
+        models = [i for i in items if i.source == "mental_model"]
+        if models:
+            lines.append("### Settled Knowledge")
+            lines.append("")
+            for i in models:
+                lines.append(f"- [Q: {i.entity}] {i.content}")
             lines.append("")
 
         return "\n".join(lines)
