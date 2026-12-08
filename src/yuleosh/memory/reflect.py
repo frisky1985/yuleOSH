@@ -240,3 +240,51 @@ class Reflector:
             applied = self.apply(all_actions)
             summary.update(applied)
         return summary
+
+    # ── 综合 (Hindsight reflect: deeper synthesis, 2026-12-08) ──────
+    def synthesize(self, bank_id: str = "default", question: str | None = None,
+                   dry_run: bool = False) -> dict:
+        """在 observations 之间建立连接：同 entity 的证据重新合并强化。
+
+        受 bank disposition 影响：``literalism`` ≥ 5 时只合并相似度
+        ≥ 0.85 的 observation（不做推断式合并），否则用 0.7。可选为
+        ``question`` 写一个 mental model（常驻答案，纯 DB 可读）。
+
+        本方法不改动 ``reflect`` 的冲突/过时检测，是纯增量能力。
+        ``dry_run=True`` 不写库。
+        """
+        from yuleosh.memory.banks import BankManager
+        from yuleosh.memory.observations import Consolidator
+
+        cons = Consolidator(self._store)
+        obs_list = cons.list_observations(bank_id=bank_id, limit=500)
+
+        bank = BankManager(self._store).get(bank_id)
+        literalism = (bank or {}).get("disposition", {}).get("literalism", 3)
+        threshold = 0.85 if literalism >= 5 else 0.7
+
+        touched = 0
+        if not dry_run:
+            by_entity: dict[str, list[dict]] = {}
+            for o in obs_list:
+                by_entity.setdefault(o.get("entity") or "__ungrouped__", []).append(o)
+            for _entity, group in by_entity.items():
+                fact_ids: list[int] = []
+                for o in group:
+                    for e in o.get("evidence", []):
+                        if e.get("fact_id"):
+                            fact_ids.append(e["fact_id"])
+                if fact_ids:
+                    res = cons.consolidate(
+                        fact_ids=fact_ids, bank_id=bank_id,
+                        similarity_threshold=threshold,
+                    )
+                    touched += res.get("created", 0) + res.get("refined", 0)
+
+        summary = {"observations_touched": touched, "dry_run": dry_run,
+                   "bank_id": bank_id, "threshold": threshold}
+        if question and not dry_run:
+            from yuleosh.memory.mental_models import MentalModelEngine
+            mm = MentalModelEngine(self._store).refresh(question, bank_id=bank_id)
+            summary["mental_model_id"] = mm["id"]
+        return summary
