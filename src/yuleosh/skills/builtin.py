@@ -173,6 +173,41 @@ _ASPICE_EVIDENCE_CHAIN_CONTENT = """\
 """
 
 
+_HINDSIGHT_BRIDGE_CONTENT = """\
+### Hindsight 记忆模型 → yuleOSH `yuleosh memory` 映射
+
+yuleOSH 内置了 Hindsight 记忆模型的**零依赖、确定性**实现（SQLite + FTS5，
+无向量库 / 无外部服务 / 无 LLM 决策模型）。概念一一对应：
+
+| Hindsight 概念 | yuleOSH 命令 | 说明 |
+|---|---|---|
+| retain（存入记忆） | `yuleosh memory remember "…" --entity X --category Y --tags a,b --trust N` | 事实入 `memory_facts`；entity 驱动实体图，category/tags 辅助 BM25/LIKE |
+| recall（4 路召回：BM25+图+时间+LIKE → RRF 融合） | 自动注入 LLM 上下文；或 `yuleosh memory recall "<query>" --limit N` | LLM 注入路径走融合召回（`MemoryContextAssembler`），CLI recall 走兼容单路 |
+| reflect（在 observation 间建立连接，写 mental model） | `yuleosh memory reflect --synthesize --bank default --question "…"` | 同实体证据重新合并强化；`--question` 触发写 mental model |
+| memory banks（隔离记忆库） | `yuleosh memory bank list` / `yuleosh memory bank create <id> --name X` | `default` bank 预置；`bank_id=None`=全库不过滤（兼容历史） |
+| dispositions（skepticism/literalism/empathy 1–5） | `yuleosh memory bank create <id> --skepticism N --literalism N --empathy N` | 影响 `reflect --synthesize` 阈值（literalism≥5 用更保守阈值 0.85） |
+| observations consolidate | `yuleosh memory observe --bank default [--entity X] [--dry-run]` | 按 entity+相似度聚类成 observation；refine 只追加证据累加 proof_count，不覆盖已有信念 |
+| mental models（standing answer） | `yuleosh memory model "<question>" --bank default --refresh` | `--refresh` 从当前记忆重新综合（确定性摘要，LLM 可选且失败回退）；不带则纯读 |
+
+**典型工作流**
+1. 记住事实：`yuleosh memory remember "postgres FTS5 需要 token 化查询" --entity postgres --category architecture`
+2. 聚合成 observation：`yuleosh memory observe --bank default`
+3. 形成稳定结论：`yuleosh memory model "postgres 如何做全文检索" --refresh`
+4. 跨 observation 建立连接：`yuleosh memory reflect --synthesize --bank default --question "postgres 全文检索"`
+5. 之后该问题的 mental model 会以 `### Settled Knowledge` 段自动注入相关 LLM 调用。
+
+**环境开关（默认全开，失败非致命降级）**
+- `YULEOSH_MEMORY_LLM_ENABLED=0`：关闭记忆 → LLM 上下文注入。
+- `YULEOSH_MEMORY_FUSED_RECALL=0`：注入路径回退到旧的单路 recall。
+- `YULEOSH_MEMORY_MENTAL_MODELS=0`：注入路径不追加 `### Settled Knowledge`。
+- `YULEOSH_SKILL_PACKS=0`：不加载内置技能包（含 `hindsight-docs`）。
+
+**有意省略的 Hindsight 特性**（保持零依赖、行为不变）：向量 embedding / pgvector /
+cross-encoder rerank / 决策模型 / `document_id` 会话 upsert。事实按内容在同类内
+去重，不做按对话 ID 的 upsert。详见 `docs/hindsight-memory-design.md`。
+"""
+
+
 def builtin_skills() -> list[Skill]:
     """Return the bundled skills (fresh instances each call)."""
     return [
@@ -208,9 +243,18 @@ def builtin_skills() -> list[Skill]:
             tags=["aspice", "evidence", "traceability", "audit", "html"],
             version="1.4.0",
         ),
+        Skill(
+            name="yuleosh-hindsight-memory",
+            title="Hindsight 记忆模型 → yuleOSH memory 映射",
+            description="把 Hindsight 概念（banks/observations/fused recall/mental models/dispositions/reflect）映射到 yuleosh memory CLI；零依赖确定性实现。",
+            content=_HINDSIGHT_BRIDGE_CONTENT,
+            tags=["hindsight", "memory", "recall", "reflect", "mental-model", "cli"],
+            version="1.0.0",
+        ),
     ]
 
 
 BUILTIN_SKILL_NAMES: list[str] = [
-    "autosar-coding", "misra-fix", "python-testing", "aspice-evidence-chain",
+    "autosar-coding", "misra-fix", "python-testing",
+    "aspice-evidence-chain", "yuleosh-hindsight-memory",
 ]

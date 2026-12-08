@@ -26,6 +26,7 @@ log = logging.getLogger("yuleosh.skills.packs")
 
 PACKS_DIR = Path(__file__).resolve().with_name("packs")
 AUTOMOTIVE_PACK = PACKS_DIR / "automotive" / "skills.json"
+HINDSIGHT_PACK = PACKS_DIR / "hindsight" / "skills.json"
 PACK_TAG = "automotive"
 
 
@@ -69,4 +70,27 @@ def install_automotive_pack(registry) -> int:
     added = registry.register_many(skills, index=False)
     if added:
         log.info("Registered %d bundled automotive skills", added)
+    return added
+
+
+def load_hindsight_skills() -> list[Skill]:
+    """Return the bundled hindsight pack (empty when missing/disabled)."""
+    if not packs_enabled():
+        return []
+    return list(_load_pack(str(HINDSIGHT_PACK)))
+
+
+def install_hindsight_pack(registry) -> int:
+    """Register the bundled hindsight skill into ``registry``.
+
+    Upstream ``hindsight-docs`` ships verbatim as a single skill so agents can
+    reference the canonical Hindsight memory model. Existing skills with the
+    same name are preserved.  Returns the number of newly registered skills.
+    """
+    skills = load_hindsight_skills()
+    if not skills:
+        return 0
+    added = registry.register_many(skills, index=False)
+    if added:
+        log.info("Registered %d bundled hindsight skill(s)", added)
     return added

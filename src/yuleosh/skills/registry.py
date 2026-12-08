@@ -187,6 +187,13 @@ def get_registry() -> SkillRegistry:
             install_automotive_pack(_registry)
         except Exception as e:  # noqa: BLE001 — pack must never block skills
             log.warning("Bundled skill pack load failed (non-fatal): %s", e)
+        # Hindsight 沉淀 (2026-12-08): 内置上游 hindsight-docs 技能包。
+        try:
+            from yuleosh.skills.packs import install_hindsight_pack
+
+            install_hindsight_pack(_registry)
+        except Exception as e:  # noqa: BLE001 — pack must never block skills
+            log.warning("Bundled hindsight pack load failed (non-fatal): %s", e)
     return _registry
 
 

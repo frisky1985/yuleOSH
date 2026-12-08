@@ -266,3 +266,29 @@ def test_llmclient_memory_failure_nonfatal(capture_provider, monkeypatch):
     import asyncio
     asyncio.run(_call_with(capture_provider, _llm_config()))
     assert capture_provider.calls, "LLM call was blocked by memory failure"
+
+
+# ── Hindsight: Settled Knowledge + fused recall (2026-12-08) ────────────
+
+def test_settled_knowledge_section_injected(seeded_store):
+    from yuleosh.memory.mental_models import MentalModelEngine
+    MentalModelEngine(seeded_store).refresh("hub port?", bank_id="default")
+    assembler = MemoryContextAssembler(store=seeded_store)
+    ctx = assembler.assemble("hub port")
+    assert "Settled Knowledge" in ctx
+
+
+def test_fused_recall_falls_back_when_disabled(seeded_store, monkeypatch):
+    monkeypatch.setenv("YULEOSH_MEMORY_FUSED_RECALL", "0")
+    assembler = MemoryContextAssembler(store=seeded_store)
+    items = assembler.retrieve("hub")
+    assert any(i.source == "fact" for i in items)
+
+
+def test_mental_models_env_disabled_skips_section(seeded_store, monkeypatch):
+    from yuleosh.memory.mental_models import MentalModelEngine
+    MentalModelEngine(seeded_store).refresh("hub port?", bank_id="default")
+    monkeypatch.setenv("YULEOSH_MEMORY_MENTAL_MODELS", "0")
+    assembler = MemoryContextAssembler(store=seeded_store)
+    ctx = assembler.assemble("hub port")
+    assert "Settled Knowledge" not in ctx
