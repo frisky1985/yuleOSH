@@ -186,9 +186,11 @@ class TestB13InlineMockFullChain:
     def test_mock_pipeline_artifact_registry_consistent(self, mock_full_session):
         """artifacts 注册表项（步骤数 + 兼容性子产物），除已知豁免外全部指向真实文件。"""
         s, _ = mock_full_session
-        # 30 步 + 2: verify-loop 合并 handler 为兼容旧 self-test-review 依赖
-        # 显式 set_artifact("self-test")（见 verify_loop.py 兼容性注释）+ sys_spec_alignment
-        assert len(s.artifacts) == EXPECTED_STEP_COUNT + 2
+        # 步骤数 + 3 个兼容性子产物：
+        #   self-test        — verify-loop 合并 handler 为兼容旧 self-test-review 依赖而显式写入
+        #   sys_spec_alignment — spec handler 追加的 sys 级对齐产物
+        #   test-cases       — test_case_gen 写入的历史键名（旧消费方仍按此读取）
+        assert len(s.artifacts) == EXPECTED_STEP_COUNT + 3
         broken = [
             key for key, path in s.artifacts.items()
             if key not in KNOWN_NONFILE_ARTIFACTS
