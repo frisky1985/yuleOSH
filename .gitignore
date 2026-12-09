@@ -254,3 +254,6 @@ screenshots/coverage-report/
 
 # HTML 分享包（测试每次重新打包，2.9MB 二进制，切换分支时频繁冲突）。
 .trae-html-share-packages/
+
+# Superpowers brainstorm 视觉伴侣产物（本地 mockup/状态，不入库）
+.superpowers/
