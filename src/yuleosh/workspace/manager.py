@@ -1,0 +1,277 @@
+# Copyright (c) 2025 frisky1985
+# SPDX-License-Identifier: Elastic-2.0
+
+"""Workspace 状态层（b1）：组装看板快照 + 事件投影 reducer。
+
+单一数据源：前端 ``useWorkspace`` 首屏 GET 本模块输出的快照，后续用
+``useRealtimeFeed``（SSE pipeline topic）把事件喂给与 ``apply_event``
+对齐的前端 reducer。看板、未来群聊/画布都只读这一份 state。
+"""
+from __future__ import annotations
+
+import json
+import logging
+
+from yuleosh.store import Store
+from yuleosh.agent_registry import AGENT_ROLES, resolve_agent_for_step
+
+log = logging.getLogger("yuleosh.workspace")
+
+# step.status（engine/checkpoint.py StepStatus）→ 看板列状态归并
+_STEP_RUNNING = {"running"}
+_STEP_DONE = {"passed", "completed", "done"}
+_STEP_FAILED = {"failed"}
+_RUN_TO_WS = {"running": "running", "failed": "failed",
+              "completed": "done", "passed": "done"}
+
+
+class WorkspaceManager:
+    def __init__(self, store=None):
+        self.store = store if store is not None else Store()
+
+    # ── 写入/绑定 ────────────────────────────────────────────────────
+
+    def get_or_create_for_project(self, project_id: int, name: str | None = None) -> dict:
+        """幂等：project 首次访问隐式建 workspace 并绑定 role=primary（b1）。"""
+        return self.store.ensure_workspace_for_project(project_id, name)
+
+    # ── 快照（看板首屏 + 轮询兜底） ──────────────────────────────────
+
+    def get_snapshot(self, workspace_id: int) -> dict | None:
+        ws = self.store.get_workspace(workspace_id)
+        if ws is None:
+            return None
+        projects = self.store.list_workspace_projects(workspace_id)
+        active_pid = ws.get("active_project_id")
+        if active_pid is None and projects:
+            active_pid = projects[0]["project_id"]
+
+        columns = self._empty_columns()
+        active_run = None
+        ws_status = ws.get("status") or "idle"
+
+        if active_pid is not None:
+            run = self.store.get_latest_pipeline_run_for_project(active_pid)
+            if run is not None:
+                steps = self._parse_snapshot_steps(run.get("snapshot"))
+                columns = self._group_steps(steps)
+                active_run = {
+                    "run_id": run.get("run_id"),
+                    "pipeline_name": run.get("pipeline_name"),
+                    "status": run.get("status"),
+                    "started_at": run.get("started_at"),
+                    "finished_at": run.get("finished_at"),
+                    "steps": steps,
+                }
+                ws_status = self._workspace_status(run.get("status"), columns)
+
+        return {
+            "workspace": {
+                "id": ws["id"],
+                "name": ws["name"],
+                "status": ws_status,
+                "memory_bank_id": ws.get("memory_bank_id"),
+                "active_project_id": active_pid,
+            },
+            "projects": [
+                {
+                    "project_id": p["project_id"],
+                    "role": p.get("role"),
+                    "joined_at": p.get("joined_at"),
+                    "project_name": p.get("project_name"),
+                }
+                for p in projects
+            ],
+            "active_project_id": active_pid,
+            "active_run": active_run,
+            "columns": columns,
+        }
+
+    # ── 快照组装 helpers ─────────────────────────────────────────────
+
+    def _empty_columns(self) -> list[dict]:
+        return [
+            {
+                "agent": label,
+                "role": role,
+                "status": "idle",
+                "current_step": None,
+                "steps": [],
+                "artifacts": [],
+            }
+            for label, role in AGENT_ROLES.items()
+        ]
+
+    @staticmethod
+    def _parse_snapshot_steps(snapshot) -> list[dict]:
+        if not snapshot:
+            return []
+        try:
+            data = json.loads(snapshot) if isinstance(snapshot, str) else snapshot
+        except (ValueError, TypeError):
+            return []
+        return data.get("steps", []) or []
+
+    @staticmethod
+    def _agent_for_step(step: dict) -> str | None:
+        agent = resolve_agent_for_step(step.get("step_id"))
+        return agent or step.get("agent") or None
+
+    def _group_steps(self, steps: list[dict]) -> list[dict]:
+        columns = self._empty_columns()
+        by_agent = {c["agent"]: c for c in columns}
+        for step in steps:
+            agent = self._agent_for_step(step)
+            col = by_agent.get(agent)
+            if col is None:
+                continue  # 未知 agent 不硬塞进 8 列
+            norm = self._normalize_step(step)
+            col["steps"].append(norm)
+            if norm["output_path"]:
+                col["artifacts"].append({
+                    "path": norm["output_path"],
+                    "name": norm["name"] or norm["output_path"],
+                    "step_id": norm["step_id"],
+                })
+        for col in columns:
+            col["status"] = self._column_status(col["steps"])
+            col["current_step"] = self._current_step(col["steps"])
+        return columns
+
+    @staticmethod
+    def _normalize_step(step: dict) -> dict:
+        return {
+            "step_id": step.get("step_id"),
+            "name": step.get("name"),
+            "agent": step.get("agent") or WorkspaceManager._agent_for_step(step),
+            "status": step.get("status") or "pending",
+            "started_at": step.get("started_at"),
+            "completed_at": step.get("completed_at"),
+            "duration_s": step.get("duration_s"),
+            "error": step.get("error"),
+            "output_path": step.get("output_path"),
+        }
+
+    @staticmethod
+    def _column_status(steps: list[dict]) -> str:
+        statuses = {s["status"] for s in steps}
+        if statuses & _STEP_FAILED:
+            return "failed"
+        if statuses & _STEP_RUNNING:
+            return "running"
+        if steps and (statuses & _STEP_DONE) and statuses <= (_STEP_DONE | {"skipped"}):
+            return "done"
+        return "idle"
+
+    @staticmethod
+    def _current_step(steps: list[dict]) -> dict | None:
+        for s in steps:
+            if s["status"] in _STEP_RUNNING:
+                return {"step_id": s["step_id"], "name": s["name"], "status": s["status"]}
+        done = [s for s in steps if s["status"] in _STEP_DONE]
+        if done:
+            last = done[-1]
+            return {"step_id": last["step_id"], "name": last["name"], "status": last["status"]}
+        return None
+
+    @staticmethod
+    def _workspace_status(run_status, columns) -> str:
+        if run_status in ("running",):
+            return "running"
+        if run_status in ("failed",):
+            return "failed"
+        if run_status in ("completed", "passed", "done"):
+            return "failed" if any(c["status"] == "failed" for c in columns) else "done"
+        return "idle"
+
+    # ── 事件投影 reducer（前端 useWorkspace 的 reducer 与此对齐） ───
+
+    def apply_event(self, snapshot: dict, event) -> dict:
+        """不可变更新：返回新 snapshot。未知/不匹配事件原样返回（非致命）。"""
+        payload = self._event_payload(event)
+        kind = payload.get("kind")
+        if not kind:
+            return snapshot
+
+        run_id = payload.get("run_id")
+        active_run = snapshot.get("active_run")
+        # 只处理当前 active run 的事件；无 active_run 时只认 run_done 之外忽略
+        if active_run and run_id and run_id != active_run.get("run_id"):
+            return snapshot
+
+        columns = [
+            dict(c, steps=[dict(s) for s in c["steps"]],
+                 artifacts=list(c["artifacts"]))
+            for c in snapshot.get("columns", [])
+        ]
+        new_run = dict(active_run) if active_run else None
+        new_ws = dict(snapshot.get("workspace", {}))
+
+        if kind in ("stage_start", "stage_end"):
+            step_key = payload.get("step_key")
+            agent = payload.get("agent") or resolve_agent_for_step(step_key)
+            col = next((c for c in columns if c["agent"] == agent), None)
+            if col is not None:
+                existing = next((s for s in col["steps"] if s["step_id"] == step_key), None)
+                if kind == "stage_start":
+                    st = {"step_id": step_key, "name": payload.get("step_title"),
+                          "agent": agent, "status": "running", "started_at": None,
+                          "completed_at": None, "duration_s": 0.0, "error": None,
+                          "output_path": None}
+                    if existing:
+                        existing.update(st)
+                    else:
+                        col["steps"].append(st)
+                    col["status"] = "running"
+                    col["current_step"] = {"step_id": step_key,
+                                           "name": payload.get("step_title"),
+                                           "status": "running"}
+                else:  # stage_end
+                    if existing is not None:
+                        existing["status"] = payload.get("status") or "passed"
+                    col["status"] = self._column_status(col["steps"])
+                    col["current_step"] = self._current_step(col["steps"])
+                if new_run is not None:
+                    new_run["status"] = "running"
+                new_ws["status"] = "running"
+
+        elif kind == "run_done":
+            final = payload.get("status")
+            if new_run is not None and final:
+                new_run["status"] = final
+            new_ws["status"] = self._workspace_status(final, columns)
+
+        elif kind == "file_produced":
+            agent = resolve_agent_for_step(payload.get("step_key")) \
+                if payload.get("step_key") else None
+            target = next((c for c in columns if c["agent"] == agent), None) if agent else None
+            if target is not None:
+                target["artifacts"].append({
+                    "path": payload.get("file_path"),
+                    "name": payload.get("file_path"),
+                    "step_id": payload.get("step_key"),
+                })
+
+        new = dict(snapshot)
+        new["columns"] = columns
+        new["active_run"] = new_run
+        new["workspace"] = new_ws
+        return new
+
+    @staticmethod
+    def _event_payload(event) -> dict:
+        if isinstance(event, dict):
+            return event.get("payload", event)
+        return getattr(event, "payload", {}) or {}
+
+
+# ── 单例入口 ──────────────────────────────────────────────────────────
+
+_manager: WorkspaceManager | None = None
+
+
+def get_workspace_manager() -> WorkspaceManager:
+    global _manager
+    if _manager is None:
+        _manager = WorkspaceManager()
+    return _manager

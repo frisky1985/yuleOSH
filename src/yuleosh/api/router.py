@@ -62,6 +62,8 @@ _LAZY_HANDLERS = {
     # ActiveProjectsCard numbers (missing_requirements / pending_tests /
     # evidence_count). Delegates to requirements._gaps + tests._tests_cases.
     "projects-stats": ("yuleosh.api.projects_stats", "handle_projects_stats"),
+    # 多智能体协同工作空间看板快照（b1, 2026-12-10）。
+    "workspaces": ("yuleosh.api.workspaces", "handle_workspaces"),
 }
 
 logger = logging.getLogger("yuleosh.api.router")
