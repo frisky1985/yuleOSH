@@ -86,7 +86,7 @@ class Store(AbstractStore):
             del self._local.conn
 
     # Current migration version — bump to trigger new table creation
-    _MIGRATION_VERSION = 11  # v0.11: role_permission_audit log; v0.10: users.status
+    _MIGRATION_VERSION = 12  # v0.12: workspace 地基 (workspaces/workspace_projects + pipeline_runs.project_id)
 
     def _migrate(self):
         # Create or update meta table for tracking migration version
@@ -298,6 +298,30 @@ class Store(AbstractStore):
         """)
         self.conn.commit()
 
+        # Workspace 地基 (v12, 2026-12-10): 多智能体协同工作空间。
+        # 表结构从第一天起按 b2 形态建（中间表含 role / workspaces.active_project_id），
+        # b1→b2 零数据迁移、零改表。CREATE IF NOT EXISTS → 每次迁移幂等。
+        self.conn.executescript("""
+            CREATE TABLE IF NOT EXISTS workspaces (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'idle',
+                active_project_id TEXT,
+                memory_bank_id TEXT NOT NULL DEFAULT 'default',
+                created_at TEXT,
+                updated_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS workspace_projects (
+                workspace_id INTEGER NOT NULL,
+                project_id TEXT NOT NULL UNIQUE,
+                role TEXT NOT NULL DEFAULT 'primary',
+                joined_at TEXT,
+                PRIMARY KEY (workspace_id, project_id),
+                FOREIGN KEY (workspace_id) REFERENCES workspaces(id)
+            );
+        """)
+        self.conn.commit()
+
         # Migration v3 — add stat tracking columns
         version = self.get_migration_version()
         if version < 3:
@@ -314,6 +338,8 @@ class Store(AbstractStore):
             self._run_migration_v10()
         if version < 11:
             self._run_migration_v11()
+        if version < 12:
+            self._run_migration_v12()
 
         # Record migration version
         self.conn.execute(
@@ -434,6 +460,21 @@ class Store(AbstractStore):
                 " actor TEXT NOT NULL, role TEXT NOT NULL, module TEXT NOT NULL,"
                 " old_level TEXT, new_level TEXT, changed_at TEXT NOT NULL)"
             )
+        except OperationalError:
+            pass
+        self.conn.commit()
+
+    def _run_migration_v12(self):
+        """Migration v12: pipeline_runs.project_id (workspace 地基, 2026-12-10).
+
+        workspaces / workspace_projects 表已在 ``_migrate`` 用 CREATE IF NOT
+        EXISTS 幂等创建；此处只给 pipeline_runs 补 project_id 列（可空，
+        历史数据 NULL → 不被任何 workspace 纳入）。OperationalError 守卫
+        保证重复执行幂等（与 v3/v10 同模式）。
+        """
+        from sqlite3 import OperationalError
+        try:
+            self.conn.execute("ALTER TABLE pipeline_runs ADD COLUMN project_id TEXT")
         except OperationalError:
             pass
         self.conn.commit()
@@ -655,11 +696,15 @@ class Store(AbstractStore):
         selected_steps: str | None,
         status: str,
         started_at: str,
+        project_id: str | int | None = None,
     ) -> None:
+        # project_id (v12, b1): 可空；历史调用不传 → NULL，不被任何 workspace 纳入。
+        # 统一存 TEXT：桌面是字符串 uuid、云端是整数 id，coerce 后双后端一致。
+        pid = str(project_id) if project_id is not None else None
         self.conn.execute(
-            "INSERT INTO pipeline_runs (run_id, pipeline_name, op, mode, selected_steps, status, started_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (run_id, pipeline_name, op, mode, selected_steps, status, started_at),
+            "INSERT INTO pipeline_runs (run_id, pipeline_name, op, mode, selected_steps, "
+            "status, started_at, project_id) VALUES (?,?,?,?,?,?,?,?)",
+            (run_id, pipeline_name, op, mode, selected_steps, status, started_at, pid),
         )
         self.conn.commit()
 
@@ -691,6 +736,98 @@ class Store(AbstractStore):
             "SELECT run_id, pipeline_name, op, mode, status, started_at, finished_at, snapshot "
             "FROM pipeline_runs WHERE run_id=?",
             (run_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    # ------------------------------------------------------------------
+    # Workspaces (多智能体协同空间, v12 / b1)
+    # ------------------------------------------------------------------
+
+    def ensure_workspace_for_project(self, project_id: str | int,
+                                     name: str | None = None) -> dict:
+        """幂等：project 已有关联 workspace 则返回之，否则建一个并绑定 role=primary."""
+        project_id = str(project_id)
+        existing = self.get_workspace_by_project(project_id)
+        if existing is not None:
+            return existing
+        now = datetime.now().isoformat()
+        ws_name = name or f"项目 {project_id} 的协作空间"
+        cur = self.conn.execute(
+            "INSERT INTO workspaces (name, status, memory_bank_id, created_at, updated_at) "
+            "VALUES (?, 'idle', 'default', ?, ?)",
+            (ws_name, now, now),
+        )
+        ws_id = cur.lastrowid
+        self.conn.execute(
+            "INSERT OR IGNORE INTO workspace_projects (workspace_id, project_id, role, joined_at) "
+            "VALUES (?, ?, 'primary', ?)",
+            (ws_id, project_id, now),
+        )
+        self.conn.commit()
+        self.set_active_project(ws_id, project_id)
+        return self.get_workspace(ws_id)
+
+    def get_workspace(self, workspace_id: int) -> dict | None:
+        row = self.conn.execute(
+            "SELECT id, name, status, active_project_id, memory_bank_id, "
+            "created_at, updated_at FROM workspaces WHERE id = ?",
+            (workspace_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def get_workspace_by_project(self, project_id: str | int) -> dict | None:
+        row = self.conn.execute(
+            "SELECT w.id, w.name, w.status, w.active_project_id, w.memory_bank_id, "
+            "w.created_at, w.updated_at "
+            "FROM workspaces w JOIN workspace_projects wp ON w.id = wp.workspace_id "
+            "WHERE wp.project_id = ?",
+            (str(project_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def list_workspace_projects(self, workspace_id: int) -> list[dict]:
+        # 不 JOIN projects：桌面 project 是字符串 uuid、无 store projects 行，
+        # 跨类型 JOIN 在 PG 会报错；project 名称由前端从工程列表补全。
+        rows = self.conn.execute(
+            "SELECT workspace_id, project_id, role, joined_at "
+            "FROM workspace_projects WHERE workspace_id = ? ORDER BY joined_at",
+            (workspace_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_project_to_workspace(self, workspace_id: int, project_id: str | int,
+                                 role: str = "member") -> None:
+        now = datetime.now().isoformat()
+        # project_id UNIQUE：已属其它 workspace 时静默忽略（b2 迁移先删旧关联）。
+        self.conn.execute(
+            "INSERT OR IGNORE INTO workspace_projects (workspace_id, project_id, role, joined_at) "
+            "VALUES (?, ?, ?, ?)",
+            (workspace_id, str(project_id), role, now),
+        )
+        self.conn.commit()
+
+    def set_active_project(self, workspace_id: int, project_id: str | int) -> None:
+        self.conn.execute(
+            "UPDATE workspaces SET active_project_id = ?, updated_at = ? WHERE id = ?",
+            (str(project_id), datetime.now().isoformat(), workspace_id),
+        )
+        self.conn.commit()
+
+    def set_workspace_status(self, workspace_id: int, status: str) -> None:
+        self.conn.execute(
+            "UPDATE workspaces SET status = ?, updated_at = ? WHERE id = ?",
+            (status, datetime.now().isoformat(), workspace_id),
+        )
+        self.conn.commit()
+
+    def get_latest_pipeline_run_for_project(self, project_id: str | int) -> dict | None:
+        """取该 project 最新一次 run（project_id IS NULL 的历史 run 不命中）。"""
+        row = self.conn.execute(
+            "SELECT run_id, pipeline_name, op, mode, selected_steps, status, "
+            "started_at, finished_at, snapshot, project_id "
+            "FROM pipeline_runs WHERE project_id = ? "
+            "ORDER BY started_at DESC LIMIT 1",
+            (str(project_id),),
         ).fetchone()
         return dict(row) if row else None
 

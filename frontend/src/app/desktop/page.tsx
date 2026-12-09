@@ -14,6 +14,7 @@ import {
   ArrowRight,
   Inbox,
   LayoutDashboard,
+  Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1117,6 +1118,16 @@ export default function DesktopWorkspacePage() {
                 )}
               </button>
             ))}
+            {activeId && (
+              <button
+                type="button"
+                onClick={() => router.push(`/desktop/workspace/?projectId=${activeId}`)}
+                title="多智能体协同工作空间"
+                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#a78bfa] transition-colors hover:bg-[#1e293b]/60 hover:text-white"
+              >
+                <Users className="h-3 w-3" /> 协作空间
+              </button>
+            )}
           </div>
 
           <div className={sidebarTab === "files" ? "contents" : "hidden"}>

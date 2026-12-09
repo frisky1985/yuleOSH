@@ -85,7 +85,7 @@ class PostgresStore(AbstractStore):
     # Schema & Migration
     # ------------------------------------------------------------------
 
-    _MIGRATION_VERSION = 7
+    _MIGRATION_VERSION = 12  # v0.12: workspace 地基；PG 全程 CREATE IF NOT EXISTS 幂等，无版本门控 ALTER
 
     def _ensure_schema(self):
         """Create all tables if they don't exist."""
@@ -228,6 +228,51 @@ class PostgresStore(AbstractStore):
                     PRIMARY KEY (spec_path, mtime)
                 );
             """)
+        self.conn.commit()
+
+        # Workspace 地基 (v12, 2026-12-10): 与 SQLite store 对齐（硬约束：
+        # 新表/迁移双后端同步）。PG 用 CREATE TABLE IF NOT EXISTS 幂等建表；
+        # pipeline_runs 在 PG 此前未建，此处一并创建（含 project_id），并用
+        # ADD COLUMN IF NOT EXISTS 守卫已有库的幂等迁移。
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS workspaces (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'idle',
+                    active_project_id TEXT,
+                    memory_bank_id TEXT NOT NULL DEFAULT 'default',
+                    created_at TEXT,
+                    updated_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS workspace_projects (
+                    workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
+                    project_id TEXT NOT NULL UNIQUE,
+                    role TEXT NOT NULL DEFAULT 'primary',
+                    joined_at TEXT,
+                    PRIMARY KEY (workspace_id, project_id)
+                );
+                CREATE TABLE IF NOT EXISTS pipeline_runs (
+                    run_id TEXT PRIMARY KEY,
+                    pipeline_name TEXT NOT NULL,
+                    op TEXT NOT NULL,
+                    mode TEXT,
+                    selected_steps TEXT,
+                    status TEXT,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    snapshot TEXT,
+                    project_id TEXT
+                );
+                ALTER TABLE pipeline_runs ADD COLUMN IF NOT EXISTS project_id TEXT;
+            """)
+            # PG 此前不写 _meta 版本号；这里对齐到 12，使 get_migration_version
+            # 与 SQLite 对称（PG 全程幂等建表，不依赖版本门控）。
+            cur.execute(
+                "INSERT INTO _meta (key, value) VALUES ('migration_version', %s) "
+                "ON CONFLICT (key) DO UPDATE SET value=%s",
+                (str(self._MIGRATION_VERSION), str(self._MIGRATION_VERSION)),
+            )
         self.conn.commit()
 
     # ------------------------------------------------------------------
@@ -838,6 +883,108 @@ class PostgresStore(AbstractStore):
                 "WHERE created_at >= %s ORDER BY created_at", (start_iso,))
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+    # ------------------------------------------------------------------
+    # Workspaces (多智能体协同空间, v12 / b1) — 与 SQLite Store 对齐
+    # ------------------------------------------------------------------
+
+    def ensure_workspace_for_project(self, project_id: str | int,
+                                     name: str | None = None) -> dict:
+        project_id = str(project_id)
+        existing = self.get_workspace_by_project(project_id)
+        if existing is not None:
+            return existing
+        now = datetime.now().isoformat()
+        ws_name = name or f"项目 {project_id} 的协作空间"
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO workspaces (name, status, memory_bank_id, created_at, updated_at) "
+                "VALUES (%s, 'idle', 'default', %s, %s) RETURNING id",
+                (ws_name, now, now),
+            )
+            ws_id = cur.fetchone()[0]
+            cur.execute(
+                "INSERT INTO workspace_projects (workspace_id, project_id, role, joined_at) "
+                "VALUES (%s, %s, 'primary', %s) ON CONFLICT (project_id) DO NOTHING",
+                (ws_id, project_id, now),
+            )
+        self.conn.commit()
+        self.set_active_project(ws_id, project_id)
+        return self.get_workspace(ws_id)
+
+    def get_workspace(self, workspace_id: int) -> Optional[dict]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, name, status, active_project_id, memory_bank_id, "
+                "created_at, updated_at FROM workspaces WHERE id = %s",
+                (workspace_id,),
+            )
+            row = cur.fetchone()
+            return self._row_to_dict(cur, row) if row else None
+
+    def get_workspace_by_project(self, project_id: str | int) -> Optional[dict]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT w.id, w.name, w.status, w.active_project_id, w.memory_bank_id, "
+                "w.created_at, w.updated_at "
+                "FROM workspaces w JOIN workspace_projects wp ON w.id = wp.workspace_id "
+                "WHERE wp.project_id = %s",
+                (str(project_id),),
+            )
+            row = cur.fetchone()
+            return self._row_to_dict(cur, row) if row else None
+
+    def list_workspace_projects(self, workspace_id: int) -> list[dict]:
+        # 不 JOIN projects：桌面 project 是字符串 uuid、无 store projects 行，
+        # 跨类型 JOIN 在 PG 会报错；project 名称由前端从工程列表补全（与 SQLite 对齐）。
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT workspace_id, project_id, role, joined_at "
+                "FROM workspace_projects WHERE workspace_id = %s ORDER BY joined_at",
+                (workspace_id,),
+            )
+            return [self._row_to_dict(cur, r) for r in cur.fetchall()]
+
+    def add_project_to_workspace(self, workspace_id: int, project_id: str | int,
+                                 role: str = "member") -> None:
+        now = datetime.now().isoformat()
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO workspace_projects (workspace_id, project_id, role, joined_at) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (project_id) DO NOTHING",
+                (workspace_id, str(project_id), role, now),
+            )
+        self.conn.commit()
+
+    def set_active_project(self, workspace_id: int, project_id: str | int) -> None:
+        now = datetime.now().isoformat()
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "UPDATE workspaces SET active_project_id = %s, updated_at = %s WHERE id = %s",
+                (str(project_id), now, workspace_id),
+            )
+        self.conn.commit()
+
+    def set_workspace_status(self, workspace_id: int, status: str) -> None:
+        now = datetime.now().isoformat()
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "UPDATE workspaces SET status = %s, updated_at = %s WHERE id = %s",
+                (status, now, workspace_id),
+            )
+        self.conn.commit()
+
+    def get_latest_pipeline_run_for_project(self, project_id: str | int) -> Optional[dict]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT run_id, pipeline_name, op, mode, selected_steps, status, "
+                "started_at, finished_at, snapshot, project_id "
+                "FROM pipeline_runs WHERE project_id = %s "
+                "ORDER BY started_at DESC LIMIT 1",
+                (str(project_id),),
+            )
+            row = cur.fetchone()
+            return self._row_to_dict(cur, row) if row else None
 
     def get_migration_version(self) -> int:
         with self.conn.cursor() as cur:
