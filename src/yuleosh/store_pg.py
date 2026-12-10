@@ -973,11 +973,13 @@ class PostgresStore(AbstractStore):
         return removed
 
     def set_active_project(self, workspace_id: int, project_id: str | int) -> None:
+        # None 表示 workspace 无活动项目，存 NULL（不要 str(None)='None'）。
+        val = None if project_id is None else str(project_id)
         now = datetime.now().isoformat()
         with self.conn.cursor() as cur:
             cur.execute(
                 "UPDATE workspaces SET active_project_id = %s, updated_at = %s WHERE id = %s",
-                (str(project_id), now, workspace_id),
+                (val, now, workspace_id),
             )
         self.conn.commit()
 
