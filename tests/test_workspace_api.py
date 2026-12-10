@@ -23,8 +23,16 @@ def store(tmp_path):
 
 
 @pytest.fixture()
-def mgr(store):
-    return WorkspaceManager(store=store)
+def mem_store(tmp_path):
+    from yuleosh.memory.store import MemoryStore
+    m = MemoryStore(db_path=str(tmp_path / "api-mem.db"))
+    yield m
+    m.close()
+
+
+@pytest.fixture()
+def mgr(store, mem_store):
+    return WorkspaceManager(store=store, memory_store=mem_store)
 
 
 @pytest.fixture()
@@ -32,8 +40,8 @@ def use_mgr(monkeypatch, mgr):
     monkeypatch.setattr(wsapi, "get_workspace_manager", lambda: mgr)
 
 
-def _call(method, path_tail):
-    return wsapi.handle_workspaces(method, path_tail, None, {}, None)
+def _call(method, path_tail, body=None, query=None):
+    return wsapi.handle_workspaces(method, path_tail, body or {}, query or {}, None)
 
 
 def test_router_registers_workspaces_handler():
@@ -78,3 +86,91 @@ def test_get_workspace_project_returns_snapshot(use_mgr, store):
     assert status == 200
     assert data["ok"] is True
     assert len(data["data"]["columns"]) == 8
+
+
+# ── v2: 多项目端点 ────────────────────────────────────────────────────
+
+def test_get_project_pure_does_not_change_persisted_active(use_mgr, store, mgr):
+    data, status = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    mgr.add_project(wid, "p2")
+    mgr.set_active_project(wid, "p2")
+    before = store.get_workspace(wid)["active_project_id"]
+    # 纯 GET 查看 p1，不应改持久化 active
+    _call("GET", f"{wid}/projects/p1")
+    assert store.get_workspace(wid)["active_project_id"] == before
+
+
+def test_get_project_non_member_404(use_mgr):
+    data, status = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    data, status = _call("GET", f"{wid}/projects/ghost")
+    assert status == 404
+
+
+def test_post_add_project(use_mgr):
+    data, status = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    data, status = _call("POST", f"{wid}/projects", body={"project_id": "p2"})
+    assert status == 200
+    assert {p["project_id"] for p in data["data"]["projects"]} >= {"p1", "p2"}
+
+
+def test_post_add_duplicate_409(use_mgr):
+    data, status = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    data, status = _call("POST", f"{wid}/projects", body={"project_id": "p1"})
+    assert status == 409
+    assert data["error"] == "project_already_member"
+
+
+def test_post_add_missing_id_400(use_mgr):
+    data, status = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    data, status = _call("POST", f"{wid}/projects", body={})
+    assert status == 400
+
+
+def test_put_active_project(use_mgr):
+    data, status = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    _call("POST", f"{wid}/projects", body={"project_id": "p2"})
+    data, status = _call("PUT", f"{wid}/active-project", body={"project_id": "p2"})
+    assert status == 200
+    assert data["data"]["active_project_id"] == "p2"
+
+
+def test_put_active_non_member_404(use_mgr):
+    data, status = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    data, status = _call("PUT", f"{wid}/active-project", body={"project_id": "ghost"})
+    assert status == 404
+
+
+def test_delete_project(use_mgr):
+    data, status = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    _call("POST", f"{wid}/projects", body={"project_id": "p2"})
+    data, status = _call("DELETE", f"{wid}/projects/p2")
+    assert status == 200
+    assert {p["project_id"] for p in data["data"]["projects"]} == {"p1"}
+
+
+def test_memory_endpoints(use_mgr):
+    data, status = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    # 写一条项目记忆
+    data, status = _call("POST", f"{wid}/memory",
+                         body={"scope": "project", "project_id": "p1", "content": "x"})
+    assert status == 200
+    # 拉取分区
+    data, status = _call("GET", f"{wid}/memory", query={"project_id": ["p1"]})
+    assert status == 200
+    assert any(f["content"] == "x" for f in data["data"]["project"])
+    # 共享到 workspace
+    fid = data["data"]["project"][0]["id"]
+    data, status = _call("POST", f"{wid}/memory/share",
+                         body={"project_id": "p1", "fact_id": fid})
+    assert status == 200
+    data, status = _call("GET", f"{wid}/memory", query={"project_id": ["p1"]})
+    assert any(f["content"] == "x" for f in data["data"]["shared"])
