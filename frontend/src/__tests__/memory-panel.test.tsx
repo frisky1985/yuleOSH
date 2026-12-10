@@ -40,8 +40,24 @@ describe("MemoryPanel", () => {
     );
     expect(screen.getByTestId("fact-project-1")).toHaveTextContent("项目决策A");
     expect(screen.getByTestId("fact-shared-2")).toHaveTextContent("共享规范B");
+    expect(screen.getByTestId("fact-source-1")).toHaveTextContent("本项目");
+    expect(screen.getByTestId("fact-source-2")).toHaveTextContent("工作区共享");
     fireEvent.click(screen.getByTestId("share-1"));
     expect(onShare).toHaveBeenCalledWith(1);
+  });
+
+  it("来源分区：非 project/ws bank 标注为未标注", () => {
+    render(
+      <MemoryPanel
+        project={[fact({ id: 3, content: "历史记忆C", bankId: "default" })]}
+        shared={[]}
+        loading={false}
+        error={null}
+        onAdd={jest.fn()}
+        onShare={jest.fn()}
+      />,
+    );
+    expect(screen.getByTestId("fact-source-3")).toHaveTextContent("未标注");
   });
 
   it("提交添加：默认 scope=project，带 category", () => {

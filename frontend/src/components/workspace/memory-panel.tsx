@@ -8,6 +8,17 @@ import { Database, Share2, Plus, Sparkles, Loader2 } from "lucide-react";
 
 import type { MemoryFact, MemoryScope, AddMemoryInput } from "@/lib/use-workspace-memory";
 
+/** 按 bankId 标注记忆来源（v3）：project:* → 本项目，ws:* → 工作区共享。 */
+function sourceBadge(bankId: string): { label: string; className: string } {
+  if (bankId.startsWith("project:")) {
+    return { label: "本项目", className: "border-[#722ed1]/30 bg-[#722ed1]/10 text-[#a78bfa]" };
+  }
+  if (bankId.startsWith("ws:")) {
+    return { label: "工作区共享", className: "border-[#34d399]/30 bg-[#34d399]/10 text-[#34d399]" };
+  }
+  return { label: "未标注", className: "border-[#1e293b] bg-[#0a0e17] text-[#64748b]" };
+}
+
 export interface MemoryPanelProps {
   project: MemoryFact[];
   shared: MemoryFact[];
@@ -119,8 +130,16 @@ export function MemoryPanel({ project, shared, loading, error, onAdd, onShare }:
                 >
                   <div className="min-w-0">
                     <div className="text-xs text-[#e2e8f0]">{f.content}</div>
-                    <div className="mt-0.5 text-[10px] text-[#475569]">
-                      {f.category} · 可信度 {f.trust.toFixed(2)}
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#475569]">
+                      <span
+                        data-testid={`fact-source-${f.id}`}
+                        className={`rounded border px-1 py-px ${sourceBadge(f.bankId).className}`}
+                      >
+                        {sourceBadge(f.bankId).label}
+                      </span>
+                      <span>
+                        {f.category} · 可信度 {f.trust.toFixed(2)}
+                      </span>
                     </div>
                   </div>
                   <button
@@ -157,8 +176,16 @@ export function MemoryPanel({ project, shared, loading, error, onAdd, onShare }:
                   className="rounded-md border border-[#1e293b] bg-[#0a0e17]/40 px-2.5 py-2"
                 >
                   <div className="text-xs text-[#e2e8f0]">{f.content}</div>
-                  <div className="mt-0.5 text-[10px] text-[#475569]">
-                    {f.category} · 可信度 {f.trust.toFixed(2)}
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#475569]">
+                    <span
+                      data-testid={`fact-source-${f.id}`}
+                      className={`rounded border px-1 py-px ${sourceBadge(f.bankId).className}`}
+                    >
+                      {sourceBadge(f.bankId).label}
+                    </span>
+                    <span>
+                      {f.category} · 可信度 {f.trust.toFixed(2)}
+                    </span>
                   </div>
                 </div>
               ))
