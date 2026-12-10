@@ -194,3 +194,74 @@ describe("useWorkspace hook", () => {
     expect(result.current.state.loading).toBe(false);
   });
 });
+
+describe("useWorkspace v2 actions", () => {
+  beforeEach(() => {
+    apiMock.mockReset();
+    feedMock.mockReset();
+  });
+
+  function snapWithActive(pid: string) {
+    const s = baseSnapshot();
+    s.active_project_id = pid;
+    s.active_run = { ...s.active_run!, run_id: pid === "p2" ? "r2" : "r1" };
+    if (pid === "p2") {
+      s.projects = [
+        { project_id: "p1", role: "primary", joined_at: "2026-01-01T00:00:00", project_name: null },
+        { project_id: "p2", role: "member", joined_at: "2026-01-01T00:00:00", project_name: null },
+      ];
+    }
+    return s;
+  }
+
+  it("selectProject 调 PUT 并替换 state", async () => {
+    apiMock.mockResolvedValueOnce(baseSnapshot());
+    apiMock.mockResolvedValueOnce(snapWithActive("p2"));
+    const { result } = renderHook(() => useWorkspace("p1"));
+    await waitFor(() => expect(result.current.state.loading).toBe(false));
+    await act(async () => { await result.current.selectProject("p2"); });
+    const [url, opts] = apiMock.mock.calls[1];
+    expect(url).toBe("/api/v1/workspaces/7/active-project");
+    expect(opts).toEqual(expect.objectContaining({ method: "PUT" }));
+    expect(JSON.parse(opts.body as string)).toEqual({ project_id: "p2" });
+    expect(result.current.state.activeProjectId).toBe("p2");
+  });
+
+  it("removeProject 调 DELETE", async () => {
+    apiMock.mockResolvedValueOnce(baseSnapshot());
+    apiMock.mockResolvedValueOnce(snapWithActive("p1"));
+    const { result } = renderHook(() => useWorkspace("p1"));
+    await waitFor(() => expect(result.current.state.loading).toBe(false));
+    await act(async () => { await result.current.removeProject("p2"); });
+    const [url, opts] = apiMock.mock.calls[1];
+    expect(url).toBe("/api/v1/workspaces/7/projects/p2");
+    expect(opts.method).toBe("DELETE");
+  });
+
+  it("addProject 调 POST，失败时置 error", async () => {
+    apiMock.mockResolvedValueOnce(baseSnapshot());
+    apiMock.mockRejectedValueOnce(new Error("project_already_member"));
+    const { result } = renderHook(() => useWorkspace("p1"));
+    await waitFor(() => expect(result.current.state.loading).toBe(false));
+    await act(async () => { await result.current.addProject("p1"); });
+    const [url, opts] = apiMock.mock.calls[1];
+    expect(url).toBe("/api/v1/workspaces/7/projects");
+    expect(opts.method).toBe("POST");
+    expect(result.current.state.error).toBe("project_already_member");
+  });
+
+  it("viewProject 纯 GET：顶层切到 viewed，但 workspace.activeProjectId（持久化）不变", async () => {
+    const viewed = snapWithActive("p2");
+    viewed.workspace.active_project_id = "p1"; // 后端：持久化仍 p1，顶层 viewed p2
+    apiMock.mockResolvedValueOnce(baseSnapshot());
+    apiMock.mockResolvedValueOnce(viewed);
+    const { result } = renderHook(() => useWorkspace("p1"));
+    await waitFor(() => expect(result.current.state.loading).toBe(false));
+    await act(async () => { await result.current.viewProject("p2"); });
+    const [url, opts] = apiMock.mock.calls[1];
+    expect(url).toBe("/api/v1/workspaces/7/projects/p2");
+    expect(opts.method).toBe("GET");
+    expect(result.current.state.activeProjectId).toBe("p2");
+    expect(result.current.state.workspace?.activeProjectId).toBe("p1");
+  });
+});
