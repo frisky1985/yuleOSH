@@ -5,11 +5,13 @@
 import Link from "next/link";
 import { Play, RefreshCw, Wifi, WifiOff, Loader2, AlertCircle, Users } from "lucide-react";
 
-import { useWorkspace } from "@/lib/use-workspace";
+import { useWorkspace, type UseWorkspaceResult } from "@/lib/use-workspace";
 import { AgentColumn } from "@/components/workspace/agent-column";
 
 export interface WorkspaceKanbanProps {
   projectId: string;
+  /** 可选：页面层共享的 useWorkspace 实例（多组件共用单一状态源）。不传则自建。 */
+  workspaceApi?: UseWorkspaceResult;
 }
 
 function ConnectionBanner({ connection }: { connection: string }) {
@@ -34,8 +36,10 @@ function ConnectionBanner({ connection }: { connection: string }) {
   );
 }
 
-export function WorkspaceKanban({ projectId }: WorkspaceKanbanProps) {
-  const { state, refresh } = useWorkspace(projectId);
+export function WorkspaceKanban({ projectId, workspaceApi }: WorkspaceKanbanProps) {
+  // 页面层共享实例优先；未传时自建（保持 v1 独立可用）。
+  const internal = useWorkspace(projectId);
+  const { state, refresh } = workspaceApi ?? internal;
   const { workspace, columns, activeRun, connection, loading, error } = state;
   const hasRun = Boolean(activeRun);
 
