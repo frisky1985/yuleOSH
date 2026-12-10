@@ -179,12 +179,20 @@ def _track_memory_usage(prompt: str, step_key: str) -> None:
 
 
 def _assemble_memory(prompt: str, config: PipelineKnowledgeConfig,
-                     step_key: str = "") -> str:
-    """Project memory section (non-fatal)."""
+                     step_key: str = "",
+                     bank_ids: list[str] | None = None) -> str:
+    """Project memory section (non-fatal).
+
+    ``bank_ids`` (v3) scopes recall to the project's own bank plus its
+    workspace shared bank; ``None`` keeps the legacy cross-bank recall.
+    """
     try:
         from yuleosh.memory.llm_context import assemble_memory_context
 
-        ctx = assemble_memory_context(query=prompt, max_chars=config.memory_max_chars)
+        ctx = assemble_memory_context(
+            query=prompt, max_chars=config.memory_max_chars,
+            bank_ids=bank_ids,
+        )
         if not ctx:
             return ""
         if step_key:
@@ -338,7 +346,20 @@ def assemble_pipeline_knowledge(
     if config.inject_skills:
         sections.append(_assemble_skills(step_key, config, prompt))
     if config.inject_memory:
-        sections.append(_assemble_memory(prompt, config, step_key=step_key))
+        bank_ids = None
+        if project_dir is not None:
+            try:
+                from yuleosh.memory.project_scope import (
+                    resolve_bank_ids_for_dir,
+                )
+
+                bank_ids = resolve_bank_ids_for_dir(project_dir)
+            except Exception as e:  # noqa: BLE001 — 隔离解析失败即回退
+                log.warning(
+                    "Project memory scope resolution failed (non-fatal): %s", e
+                )
+        sections.append(_assemble_memory(prompt, config, step_key=step_key,
+                                         bank_ids=bank_ids))
     if config.inject_rag:
         sections.append(_assemble_rag(prompt, config, rag_engine=rag_engine))
     if project_dir is not None:
