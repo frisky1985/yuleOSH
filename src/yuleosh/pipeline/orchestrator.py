@@ -879,6 +879,18 @@ def run_pipeline(spec_path: str, name: Optional[str] = None, llm_client: Optiona
         except Exception as _p0_err:  # noqa: BLE001 — 检查失败不阻断收尾
             log.warning("P0 gate check failed (non-fatal): %s", _p0_err)
 
+        # v3: 成功收尾时把 run 摘要写回项目记忆（默认关闭；
+        # 开关见 YULEOSH_MEMORY_PIPELINE_WRITEBACK）。写回失败不阻断收尾。
+        if session.status == "completed":
+            try:
+                from yuleosh.memory.pipeline_writeback import (
+                    writeback_run_summary,
+                )
+
+                writeback_run_summary(session)
+            except Exception as _wb_err:  # noqa: BLE001 — 写回不得阻断收尾
+                log.warning("memory pipeline writeback skipped: %s", _wb_err)
+
         # T5 / SYS-REQ-005: 权威追溯产物默认落盘 (详见 _emit_traceability_artifacts)。
         # P3: 追溯完整率同时纳入质量门（classify_run_outcome 的 traceability 参数）。
         _trace_result = _emit_traceability_artifacts(session)
