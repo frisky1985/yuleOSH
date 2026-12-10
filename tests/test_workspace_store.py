@@ -18,6 +18,7 @@ WORKSPACE_METHODS = [
     "get_workspace_by_project",
     "list_workspace_projects",
     "add_project_to_workspace",
+    "remove_project_from_workspace",
     "set_active_project",
     "set_workspace_status",
     "get_latest_pipeline_run_for_project",
@@ -239,3 +240,22 @@ def test_finish_pipeline_run_preserves_project_id(store):
     assert got is not None
     assert got["status"] == "completed"
     assert got["project_id"] == str(5)
+
+
+# ── v2: remove_project_from_workspace + 专属 memory_bank_id ───────────
+
+def test_remove_project_from_workspace_returns_true_when_member(store):
+    ws = store.ensure_workspace_for_project("p1")
+    store.add_project_to_workspace(ws["id"], "p2", role="member")
+    assert store.remove_project_from_workspace(ws["id"], "p2") is True
+    assert [p["project_id"] for p in store.list_workspace_projects(ws["id"])] == ["p1"]
+
+
+def test_remove_project_from_workspace_returns_false_when_not_member(store):
+    ws = store.ensure_workspace_for_project("p1")
+    assert store.remove_project_from_workspace(ws["id"], "nope") is False
+
+
+def test_ensure_workspace_sets_dedicated_memory_bank_id(store):
+    ws = store.ensure_workspace_for_project("p1")
+    assert ws["memory_bank_id"] == f"ws:{ws['id']}"
