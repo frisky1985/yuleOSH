@@ -27,9 +27,11 @@ export interface MemoryPanelProps {
   onAdd: (input: AddMemoryInput) => void;
   onShare: (factId: number) => void;
   onArchive: (factId: number) => void;
+  /** v4：错误态「重试」（通常接 memory.refresh） */
+  onRetry: () => void;
 }
 
-export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, onArchive }: MemoryPanelProps) {
+export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, onArchive, onRetry }: MemoryPanelProps) {
   const [content, setContent] = useState("");
   const [scope, setScope] = useState<MemoryScope>("project");
   const [category, setCategory] = useState("");
@@ -98,9 +100,17 @@ export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, o
       {error && (
         <div
           data-testid="memory-error"
-          className="rounded-md border border-[#ef4444]/30 bg-[#ef4444]/10 px-3 py-1.5 text-xs text-[#fecaca]"
+          className="flex items-center justify-between gap-2 rounded-md border border-[#ef4444]/30 bg-[#ef4444]/10 px-3 py-1.5 text-xs text-[#fecaca]"
         >
-          {error}
+          <span className="min-w-0">{error}</span>
+          <button
+            type="button"
+            data-testid="memory-retry-btn"
+            onClick={onRetry}
+            className="shrink-0 rounded border border-[#ef4444]/40 px-2 py-0.5 text-[11px] transition-colors hover:bg-[#ef4444]/20"
+          >
+            重试
+          </button>
         </div>
       )}
 

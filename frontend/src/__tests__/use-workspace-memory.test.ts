@@ -73,6 +73,16 @@ describe("useWorkspaceMemory", () => {
     expect(result.current.loading).toBe(false);
   });
 
+  it("v4：502/非 JSON 网关错误映射为友好提示", async () => {
+    apiMock.mockRejectedValueOnce(
+      new Error("Non-JSON response (502): <!DOCTYPE html><title>Service Unavailable</title>"),
+    );
+    const { result } = renderHook(() => useWorkspaceMemory(7, "p1"));
+    await waitFor(() =>
+      expect(result.current.error).toBe("后端服务暂不可用，请确认服务已启动后点击重试"),
+    );
+  });
+
   it("addMemory POST 后刷新，body 仅含显式字段", async () => {
     apiMock.mockResolvedValueOnce({ project: [], shared: [] });
     apiMock.mockResolvedValueOnce(fact({ id: 9 })); // POST 回包

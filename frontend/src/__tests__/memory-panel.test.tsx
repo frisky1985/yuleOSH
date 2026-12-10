@@ -34,6 +34,7 @@ function renderPanel(props: Partial<MemoryPanelProps> = {}): MemoryPanelProps {
     onAdd: jest.fn(),
     onShare: jest.fn(),
     onArchive: jest.fn(),
+    onRetry: jest.fn(),
     ...props,
   };
   render(<MemoryPanel {...all} />);
@@ -90,7 +91,15 @@ describe("MemoryPanel", () => {
     expect(screen.getByTestId("shared-empty")).toHaveTextContent("暂无共享记忆");
   });
 
-  it("展示 error", () => {
+  it("展示 error，可点击重试", () => {
+    const onRetry = jest.fn();
+    renderPanel({ error: "后端服务暂不可用，请确认服务已启动后点击重试", onRetry });
+    expect(screen.getByTestId("memory-error")).toHaveTextContent("后端服务暂不可用");
+    fireEvent.click(screen.getByTestId("memory-retry-btn"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("业务错误原文透传展示", () => {
     renderPanel({ error: "boom" });
     expect(screen.getByTestId("memory-error")).toHaveTextContent("boom");
   });

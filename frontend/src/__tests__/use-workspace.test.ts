@@ -193,6 +193,14 @@ describe("useWorkspace hook", () => {
     await waitFor(() => expect(result.current.state.error).toBe("boom"));
     expect(result.current.state.loading).toBe(false);
   });
+
+  it("v4：看板首屏 502/非 JSON 映射为友好提示", async () => {
+    apiMock.mockRejectedValue(new Error("Non-JSON response (502): <!DOCTYPE html>"));
+    const { result } = renderHook(() => useWorkspace("p1"));
+    await waitFor(() =>
+      expect(result.current.state.error).toBe("后端服务暂不可用，请确认服务已启动后点击重试"),
+    );
+  });
 });
 
 describe("useWorkspace v2 actions", () => {
