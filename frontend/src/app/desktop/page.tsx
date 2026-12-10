@@ -1118,16 +1118,23 @@ export default function DesktopWorkspacePage() {
                 )}
               </button>
             ))}
-            {activeId && (
-              <button
-                type="button"
-                onClick={() => router.push(`/desktop/workspace/?projectId=${activeId}`)}
-                title="多智能体协同工作空间"
-                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#a78bfa] transition-colors hover:bg-[#1e293b]/60 hover:text-white"
-              >
-                <Users className="h-3 w-3" /> 协作空间
-              </button>
-            )}
+            {/* v4：入口常驻。无当前工程时禁用并给出引导，而不是整个入口消失。 */}
+            <button
+              type="button"
+              data-testid="workspace-entry"
+              disabled={!activeId}
+              onClick={() => {
+                if (activeId) router.push(`/desktop/workspace/?projectId=${activeId}`);
+              }}
+              title={activeId ? "多智能体协同工作空间" : "先在顶部选择或新建工程，再进入协作空间"}
+              className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[11px] transition-colors ${
+                activeId
+                  ? "text-[#a78bfa] hover:bg-[#1e293b]/60 hover:text-white"
+                  : "cursor-not-allowed text-[#475569]"
+              }`}
+            >
+              <Users className="h-3 w-3" /> 协作空间
+            </button>
           </div>
 
           <div className={sidebarTab === "files" ? "contents" : "hidden"}>

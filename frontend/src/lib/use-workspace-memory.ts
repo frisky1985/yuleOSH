@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { apiFetch } from "@/lib/api-fetch";
+import { friendlyApiError } from "@/lib/api-error-text";
 
 // ── 类型 ──────────────────────────────────────────────────────────────
 
@@ -96,7 +97,8 @@ function normalizeFact(f: BackendFact): MemoryFact {
 }
 
 function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  // v4：502/非 JSON 等网关层错误统一映射为友好提示
+  return friendlyApiError(err);
 }
 
 // ── Hook ──────────────────────────────────────────────────────────────

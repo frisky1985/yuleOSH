@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { apiFetch } from "@/lib/api-fetch";
+import { friendlyApiError } from "@/lib/api-error-text";
 import { useRealtimeFeed, type RealtimeFrame } from "@/lib/use-realtime-feed";
 
 // ── 类型 ──────────────────────────────────────────────────────────────
@@ -411,7 +412,8 @@ export function useWorkspace(projectId: string | null | undefined): UseWorkspace
       setState((s) => ({
         ...s,
         loading: false,
-        error: err instanceof Error ? err.message : String(err),
+        // v4：502/非 JSON 等网关层错误映射为友好提示（看板「加载失败」）
+        error: friendlyApiError(err),
       }));
     }
   }, [projectId]);
