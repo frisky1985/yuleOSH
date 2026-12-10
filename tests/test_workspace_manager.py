@@ -29,6 +29,19 @@ def mgr(store):
     return WorkspaceManager(store=store)
 
 
+@pytest.fixture()
+def mem_store(tmp_path):
+    from yuleosh.memory.store import MemoryStore
+    m = MemoryStore(db_path=str(tmp_path / "mem.db"))
+    yield m
+    m.close()
+
+
+@pytest.fixture()
+def mgr_with_mem(store, mem_store):
+    return WorkspaceManager(store=store, memory_store=mem_store)
+
+
 def _insert_run(store, run_id, project_id, run_status, steps,
                 started_at="2026-01-01T00:00:00", finished_at=None):
     snapshot = json.dumps({"pipeline_name": "p", "status": run_status, "steps": steps})
@@ -259,3 +272,35 @@ def test_get_snapshot_pure_override_does_not_persist(mgr, store):
     assert snap["workspace"]["active_project_id"] == "p1"
     # 非成员覆盖 → None
     assert mgr.get_snapshot(ws["id"], project_id="ghost") is None
+
+
+# ── v2: 分层记忆 ──────────────────────────────────────────────────────
+
+def test_memory_partitions_project_and_shared(mgr_with_mem):
+    mgr = mgr_with_mem
+    ws = mgr.get_or_create_for_project("p1")
+    f = mgr.add_memory(ws["id"], "p1", "project", "项目专属决策")
+    g = mgr.share_fact(ws["id"], "p1", f["id"])
+    data = mgr.get_memory(ws["id"], "p1")
+    contents_p = {x["content"] for x in data["project"]}
+    contents_s = {x["content"] for x in data["shared"]}
+    assert "项目专属决策" in contents_p
+    assert "项目专属决策" in contents_s          # 共享后出现在 shared
+    assert g["source"].startswith("shared:project:p1#")
+    assert g["bank_id"] == f"ws:{ws['id']}"
+
+
+def test_add_memory_shared_scope_writes_ws_bank(mgr_with_mem):
+    mgr = mgr_with_mem
+    ws = mgr.get_or_create_for_project("p1")
+    mgr.add_memory(ws["id"], "p1", "shared", "全员术语")
+    data = mgr.get_memory(ws["id"], "p1")
+    assert any(x["content"] == "全员术语" for x in data["shared"])
+
+
+def test_get_memory_non_member_raises(mgr_with_mem):
+    from yuleosh.workspace.manager import WorkspaceError
+    mgr = mgr_with_mem
+    ws = mgr.get_or_create_for_project("p1")
+    with pytest.raises(WorkspaceError):
+        mgr.get_memory(ws["id"], "ghost")
