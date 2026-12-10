@@ -13,7 +13,7 @@
  * 看板、未来群聊/画布都只读这一个 state；任何视图不得自建 SSE 或自维护 step 状态
  * （防多处管状态 → 切换冲突）。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { apiFetch } from "@/lib/api-fetch";
 import { useRealtimeFeed, type RealtimeFrame } from "@/lib/use-realtime-feed";
@@ -380,10 +380,23 @@ export function applyWorkspaceFrame(state: WorkspaceState, frame: RealtimeFrame)
 export interface UseWorkspaceResult {
   state: WorkspaceState;
   refresh: () => Promise<void>;
+  /** 切换当前活动项目（持久化 active_project_id）：PUT active-project */
+  selectProject: (projectId: string) => Promise<void>;
+  /** 纯查看某项目快照（不改持久化 active）：GET projects/{pid} */
+  viewProject: (projectId: string) => Promise<void>;
+  /** 把已有 project 加入本 workspace：POST projects；重复加入由后端 409 */
+  addProject: (projectId: string, name?: string) => Promise<void>;
+  /** 从本 workspace 移除项目：DELETE projects/{pid} */
+  removeProject: (projectId: string) => Promise<void>;
 }
 
 export function useWorkspace(projectId: string | null | undefined): UseWorkspaceResult {
   const [state, setState] = useState<WorkspaceState>(emptyState);
+  // 追踪最新 state，供 actions 读取 workspace.id（避免闭包陈旧 wid）
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const load = useCallback(async () => {
     if (!projectId) {
@@ -425,5 +438,84 @@ export function useWorkspace(projectId: string | null | undefined): UseWorkspace
     onDisconnect,
   });
 
-  return { state, refresh: load };
+  // ── v2 actions ────────────────────────────────────────────────────────
+  // 成功路径统一用后端返回快照经 snapshotToState 整体替换 state；
+  // 失败路径只写 error（不崩、不改现有 state）。
+  const fail = useCallback((msg: string) => {
+    setState((s) => ({ ...s, error: msg }));
+  }, []);
+  const replace = useCallback((snap: BackendSnapshot) => {
+    setState((s) => snapshotToState(snap, { ...s, loading: false }));
+  }, []);
+  const workspaceId = () => stateRef.current.workspace?.id ?? null;
+
+  const selectProject = useCallback(
+    async (projectId: string) => {
+      const id = workspaceId();
+      if (id == null) return fail("工作区未加载");
+      try {
+        const snap = await apiFetch<BackendSnapshot>(`/api/v1/workspaces/${id}/active-project`, {
+          method: "PUT",
+          body: JSON.stringify({ project_id: projectId }),
+        });
+        replace(snap);
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [fail, replace],
+  );
+
+  const viewProject = useCallback(
+    async (projectId: string) => {
+      const id = workspaceId();
+      if (id == null) return fail("工作区未加载");
+      try {
+        const snap = await apiFetch<BackendSnapshot>(`/api/v1/workspaces/${id}/projects/${projectId}`, {
+          method: "GET",
+        });
+        replace(snap);
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [fail, replace],
+  );
+
+  const addProject = useCallback(
+    async (projectId: string, name?: string) => {
+      const id = workspaceId();
+      if (id == null) return fail("工作区未加载");
+      try {
+        const body: Record<string, unknown> = { project_id: projectId };
+        if (name) body.name = name;
+        const snap = await apiFetch<BackendSnapshot>(`/api/v1/workspaces/${id}/projects`, {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+        replace(snap);
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [fail, replace],
+  );
+
+  const removeProject = useCallback(
+    async (projectId: string) => {
+      const id = workspaceId();
+      if (id == null) return fail("工作区未加载");
+      try {
+        const snap = await apiFetch<BackendSnapshot>(`/api/v1/workspaces/${id}/projects/${projectId}`, {
+          method: "DELETE",
+        });
+        replace(snap);
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [fail, replace],
+  );
+
+  return { state, refresh: load, selectProject, viewProject, addProject, removeProject };
 }
