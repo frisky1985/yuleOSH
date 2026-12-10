@@ -14,6 +14,8 @@ import logging
 
 from yuleosh.store import Store
 from yuleosh.agent_registry import AGENT_ROLES, resolve_agent_for_step
+from yuleosh.memory.store import MemoryStore
+from yuleosh.memory.banks import BankManager
 
 log = logging.getLogger("yuleosh.workspace")
 
@@ -38,14 +40,18 @@ _RUN_TO_WS = {"running": "running", "failed": "failed",
 
 
 class WorkspaceManager:
-    def __init__(self, store=None):
+    def __init__(self, store=None, memory_store=None):
         self.store = store if store is not None else Store()
+        self.memory = memory_store if memory_store is not None else MemoryStore()
+        self.banks = BankManager(self.memory)
 
     # ── 写入/绑定 ────────────────────────────────────────────────────
 
     def get_or_create_for_project(self, project_id: int, name: str | None = None) -> dict:
         """幂等：project 首次访问隐式建 workspace 并绑定 role=primary（b1）。"""
-        return self.store.ensure_workspace_for_project(project_id, name)
+        ws = self.store.ensure_workspace_for_project(project_id, name)
+        self._ensure_bank(f"ws:{ws['id']}", ws.get("name"))
+        return ws
 
     # ── v2: 多项目成员管理 ───────────────────────────────────────────
 
@@ -57,9 +63,19 @@ class WorkspaceManager:
         if not any(p["project_id"] == pid for p in self._members(workspace_id)):
             raise WorkspaceError("project_not_in_workspace", status=404)
 
+    def _ensure_bank(self, bank_id: str, name: str | None = None) -> None:
+        """幂等建 bank 行；失败非致命（看板不受影响）。"""
+        try:
+            self.banks.ensure(bank_id, name or bank_id)
+        except Exception as e:  # noqa: BLE001
+            log.warning("ensure bank %s failed (non-fatal): %s", bank_id, e)
+
     def _ensure_project_bank(self, project_id: str) -> None:
-        """v2 桩：Task 3 接入记忆子系统后填实（幂等建 project bank 行）。"""
-        return None
+        self._ensure_bank(f"project:{project_id}", f"项目 {project_id} 记忆")
+
+    def _ws_bank(self, workspace_id: int) -> str:
+        ws = self.store.get_workspace(workspace_id) or {}
+        return ws.get("memory_bank_id") or f"ws:{workspace_id}"
 
     def add_project(self, workspace_id: int, project_id,
                     name: str | None = None) -> dict:
@@ -96,6 +112,63 @@ class WorkspaceManager:
         self._require_member(workspace_id, pid)
         self.store.set_active_project(workspace_id, pid)
         return self.get_snapshot(workspace_id)
+
+    # ── v2: 分层记忆（项目记忆 + workspace 共享记忆） ─────────────────
+
+    def get_memory(self, workspace_id: int, project_id) -> dict:
+        pid = str(project_id)
+        self._require_member(workspace_id, pid)
+        ws_bank = self._ws_bank(workspace_id)
+        try:
+            project = self.memory.list_facts(bank_id=f"project:{pid}", limit=50)
+        except Exception as e:  # noqa: BLE001
+            log.warning("project memory read failed (non-fatal): %s", e)
+            project = []
+        try:
+            shared = self.memory.list_facts(bank_id=ws_bank, limit=50)
+        except Exception as e:  # noqa: BLE001
+            log.warning("shared memory read failed (non-fatal): %s", e)
+            shared = []
+        return {"project": project, "shared": shared}
+
+    def add_memory(self, workspace_id: int, project_id, scope: str,
+                   content: str, entity: str = "", category: str = "general",
+                   tags: str = "") -> dict:
+        if scope not in ("project", "shared"):
+            raise WorkspaceError("invalid_scope", status=400)
+        if not content or not str(content).strip():
+            raise WorkspaceError("empty_content", status=400)
+        pid = str(project_id)
+        if scope == "project":
+            self._require_member(workspace_id, pid)
+            bank = f"project:{pid}"
+        else:
+            # shared：只要 workspace 存在即可（不强制 pid 成员，便于跨项目写共享）
+            if self.store.get_workspace(workspace_id) is None:
+                raise WorkspaceError("workspace_not_found", status=404)
+            bank = self._ws_bank(workspace_id)
+        self._ensure_bank(bank)
+        return self.memory.remember(
+            str(content).strip(), entity=entity, category=category,
+            tags=tags, bank_id=bank, source="workspace-ui",
+        )
+
+    def share_fact(self, workspace_id: int, project_id, fact_id: int) -> dict:
+        pid = str(project_id)
+        self._require_member(workspace_id, pid)
+        fact = self.memory.get_fact(int(fact_id))
+        if fact is None:
+            raise WorkspaceError("fact_not_found", status=404)
+        ws_bank = self._ws_bank(workspace_id)
+        self._ensure_bank(ws_bank)
+        return self.memory.remember(
+            fact.get("content", ""),
+            entity=fact.get("entity", ""),
+            category=fact.get("category", "general"),
+            tags=fact.get("tags", ""),
+            bank_id=ws_bank,
+            source=f"shared:project:{pid}#{fact_id}",
+        )
 
     # ── 快照（看板首屏 + 轮询兜底） ──────────────────────────────────
 
