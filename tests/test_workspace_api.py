@@ -174,3 +174,44 @@ def test_memory_endpoints(use_mgr):
     assert status == 200
     data, status = _call("GET", f"{wid}/memory", query={"project_id": ["p1"]})
     assert any(f["content"] == "x" for f in data["data"]["shared"])
+
+
+def test_memory_archive(use_mgr):
+    data, _ = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    data, _ = _call("POST", f"{wid}/memory",
+                    body={"scope": "project", "project_id": "p1", "content": "x"})
+    fid = data["data"]["id"]
+
+    data, status = _call("DELETE", f"{wid}/memory/{fid}",
+                         query={"project_id": ["p1"]})
+    assert status == 200
+    assert data["data"]["status"] == "archived"
+
+    # 归档后不再出现在面板分区（list_facts 默认排除 archived）
+    data, _ = _call("GET", f"{wid}/memory", query={"project_id": ["p1"]})
+    assert all(f["id"] != fid for f in data["data"]["project"])
+
+    # 重复归档 → 409（可恢复语义，不是删除）
+    _, status = _call("DELETE", f"{wid}/memory/{fid}",
+                      query={"project_id": ["p1"]})
+    assert status == 409
+
+
+def test_memory_archive_rejects_foreign_bank(use_mgr, mem_store):
+    data, _ = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    other = mem_store.remember("其它项目的事实", bank_id="project:other")
+
+    _, status = _call("DELETE", f"{wid}/memory/{other['id']}",
+                      query={"project_id": ["p1"]})
+    assert status == 403
+    # 越权归档不得生效
+    assert mem_store.get_fact(other["id"])["status"] == "active"
+
+
+def test_memory_archive_requires_project_id(use_mgr):
+    data, _ = _call("GET", "by-project/p1")
+    wid = data["data"]["workspace"]["id"]
+    _, status = _call("DELETE", f"{wid}/memory/1")
+    assert status == 400

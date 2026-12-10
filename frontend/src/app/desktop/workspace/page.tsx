@@ -47,6 +47,7 @@ function WorkspaceContent() {
         error={memory.error}
         onAdd={(input) => void memory.addMemory(input)}
         onShare={(id) => void memory.shareFact(id)}
+        onArchive={(id) => void memory.archiveFact(id)}
       />
     </div>
   );

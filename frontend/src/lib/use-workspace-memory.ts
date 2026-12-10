@@ -48,6 +48,7 @@ export interface UseWorkspaceMemoryResult {
   refresh: () => Promise<void>;
   addMemory: (input: AddMemoryInput) => Promise<void>;
   shareFact: (factId: number) => Promise<void>;
+  archiveFact: (factId: number) => Promise<void>;
 }
 
 // 后端 snake_case fact（dict(row) 全集，这里只取 UI 用到的字段）
@@ -175,6 +176,26 @@ export function useWorkspaceMemory(
     [workspaceId, projectId, load],
   );
 
+  // v4：归档一条记忆（后端 DELETE，归档后不再参与召回；成功后 refresh）
+  const archiveFact = useCallback(
+    async (factId: number) => {
+      if (workspaceId == null || !projectId) {
+        setState((s) => ({ ...s, error: "工作区未加载" }));
+        return;
+      }
+      try {
+        await apiFetch<BackendFact>(
+          `/api/v1/workspaces/${workspaceId}/memory/${factId}?project_id=${encodeURIComponent(projectId)}`,
+          { method: "DELETE" },
+        );
+        await load();
+      } catch (err) {
+        setState((s) => ({ ...s, error: errMsg(err) }));
+      }
+    },
+    [workspaceId, projectId, load],
+  );
+
   return {
     project: state.project,
     shared: state.shared,
@@ -183,5 +204,6 @@ export function useWorkspaceMemory(
     refresh: load,
     addMemory,
     shareFact,
+    archiveFact,
   };
 }

@@ -1,12 +1,12 @@
 /**
- * MemoryPanel 渲染测试（v2）：
- *  - 两区展示：本项目记忆 + 共享到工作区；项目记忆可点「共享」→ onShare(id)
- *  - 添加表单：scope 选择 + content + 可选 category → onAdd(input)
- *  - 空内容禁用提交；分区空态；error 展示
+ * MemoryPanel 渲染测试：
+ *  - v2 两区展示 + 添加表单 + 空态 + error
+ *  - v3 来源徽标（本项目 / 工作区共享 / 未标注）
+ *  - v4 搜索过滤、分类筛选、归档回调、无匹配空态
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 
-import { MemoryPanel } from "@/components/workspace/memory-panel";
+import { MemoryPanel, type MemoryPanelProps } from "@/components/workspace/memory-panel";
 import type { MemoryFact } from "@/lib/use-workspace-memory";
 
 function fact(overrides: Partial<MemoryFact> = {}): MemoryFact {
@@ -25,19 +25,29 @@ function fact(overrides: Partial<MemoryFact> = {}): MemoryFact {
   };
 }
 
+function renderPanel(props: Partial<MemoryPanelProps> = {}): MemoryPanelProps {
+  const all: MemoryPanelProps = {
+    project: [],
+    shared: [],
+    loading: false,
+    error: null,
+    onAdd: jest.fn(),
+    onShare: jest.fn(),
+    onArchive: jest.fn(),
+    ...props,
+  };
+  render(<MemoryPanel {...all} />);
+  return all;
+}
+
 describe("MemoryPanel", () => {
   it("渲染两区记忆，项目记忆可共享", () => {
     const onShare = jest.fn();
-    render(
-      <MemoryPanel
-        project={[fact({ id: 1, content: "项目决策A" })]}
-        shared={[fact({ id: 2, content: "共享规范B", bankId: "ws:7" })]}
-        loading={false}
-        error={null}
-        onAdd={jest.fn()}
-        onShare={onShare}
-      />,
-    );
+    renderPanel({
+      project: [fact({ id: 1, content: "项目决策A" })],
+      shared: [fact({ id: 2, content: "共享规范B", bankId: "ws:7" })],
+      onShare,
+    });
     expect(screen.getByTestId("fact-project-1")).toHaveTextContent("项目决策A");
     expect(screen.getByTestId("fact-shared-2")).toHaveTextContent("共享规范B");
     expect(screen.getByTestId("fact-source-1")).toHaveTextContent("本项目");
@@ -47,24 +57,13 @@ describe("MemoryPanel", () => {
   });
 
   it("来源分区：非 project/ws bank 标注为未标注", () => {
-    render(
-      <MemoryPanel
-        project={[fact({ id: 3, content: "历史记忆C", bankId: "default" })]}
-        shared={[]}
-        loading={false}
-        error={null}
-        onAdd={jest.fn()}
-        onShare={jest.fn()}
-      />,
-    );
+    renderPanel({ project: [fact({ id: 3, content: "历史记忆C", bankId: "default" })] });
     expect(screen.getByTestId("fact-source-3")).toHaveTextContent("未标注");
   });
 
   it("提交添加：默认 scope=project，带 category", () => {
     const onAdd = jest.fn();
-    render(
-      <MemoryPanel project={[]} shared={[]} loading={false} error={null} onAdd={onAdd} onShare={jest.fn()} />,
-    );
+    renderPanel({ onAdd });
     fireEvent.change(screen.getByTestId("memory-content-input"), { target: { value: "新事实" } });
     fireEvent.change(screen.getByTestId("memory-category-input"), { target: { value: "decision" } });
     fireEvent.click(screen.getByTestId("memory-add-btn"));
@@ -73,9 +72,7 @@ describe("MemoryPanel", () => {
 
   it("切换 scope=shared 提交", () => {
     const onAdd = jest.fn();
-    render(
-      <MemoryPanel project={[]} shared={[]} loading={false} error={null} onAdd={onAdd} onShare={jest.fn()} />,
-    );
+    renderPanel({ onAdd });
     fireEvent.change(screen.getByTestId("memory-scope-select"), { target: { value: "shared" } });
     fireEvent.change(screen.getByTestId("memory-content-input"), { target: { value: "全局约定" } });
     fireEvent.click(screen.getByTestId("memory-add-btn"));
@@ -83,24 +80,70 @@ describe("MemoryPanel", () => {
   });
 
   it("空内容禁用提交按钮", () => {
-    render(
-      <MemoryPanel project={[]} shared={[]} loading={false} error={null} onAdd={jest.fn()} onShare={jest.fn()} />,
-    );
+    renderPanel();
     expect(screen.getByTestId("memory-add-btn")).toBeDisabled();
   });
 
   it("分区空态文案", () => {
-    render(
-      <MemoryPanel project={[]} shared={[]} loading={false} error={null} onAdd={jest.fn()} onShare={jest.fn()} />,
-    );
-    expect(screen.getByTestId("project-empty")).toBeInTheDocument();
-    expect(screen.getByTestId("shared-empty")).toBeInTheDocument();
+    renderPanel();
+    expect(screen.getByTestId("project-empty")).toHaveTextContent("暂无项目记忆");
+    expect(screen.getByTestId("shared-empty")).toHaveTextContent("暂无共享记忆");
   });
 
   it("展示 error", () => {
-    render(
-      <MemoryPanel project={[]} shared={[]} loading={false} error="boom" onAdd={jest.fn()} onShare={jest.fn()} />,
-    );
+    renderPanel({ error: "boom" });
     expect(screen.getByTestId("memory-error")).toHaveTextContent("boom");
+  });
+
+  // ── v4：搜索 / 筛选 / 归档 ────────────────────────────────────────
+
+  it("搜索过滤：仅展示内容/标签匹配的条目", () => {
+    renderPanel({
+      project: [
+        fact({ id: 1, content: "鉴权走 JWT" }),
+        fact({ id: 2, content: "提交用中文摘要" }),
+      ],
+      shared: [fact({ id: 3, content: "共享规范", bankId: "ws:7" })],
+    });
+    fireEvent.change(screen.getByTestId("memory-search-input"), { target: { value: "JWT" } });
+    expect(screen.getByTestId("fact-project-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("fact-project-2")).not.toBeInTheDocument();
+    // 共享区同样被过滤
+    expect(screen.queryByTestId("fact-shared-3")).not.toBeInTheDocument();
+    expect(screen.getByTestId("shared-empty")).toHaveTextContent("没有匹配的共享记忆");
+  });
+
+  it("分类筛选：仅展示选中的 category", () => {
+    renderPanel({
+      project: [
+        fact({ id: 1, content: "鉴权决策", category: "decision" }),
+        fact({ id: 2, content: "流程约定", category: "process" }),
+      ],
+    });
+    fireEvent.change(screen.getByTestId("memory-category-filter"), { target: { value: "decision" } });
+    expect(screen.getByTestId("fact-project-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("fact-project-2")).not.toBeInTheDocument();
+    // 回到全部分类恢复
+    fireEvent.change(screen.getByTestId("memory-category-filter"), { target: { value: "" } });
+    expect(screen.getByTestId("fact-project-2")).toBeInTheDocument();
+  });
+
+  it("归档按钮：项目与共享条目都触发 onArchive(id)", () => {
+    const onArchive = jest.fn();
+    renderPanel({
+      project: [fact({ id: 1, content: "项目决策A" })],
+      shared: [fact({ id: 2, content: "共享规范B", bankId: "ws:7" })],
+      onArchive,
+    });
+    fireEvent.click(screen.getByTestId("archive-1"));
+    expect(onArchive).toHaveBeenCalledWith(1);
+    fireEvent.click(screen.getByTestId("archive-2"));
+    expect(onArchive).toHaveBeenCalledWith(2);
+  });
+
+  it("搜索无匹配时项目区显示无匹配文案", () => {
+    renderPanel({ project: [fact({ id: 1, content: "鉴权走 JWT" })] });
+    fireEvent.change(screen.getByTestId("memory-search-input"), { target: { value: "不存在xyz" } });
+    expect(screen.getByTestId("project-empty")).toHaveTextContent("没有匹配的项目记忆");
   });
 });

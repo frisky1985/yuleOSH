@@ -113,4 +113,19 @@ describe("useWorkspaceMemory", () => {
     expect(result.current.shared).toHaveLength(1);
     expect(result.current.shared[0].id).toBe(6);
   });
+
+  it("archiveFact DELETE /memory/{fid} 后刷新，归档事实从列表消失", async () => {
+    apiMock.mockResolvedValueOnce({ project: [fact({ id: 5 })], shared: [] });
+    apiMock.mockResolvedValueOnce(fact({ id: 5, status: "archived" })); // DELETE 回包
+    apiMock.mockResolvedValueOnce({ project: [], shared: [] }); // 刷新后不再返回
+    const { result } = renderHook(() => useWorkspaceMemory(7, "p1"));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await result.current.archiveFact(5);
+    });
+    const [url, opts] = apiMock.mock.calls[1];
+    expect(url).toBe("/api/v1/workspaces/7/memory/5?project_id=p1");
+    expect(opts.method).toBe("DELETE");
+    expect(result.current.project).toHaveLength(0);
+  });
 });

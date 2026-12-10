@@ -170,6 +170,23 @@ class WorkspaceManager:
             source=f"shared:project:{pid}#{fact_id}",
         )
 
+    def archive_memory(self, workspace_id: int, project_id, fact_id: int) -> dict:
+        """归档一条记忆（v4）：不再参与召回/面板展示，可恢复、不删除。"""
+        pid = str(project_id)
+        self._require_member(workspace_id, pid)
+        fact = self.memory.get_fact(int(fact_id))
+        if fact is None:
+            raise WorkspaceError("fact_not_found", status=404)
+        # 只允许归档本项目 project bank 或本 workspace 共享 bank 的事实，
+        # 防止凭 wid/fid 越权归档其它项目的记忆。
+        allowed = {f"project:{pid}", self._ws_bank(workspace_id)}
+        if fact.get("bank_id") not in allowed:
+            raise WorkspaceError("fact_not_in_workspace", status=403)
+        archived = self.memory.archive_fact(int(fact_id))
+        if archived is None:
+            raise WorkspaceError("fact_not_active", status=409)
+        return archived
+
     # ── 快照（看板首屏 + 轮询兜底） ──────────────────────────────────
 
     def get_snapshot(self, workspace_id: int, project_id=None) -> dict | None:
