@@ -879,9 +879,10 @@ def run_pipeline(spec_path: str, name: Optional[str] = None, llm_client: Optiona
         except Exception as _p0_err:  # noqa: BLE001 — 检查失败不阻断收尾
             log.warning("P0 gate check failed (non-fatal): %s", _p0_err)
 
-        # v3: 成功收尾时把 run 摘要写回项目记忆（默认关闭；
-        # 开关见 YULEOSH_MEMORY_PIPELINE_WRITEBACK）。写回失败不阻断收尾。
-        if session.status == "completed":
+        # v3/v4: 收尾时把 run 摘要写回项目记忆（默认关闭；
+        # 开关见 YULEOSH_MEMORY_PIPELINE_WRITEBACK）。v4 起失败运行也写回，
+        # 供下一轮规避同类失败。写回失败不阻断收尾。
+        if session.status in ("completed", "failed"):
             try:
                 from yuleosh.memory.pipeline_writeback import (
                     writeback_run_summary,

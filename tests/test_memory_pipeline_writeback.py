@@ -25,17 +25,20 @@ def env(tmp_path, monkeypatch):
 class _FakeSession:
     """最小 session 替身，只提供 writeback 读取的字段。"""
 
-    def __init__(self, project_dir, status: str = "completed"):
+    def __init__(self, project_dir, status: str = "completed",
+                 run_id: str = "abc123", steps: list | None = None,
+                 errors: list | None = None):
         self.name = "demo"
         self.project_dir = str(project_dir)
-        self.run_id = "abc123"
-        self.steps = [
+        self.run_id = run_id
+        self.steps = steps if steps is not None else [
             {"step": "prd", "status": "completed"},
             {"step": "dev", "status": "completed"},
             {"step": "qa", "status": "skipped"},
             {"step": "report", "status": "failed"},
         ]
         self.artifacts = {"architecture": "arch.md", "prd": "prd.md"}
+        self.errors = errors if errors is not None else []
         self.status = status
 
 
@@ -82,4 +85,84 @@ def test_writeback_skips_without_workspace(env, tmp_path, monkeypatch):
     d.mkdir()
 
     assert wb.writeback_run_summary(_FakeSession(d)) is None
+    assert ms.list_facts() == []
+
+
+# ── v4：幂等去重 / 限额归档 / 失败写回 ────────────────────────────────
+
+
+def test_writeback_dedup_same_run(env, tmp_path, monkeypatch):
+    ms, st = env
+    monkeypatch.setenv("YULEOSH_MEMORY_PIPELINE_WRITEBACK", "1")
+    st.ensure_workspace_for_project("p1")
+    d = tmp_path / "p1"
+    d.mkdir()
+    s = _FakeSession(d)
+
+    first = wb.writeback_run_summary(s)
+    second = wb.writeback_run_summary(s)
+
+    assert first is not None
+    assert second is None
+    assert len(ms.list_facts(bank_id="project:p1", category="pipeline-run")) == 1
+
+
+def test_writeback_caps_run_facts_and_archives_oldest(env, tmp_path, monkeypatch):
+    ms, st = env
+    monkeypatch.setenv("YULEOSH_MEMORY_PIPELINE_WRITEBACK", "1")
+    monkeypatch.setattr(wb, "_MAX_RUN_FACTS", 2)
+    st.ensure_workspace_for_project("p1")
+    d = tmp_path / "p1"
+    d.mkdir()
+
+    for rid in ("r1", "r2", "r3"):
+        assert wb.writeback_run_summary(_FakeSession(d, run_id=rid)) is not None
+
+    active = ms.list_facts(bank_id="project:p1", category="pipeline-run")
+    contents = [f["content"] for f in active]
+    assert len(active) == 2
+    assert any("run r3" in c for c in contents)
+    assert any("run r2" in c for c in contents)
+    assert not any("run r1" in c for c in contents)
+
+    all_facts = ms.list_facts(bank_id="project:p1", category="pipeline-run",
+                              include_archived=True)
+    assert len(all_facts) == 3
+    archived = [f for f in all_facts if f["status"] == "archived"]
+    assert len(archived) == 1
+    assert "run r1" in archived[0]["content"]
+
+
+def test_writeback_failed_run_records_failed_steps(env, tmp_path, monkeypatch):
+    ms, st = env
+    monkeypatch.setenv("YULEOSH_MEMORY_PIPELINE_WRITEBACK", "1")
+    st.ensure_workspace_for_project("p1")
+    d = tmp_path / "p1"
+    d.mkdir()
+    s = _FakeSession(
+        d, status="failed",
+        steps=[{"step": "prd", "status": "completed"},
+               {"step": "dev", "status": "failed"}],
+        errors=["LLM timeout after 30s"],
+    )
+
+    fact = wb.writeback_run_summary(s)
+
+    assert fact is not None
+    assert "失败" in fact["content"]
+    assert "1/2 步失败" in fact["content"]
+    assert "dev" in fact["content"]
+    assert "LLM timeout" in fact["content"]
+    assert fact["tags"] == "pipeline,run-summary,failed"
+    assert fact["bank_id"] == "project:p1"
+
+
+def test_writeback_ignores_non_final_status(env, tmp_path, monkeypatch):
+    ms, st = env
+    monkeypatch.setenv("YULEOSH_MEMORY_PIPELINE_WRITEBACK", "1")
+    st.ensure_workspace_for_project("p1")
+    d = tmp_path / "p1"
+    d.mkdir()
+
+    assert wb.writeback_run_summary(_FakeSession(d, status="running")) is None
     assert ms.list_facts() == []
