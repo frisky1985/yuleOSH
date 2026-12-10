@@ -187,3 +187,75 @@ def test_apply_event_run_done_sets_workspace_status(mgr, store):
     new = mgr.apply_event(snap, ev)
     assert new["workspace"]["status"] == "failed"
     assert new["active_run"]["status"] == "failed"
+
+
+# ── v2: 多项目成员管理 ────────────────────────────────────────────────
+
+def test_add_project_then_switch_active(mgr, store):
+    ws = mgr.get_or_create_for_project("p1")
+    _insert_run(store, "r2", "p2", "completed", [_step("req", "passed")])
+    snap = mgr.add_project(ws["id"], "p2")
+    assert {p["project_id"] for p in snap["projects"]} == {"p1", "p2"}
+    snap2 = mgr.set_active_project(ws["id"], "p2")
+    assert snap2["active_project_id"] == "p2"
+    assert snap2["active_run"] is not None
+
+
+def test_add_project_already_member_raises_conflict(mgr):
+    from yuleosh.workspace.manager import WorkspaceError
+    ws = mgr.get_or_create_for_project("p1")
+    with pytest.raises(WorkspaceError) as ei:
+        mgr.add_project(ws["id"], "p1")
+    assert ei.value.code == "project_already_member"
+    assert ei.value.status == 409
+
+
+def test_add_project_belongs_to_other_raises_conflict(mgr):
+    from yuleosh.workspace.manager import WorkspaceError
+    ws1 = mgr.get_or_create_for_project("p1")
+    ws2 = mgr.get_or_create_for_project("p2")
+    with pytest.raises(WorkspaceError) as ei:
+        mgr.add_project(ws1["id"], "p2")
+    assert ei.value.code == "project_belongs_to_other"
+    assert ei.value.details["other_workspace_id"] == ws2["id"]
+
+
+def test_set_active_non_member_raises_not_found(mgr):
+    from yuleosh.workspace.manager import WorkspaceError
+    ws = mgr.get_or_create_for_project("p1")
+    with pytest.raises(WorkspaceError) as ei:
+        mgr.set_active_project(ws["id"], "ghost")
+    assert ei.value.status == 404
+
+
+def test_remove_active_picks_primary_then_first(mgr, store):
+    ws = mgr.get_or_create_for_project("p1")          # p1 = primary
+    mgr.add_project(ws["id"], "p2")                   # p2 = member
+    mgr.set_active_project(ws["id"], "p2")            # active = p2
+    snap = mgr.remove_project(ws["id"], "p2")         # remove active → 切到 primary p1
+    assert snap["active_project_id"] == "p1"
+    snap2 = mgr.remove_project(ws["id"], "p1")        # remove 最后一个 → null
+    assert snap2["active_project_id"] is None
+    assert snap2["projects"] == []
+
+
+def test_remove_non_member_raises_not_found(mgr):
+    from yuleosh.workspace.manager import WorkspaceError
+    ws = mgr.get_or_create_for_project("p1")
+    with pytest.raises(WorkspaceError):
+        mgr.remove_project(ws["id"], "ghost")
+
+
+def test_get_snapshot_pure_override_does_not_persist(mgr, store):
+    ws = mgr.get_or_create_for_project("p1")
+    mgr.add_project(ws["id"], "p2")
+    _insert_run(store, "r2", "p2", "completed", [_step("req", "passed")])
+    snap = mgr.get_snapshot(ws["id"], project_id="p2")
+    assert snap["active_project_id"] == "p2"
+    assert snap["active_run"]["run_id"] == "r2"
+    # 持久化 active 未变（仍 p1）
+    assert store.get_workspace(ws["id"])["active_project_id"] == "p1"
+    # workspace.active_project_id 反映持久化值，与顶层 viewed 不同
+    assert snap["workspace"]["active_project_id"] == "p1"
+    # 非成员覆盖 → None
+    assert mgr.get_snapshot(ws["id"], project_id="ghost") is None

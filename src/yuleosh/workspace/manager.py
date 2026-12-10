@@ -17,6 +17,18 @@ from yuleosh.agent_registry import AGENT_ROLES, resolve_agent_for_step
 
 log = logging.getLogger("yuleosh.workspace")
 
+
+class WorkspaceError(Exception):
+    """语义错误，由 API 层转成对应 HTTP 码（404 / 409 / 400）。"""
+
+    def __init__(self, code: str, status: int = 400,
+                 details: dict | None = None, message: str | None = None):
+        self.code = code
+        self.status = status
+        self.details = details or {}
+        super().__init__(message or code)
+
+
 # step.status（engine/checkpoint.py StepStatus）→ 看板列状态归并
 _STEP_RUNNING = {"running"}
 _STEP_DONE = {"passed", "completed", "done"}
@@ -35,16 +47,74 @@ class WorkspaceManager:
         """幂等：project 首次访问隐式建 workspace 并绑定 role=primary（b1）。"""
         return self.store.ensure_workspace_for_project(project_id, name)
 
+    # ── v2: 多项目成员管理 ───────────────────────────────────────────
+
+    def _members(self, workspace_id: int) -> list[dict]:
+        return self.store.list_workspace_projects(workspace_id)
+
+    def _require_member(self, workspace_id: int, project_id) -> None:
+        pid = str(project_id)
+        if not any(p["project_id"] == pid for p in self._members(workspace_id)):
+            raise WorkspaceError("project_not_in_workspace", status=404)
+
+    def _ensure_project_bank(self, project_id: str) -> None:
+        """v2 桩：Task 3 接入记忆子系统后填实（幂等建 project bank 行）。"""
+        return None
+
+    def add_project(self, workspace_id: int, project_id,
+                    name: str | None = None) -> dict:
+        pid = str(project_id)
+        existing = self.store.get_workspace_by_project(pid)
+        if existing is not None:
+            if existing["id"] == workspace_id:
+                raise WorkspaceError("project_already_member", status=409)
+            raise WorkspaceError("project_belongs_to_other", status=409,
+                                 details={"other_workspace_id": existing["id"]})
+        self.store.add_project_to_workspace(workspace_id, pid, role="member")
+        self._ensure_project_bank(pid)
+        return self.get_snapshot(workspace_id)
+
+    def remove_project(self, workspace_id: int, project_id) -> dict:
+        pid = str(project_id)
+        self._require_member(workspace_id, pid)
+        persisted = self.store.get_workspace(workspace_id) or {}
+        was_active = persisted.get("active_project_id") == pid
+        self.store.remove_project_from_workspace(workspace_id, pid)
+        if was_active:
+            remaining = self._members(workspace_id)
+            new_active = None
+            primary = next((p for p in remaining if p.get("role") == "primary"), None)
+            if primary is not None:
+                new_active = primary["project_id"]
+            elif remaining:
+                new_active = remaining[0]["project_id"]
+            self.store.set_active_project(workspace_id, new_active)
+        return self.get_snapshot(workspace_id)
+
+    def set_active_project(self, workspace_id: int, project_id) -> dict:
+        pid = str(project_id)
+        self._require_member(workspace_id, pid)
+        self.store.set_active_project(workspace_id, pid)
+        return self.get_snapshot(workspace_id)
+
     # ── 快照（看板首屏 + 轮询兜底） ──────────────────────────────────
 
-    def get_snapshot(self, workspace_id: int) -> dict | None:
+    def get_snapshot(self, workspace_id: int, project_id=None) -> dict | None:
         ws = self.store.get_workspace(workspace_id)
         if ws is None:
             return None
         projects = self.store.list_workspace_projects(workspace_id)
-        active_pid = ws.get("active_project_id")
-        if active_pid is None and projects:
-            active_pid = projects[0]["project_id"]
+        member_ids = {p["project_id"] for p in projects}
+        persisted_active = ws.get("active_project_id")
+        if project_id is not None:
+            pid = str(project_id)
+            if pid not in member_ids:
+                return None
+            active_pid = pid
+        else:
+            active_pid = persisted_active
+            if active_pid is None and projects:
+                active_pid = projects[0]["project_id"]
 
         columns = self._empty_columns()
         active_run = None
@@ -71,7 +141,7 @@ class WorkspaceManager:
                 "name": ws["name"],
                 "status": ws_status,
                 "memory_bank_id": ws.get("memory_bank_id"),
-                "active_project_id": active_pid,
+                "active_project_id": persisted_active,
             },
             "projects": [
                 {
