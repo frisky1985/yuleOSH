@@ -908,6 +908,11 @@ class PostgresStore(AbstractStore):
                 "VALUES (%s, %s, 'primary', %s) ON CONFLICT (project_id) DO NOTHING",
                 (ws_id, project_id, now),
             )
+            # v2: 新建 workspace 分配专属共享记忆 bank（ws:{id}）；bank 行由 manager 确保。
+            cur.execute(
+                "UPDATE workspaces SET memory_bank_id = %s WHERE id = %s",
+                (f"ws:{ws_id}", ws_id),
+            )
         self.conn.commit()
         self.set_active_project(ws_id, project_id)
         return self.get_workspace(ws_id)
@@ -955,6 +960,17 @@ class PostgresStore(AbstractStore):
                 (workspace_id, str(project_id), role, now),
             )
         self.conn.commit()
+
+    def remove_project_from_workspace(self, workspace_id: int,
+                                      project_id: str | int) -> bool:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM workspace_projects WHERE workspace_id = %s AND project_id = %s",
+                (workspace_id, str(project_id)),
+            )
+            removed = cur.rowcount == 1
+        self.conn.commit()
+        return removed
 
     def set_active_project(self, workspace_id: int, project_id: str | int) -> None:
         now = datetime.now().isoformat()

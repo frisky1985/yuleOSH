@@ -763,6 +763,11 @@ class Store(AbstractStore):
             "VALUES (?, ?, 'primary', ?)",
             (ws_id, project_id, now),
         )
+        # v2: 新建 workspace 分配专属共享记忆 bank（ws:{id}）；bank 行由 manager 确保。
+        self.conn.execute(
+            "UPDATE workspaces SET memory_bank_id = ? WHERE id = ?",
+            (f"ws:{ws_id}", ws_id),
+        )
         self.conn.commit()
         self.set_active_project(ws_id, project_id)
         return self.get_workspace(ws_id)
@@ -805,6 +810,15 @@ class Store(AbstractStore):
             (workspace_id, str(project_id), role, now),
         )
         self.conn.commit()
+
+    def remove_project_from_workspace(self, workspace_id: int,
+                                      project_id: str | int) -> bool:
+        cur = self.conn.execute(
+            "DELETE FROM workspace_projects WHERE workspace_id = ? AND project_id = ?",
+            (workspace_id, str(project_id)),
+        )
+        self.conn.commit()
+        return cur.rowcount == 1
 
     def set_active_project(self, workspace_id: int, project_id: str | int) -> None:
         self.conn.execute(
