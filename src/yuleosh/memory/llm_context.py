@@ -106,11 +106,15 @@ class MemoryContextAssembler:
         max_facts: int = 5,
         max_sessions: int = 3,
         max_chars: int = 2000,
+        bank_ids: list[str] | None = None,
     ):
         self._store = store or MemoryStore()
         self.max_facts = max(1, int(max_facts))
         self.max_sessions = max(1, int(max_sessions))
         self.max_chars = max(200, int(max_chars))
+        # v3: 限定召回范围（如 project:{pid} + ws:{wid}）。
+        # None / 空 = 保持原行为（跨全部 bank）。
+        self.bank_ids = list(bank_ids) if bank_ids else None
 
     # ── Retrieval ──────────────────────────────────────────────────────
 
@@ -130,16 +134,22 @@ class MemoryContextAssembler:
                 from yuleosh.memory.recall import FusedRecall
 
                 results = FusedRecall(self._store).recall_rich(
-                    query, limit=self.max_facts
+                    query, limit=self.max_facts, bank_ids=self.bank_ids
                 )
                 if results:
                     return results
             except Exception as e:  # noqa: BLE001 — non-fatal by design
                 log.warning("Fused recall failed, falling back: %s", e)
-        results = self._store.recall(
-            query, limit=self.max_facts, reinforce=False
-        )
-        if not results:
+        # Legacy fallback: one bank when unscoped, else loop the scoped banks.
+        banks: list[str | None] = list(self.bank_ids) if self.bank_ids else [None]
+        results: list[dict] = []
+        for bank in banks:
+            results.extend(
+                self._store.recall(
+                    query, limit=self.max_facts, reinforce=False, bank_id=bank
+                )
+            )
+        if not results and len(banks) == 1:
             for tok in _query_tokens(query):
                 results.extend(
                     self._store.recall(
@@ -362,12 +372,14 @@ def assemble_memory_context(
     max_facts: int = 5,
     max_sessions: int = 3,
     max_chars: int = 2000,
+    bank_ids: list[str] | None = None,
 ) -> str:
     """One-shot helper: project memory as a capped context block.
 
     Honors the ``YULEOSH_MEMORY_LLM_ENABLED`` global switch. Any
     retrieval error degrades to "" (non-fatal) — the caller's LLM call
-    must proceed regardless.
+    must proceed regardless. ``bank_ids`` (v3) scopes recall to the given
+    banks; ``None`` keeps the legacy cross-bank behaviour.
     """
     if not is_memory_context_enabled():
         return ""
@@ -376,6 +388,7 @@ def assemble_memory_context(
             max_facts=max_facts,
             max_sessions=max_sessions,
             max_chars=max_chars,
+            bank_ids=bank_ids,
         ).assemble(query)
     except Exception as e:  # noqa: BLE001 — non-fatal by design
         log.warning("Memory context retrieval failed (non-fatal): %s", e)
