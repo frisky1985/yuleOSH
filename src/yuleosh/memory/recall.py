@@ -158,15 +158,34 @@ class FusedRecall:
     # ── public API ──────────────────────────────────────────────────
     def recall_rich(self, query: str, bank_id: str | None = None,
                     limit: int = 20,
-                    time_range_days: int | None = None) -> list[dict]:
+                    time_range_days: int | None = None,
+                    bank_ids: list[str] | None = None) -> list[dict]:
+        """Fused recall over one bank, or RRF-merged across several banks.
+
+        ``bank_ids`` (v3) enables cross-bank fusion — e.g. a project bank
+        ``project:{pid}`` plus its workspace shared bank ``ws:{wid}``. When
+        omitted/empty the legacy single-bank behaviour is preserved
+        (``bank_id=None`` means all banks, for backward compatibility).
+        """
         if not query:
             return []
-        lists = [
-            self._bm25(query, bank_id, limit),
-            self._graph(query, bank_id, limit),
-            self._like(query, bank_id, limit),
-        ]
-        if time_range_days:
-            lists.append(self._temporal(query, bank_id, time_range_days, limit))
+        banks: list[str | None]
+        if bank_ids:
+            # De-dupe while preserving order; empty ids are ignored.
+            seen: set[str] = set()
+            banks = []
+            for b in bank_ids:
+                if b and b not in seen:
+                    seen.add(b)
+                    banks.append(b)
+        else:
+            banks = [bank_id]
+        lists: list[list[dict]] = []
+        for bank in banks:
+            lists.append(self._bm25(query, bank, limit))
+            lists.append(self._graph(query, bank, limit))
+            lists.append(self._like(query, bank, limit))
+            if time_range_days:
+                lists.append(self._temporal(query, bank, time_range_days, limit))
         merged = self._rrf_merge(lists)
         return merged[:limit]

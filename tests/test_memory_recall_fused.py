@@ -75,3 +75,53 @@ def test_fused_recall_rrf_ranks_combined_hits_first(store, fr):
     hits = fr.recall_rich("can bus", limit=5)
     assert hits
     assert "can" in hits[0]["content"]
+
+
+# ── v3: multi-bank fusion (project + workspace shared) ────────────────
+
+
+def test_fused_recall_multi_bank_merges_project_and_shared(store, fr):
+    store.remember("dma channel 1 for project", entity="dma",
+                   bank_id="project:p1")
+    store.remember("dma channel 2 shared by workspace", entity="dma",
+                   bank_id="ws:7")
+    hits = fr.recall_rich("dma channel", bank_ids=["project:p1", "ws:7"],
+                          limit=10)
+    contents = {h["content"] for h in hits}
+    assert "dma channel 1 for project" in contents
+    assert "dma channel 2 shared by workspace" in contents
+
+
+def test_fused_recall_multi_bank_excludes_other_banks(store, fr):
+    store.remember("dma channel 1 project only", entity="dma",
+                   bank_id="project:p1")
+    store.remember("dma channel 2 workspace only", entity="dma",
+                   bank_id="ws:7")
+    store.remember("dma channel 9 foreign bank", entity="dma",
+                   bank_id="other")
+    hits = fr.recall_rich("dma channel", bank_ids=["project:p1", "ws:7"],
+                          limit=10)
+    contents = {h["content"] for h in hits}
+    assert "dma channel 1 project only" in contents
+    assert "dma channel 2 workspace only" in contents
+    assert "dma channel 9 foreign bank" not in contents
+
+
+def test_fused_recall_multi_bank_respects_limit(store, fr):
+    for i in range(6):
+        store.remember(f"coverage metric project {i}", entity="coverage",
+                       bank_id="project:p1")
+        store.remember(f"coverage metric shared {i}", entity="coverage",
+                       bank_id="ws:7")
+    hits = fr.recall_rich("coverage metric", bank_ids=["project:p1", "ws:7"],
+                          limit=4)
+    assert len(hits) <= 4
+
+
+def test_fused_recall_empty_bank_ids_falls_back_to_all_banks(store, fr):
+    store.remember("dma channel in alpha", entity="dma", bank_id="alpha")
+    store.remember("dma channel in beta", entity="dma", bank_id="beta")
+    hits = fr.recall_rich("dma channel", bank_ids=[], limit=10)
+    contents = {h["content"] for h in hits}
+    assert "dma channel in alpha" in contents
+    assert "dma channel in beta" in contents
