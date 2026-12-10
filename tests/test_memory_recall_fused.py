@@ -125,3 +125,41 @@ def test_fused_recall_empty_bank_ids_falls_back_to_all_banks(store, fr):
     contents = {h["content"] for h in hits}
     assert "dma channel in alpha" in contents
     assert "dma channel in beta" in contents
+
+
+# ── v4 第一性原理验收回归：隔离泄漏 ─────────────────────────────────
+# 缺陷：_like 的 token 兜底把 bank_id 拼进 OR 组（内容匹配即可跨 bank），
+# 只有 scoped bank 里存在「归档副本」等特定状态时才会暴露，原有用例覆盖不到。
+
+
+def test_like_fallback_never_leaks_other_bank(store, fr):
+    store.remember("XYZZY 标记事实 仅属于 alpha", bank_id="project:alpha")
+    # 验收 F4 现场：scoped bank 中只有一个已归档的同内容副本
+    shared = store.remember("XYZZY 标记事实 仅属于 alpha", bank_id="ws:1")
+    store.archive_fact(shared["id"])
+
+    assert fr.recall_rich("XYZZY", bank_ids=["project:beta", "ws:1"],
+                          limit=5) == []
+    # 对照：alpha 自己必须召回到
+    assert len(fr.recall_rich("XYZZY", bank_ids=["project:alpha"],
+                              limit=5)) == 1
+
+
+def test_like_fallback_single_bank_scope(store, fr):
+    store.remember("XYZZY alpha 私有", bank_id="project:alpha")
+    assert fr.recall_rich("XYZZY", bank_ids=["project:beta"], limit=5) == []
+
+
+def test_assembler_legacy_token_fallback_keeps_single_bank_scope(store,
+                                                                monkeypatch):
+    """llm_context 的 legacy token 兜底在单 bank 限定时同样不得丢 bank_id。"""
+    from yuleosh.memory.llm_context import MemoryContextAssembler
+
+    monkeypatch.setenv("YULEOSH_MEMORY_FUSED_RECALL", "0")
+    store.remember("XYZZY alpha 私有", bank_id="project:alpha")
+
+    scoped = MemoryContextAssembler(store=store, bank_ids=["project:beta"])
+    assert scoped._recall_facts("XYZZY") == []
+    # 对照：不限定 bank 时 token 兜底仍能命中
+    unscoped = MemoryContextAssembler(store=store)
+    assert len(unscoped._recall_facts("XYZZY")) == 1
