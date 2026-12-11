@@ -68,7 +68,7 @@ def _validate_project_id(raw: str | None) -> tuple[str, tuple[dict, int] | None]
     return pid, None
 
 
-def _resolve_evidence_dir(project_id: str = "") -> Path:
+def _resolve_evidence_dir(project_id: str = "", org_id: str | None = None) -> Path:
     """Resolve the evidence directory to read from.
 
     Compatibility contract (2026-12):
@@ -77,9 +77,15 @@ def _resolve_evidence_dir(project_id: str = "") -> Path:
       - ``project_id`` given → that project's evidence dir, checked against
         every known layout in priority order:
           1. ``projects/<id>/.osh/evidence``  (SaaS store project pipeline)
-          2. ``cloud-sync/<id>/files/evidence`` (synced desktop project)
+          2. ``cloud-sync/<org_id>/<id>/files/evidence`` (synced desktop
+             project, tenant-scoped)
           3. ``<desktop-workspace>/<id>/.osh/evidence`` (local pipeline)
           4. ``<desktop-workspace>/<id>/evidence`` (artifact folder)
+
+    Tenant isolation: when ``org_id`` is present the legacy flat
+    ``cloud-sync/<id>`` layout is **not** consulted, so a user can never read
+    another org's synced evidence by guessing an id.  The flat layout is only
+    used in no-org (single-workspace / auth-disabled) mode.
 
     The per-project path only affects **reads**; generation still writes to
     the global dir, so callers should pass ``project_id`` on every request.
@@ -88,9 +94,15 @@ def _resolve_evidence_dir(project_id: str = "") -> Path:
         return Path(_ev_home()) / ".osh" / "evidence"
     home = Path(_ev_home())
     workspace = _desktop_workspace_root()
-    candidates = [
-        home / "projects" / project_id / ".osh" / "evidence",
-        home / "cloud-sync" / project_id / "files" / "evidence",
+    safe_org = "".join(c for c in str(org_id or "") if c.isalnum() or c in "-_")
+    candidates = [home / "projects" / project_id / ".osh" / "evidence"]
+    if safe_org:
+        candidates.append(
+            home / "cloud-sync" / safe_org / project_id / "files" / "evidence"
+        )
+    else:
+        candidates.append(home / "cloud-sync" / project_id / "files" / "evidence")
+    candidates += [
         workspace / project_id / ".osh" / "evidence",
         workspace / project_id / "evidence",
     ]
@@ -111,6 +123,8 @@ def handle_evidence(method: str, path_tail: str, body: dict, query: dict, handle
     back to the legacy global ``.osh/evidence`` directory.
     """
     project_id = _qp(query or {}, "project_id")
+    current_user = kwargs.get("current_user") or {}
+    org_id = current_user.get("org_id")
     if path_tail == "generate" and method == "POST":
         return _generate_evidence(body)
     elif path_tail == "stage" and method == "POST":
@@ -122,13 +136,13 @@ def handle_evidence(method: str, path_tail: str, body: dict, query: dict, handle
     elif path_tail == "status" and method == "GET":
         return _get_status()
     elif path_tail == "files" and method == "GET":
-        return _list_evidence_files(project_id)
+        return _list_evidence_files(project_id, org_id)
     elif path_tail == "history" and method == "GET":
-        return _list_evidence_history(project_id)
+        return _list_evidence_history(project_id, org_id)
     elif path_tail == "pack" and method == "GET":
-        return _download_pack(handler, query)
+        return _download_pack(handler, query, org_id)
     elif path_tail == "file" and method == "GET":
-        return _download_file(handler, query)
+        return _download_file(handler, query, org_id)
     return json_error(f"Unknown evidence resource: {path_tail}", 404)
 
 
@@ -399,7 +413,7 @@ def _is_human_evidence_file(f: Path) -> bool:
     return f.suffix.lower() in _EVIDENCE_HUMAN_SUFFIXES
 
 
-def _list_evidence_files(project_id: str = "") -> tuple[dict, int]:
+def _list_evidence_files(project_id: str = "", org_id: str | None = None) -> tuple[dict, int]:
     """GET /api/v1/evidence/files — list generated evidence files.
 
     ``?project_id=<id>`` scopes to that project's evidence dir; omitted →
@@ -415,7 +429,7 @@ def _list_evidence_files(project_id: str = "") -> tuple[dict, int]:
     pid, err = _validate_project_id(project_id)
     if err:
         return err
-    ev_dir = _resolve_evidence_dir(pid)
+    ev_dir = _resolve_evidence_dir(pid, org_id)
     files = []
     if ev_dir.exists():
         for f in sorted(ev_dir.iterdir()):
@@ -435,7 +449,7 @@ def _list_evidence_files(project_id: str = "") -> tuple[dict, int]:
     })
 
 
-def _list_evidence_history(project_id: str = "") -> tuple[dict, int]:
+def _list_evidence_history(project_id: str = "", org_id: str | None = None) -> tuple[dict, int]:
     """GET /api/v1/evidence/history — list versioned evidence pack snapshots.
 
     Each generation snapshots compliance-pack.zip to compliance-pack-<ts>.zip,
@@ -445,7 +459,7 @@ def _list_evidence_history(project_id: str = "") -> tuple[dict, int]:
     pid, err = _validate_project_id(project_id)
     if err:
         return err
-    ev_dir = _resolve_evidence_dir(pid)
+    ev_dir = _resolve_evidence_dir(pid, org_id)
     versions = []
     if ev_dir.exists():
         # Sort by mtime (newest first) — not by name, because same-second
@@ -549,7 +563,8 @@ def _build_pack_variant(zip_path: Path, ev_dir: Path, extra: list[str]) -> Path:
     return out
 
 
-def _download_pack(handler, query: dict | None = None) -> tuple[dict, int]:
+def _download_pack(handler, query: dict | None = None,
+                   org_id: str | None = None) -> tuple[dict, int]:
     """GET /api/v1/evidence/pack — download compliance ZIP pack.
 
     With ?version=<name> downloads a specific history snapshot; otherwise the
@@ -562,7 +577,7 @@ def _download_pack(handler, query: dict | None = None) -> tuple[dict, int]:
     )
     if err:
         return err
-    ev_dir = _resolve_evidence_dir(pid)
+    ev_dir = _resolve_evidence_dir(pid, org_id)
     version = _qp(query or {}, "version").strip() if query else ""
 
     # Only treat ?version= as a real snapshot when it looks like one
@@ -639,7 +654,8 @@ _FILE_CONTENT_TYPES = {
 }
 
 
-def _download_file(handler, query: dict | None = None) -> tuple[dict, int] | None:
+def _download_file(handler, query: dict | None = None,
+                   org_id: str | None = None) -> tuple[dict, int] | None:
     """GET /api/v1/evidence/file?name=<bare_name> — download one evidence file.
 
     Lets an auditor grab a single artifact (e.g. traceability-matrix.md,
@@ -657,7 +673,7 @@ def _download_file(handler, query: dict | None = None) -> tuple[dict, int] | Non
     )
     if err:
         return err
-    ev_dir = _resolve_evidence_dir(pid).resolve()
+    ev_dir = _resolve_evidence_dir(pid, org_id).resolve()
     name = (_qp(query or {}, "name") or "").strip()
 
     if (

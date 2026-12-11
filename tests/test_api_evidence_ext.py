@@ -244,7 +244,8 @@ class TestEvidenceProjectScope:
     """
 
     def _cloud_ev(self, home, pid="p1"):
-        d = home / "cloud-sync" / pid / "files" / "evidence"
+        # Tenant-scoped desktop-sync layout: cloud-sync/<org_id>/<pid>/files/evidence
+        d = home / "cloud-sync" / str(_USER["org_id"]) / pid / "files" / "evidence"
         d.mkdir(parents=True, exist_ok=True)
         return d
 
