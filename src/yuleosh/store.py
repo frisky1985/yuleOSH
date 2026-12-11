@@ -387,6 +387,17 @@ class Store(AbstractStore):
         if version < 14:
             self._run_migration_v14()
 
+        # reviews.task_name 是 save_review 的冲突键（INSERT OR REPLACE），必须
+        # 有唯一索引；历史库缺这条索引会让"替换"退化成"追加"。若已有重复行，
+        # 建索引会失败，此时只告警，不阻塞其余迁移。
+        try:
+            self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_reviews_task_name"
+                " ON reviews (task_name)"
+            )
+        except sqlite3.Error as exc:
+            log.warning("reviews.task_name 存在重复行，跳过唯一索引：%s", exc)
+
         # Record migration version
         self.conn.execute(
             "INSERT OR REPLACE INTO _meta (key, value) VALUES ('migration_version', ?)",

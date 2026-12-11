@@ -272,6 +272,21 @@ class PostgresStore(AbstractStore):
                 ALTER TABLE reviews ADD COLUMN IF NOT EXISTS org_id INTEGER;
                 ALTER TABLE evidence ADD COLUMN IF NOT EXISTS org_id INTEGER;
             """)
+            # reviews.task_name 是 save_review 的 ON CONFLICT 目标，必须有唯一
+            # 索引，否则 PG 直接报 42P10（no unique or exclusion constraint
+            # matching）。连接是 autocommit（见 conn property），语句彼此独立，
+            # 因此历史库存在重复行时只告警，不会拖垮整个迁移。
+            try:
+                cur.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_reviews_task_name"
+                    " ON reviews (task_name)"
+                )
+            except Exception as exc:  # noqa: BLE001
+                import logging
+
+                logging.getLogger("yuleosh.store_pg").warning(
+                    "reviews.task_name 存在重复行，跳过唯一索引：%s", exc
+                )
             # v14: 按 cloud-sync 路径回填 pipelines.org_id。建表/加列全程幂等，
             # 但回填是数据操作，用 _meta 版本门控，避免每次启动都全表扫描。
             cur.execute(
