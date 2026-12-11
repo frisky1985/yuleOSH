@@ -166,3 +166,22 @@ def test_writeback_ignores_non_final_status(env, tmp_path, monkeypatch):
 
     assert wb.writeback_run_summary(_FakeSession(d, status="running")) is None
     assert ms.list_facts() == []
+
+
+def test_writeback_aggregates_large_artifact_lists(env, tmp_path, monkeypatch):
+    """产物 key 超过 8 个时聚合，避免摘要臃肿到被注入总预算截断（验收 F1）。"""
+    ms, st = env
+    monkeypatch.setenv("YULEOSH_MEMORY_PIPELINE_WRITEBACK", "1")
+    st.ensure_workspace_for_project("p1")
+    d = tmp_path / "p1"
+    d.mkdir()
+    s = _FakeSession(d)
+    s.artifacts = {f"step-{i:02d}": f"a{i}.md" for i in range(12)}
+
+    fact = wb.writeback_run_summary(s)
+
+    assert fact is not None
+    assert "等 12 项" in fact["content"]
+    assert "step-11" not in fact["content"]  # 只列前 8 个
+    assert "（run abc123）" in fact["content"]
+    assert len(fact["content"]) < 300

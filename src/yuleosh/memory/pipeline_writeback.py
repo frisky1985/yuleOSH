@@ -28,6 +28,10 @@ _MAX_RUN_FACTS = 20
 # 错误摘要截断长度：错误原文可能很长（堆栈），只留首条前 120 字符。
 _ERR_SNIPPET = 120
 
+# 产物 key 最多列出 8 个，超出聚合为「等 N 项」。全量罗列曾让单条摘要
+# 长达 1600+ 字符，注入时被总预算截断（第一性原理验收 F1 发现）。
+_MAX_ARTIFACT_KEYS = 8
+
 
 def writeback_enabled() -> bool:
     """读 ``YULEOSH_MEMORY_PIPELINE_WRITEBACK``；默认关闭。"""
@@ -39,7 +43,11 @@ def _completed_content(name: str, steps: list, artifacts: dict,
                        run_id: str) -> str:
     total = len(steps)
     done = sum(1 for s in steps if (s or {}).get("status") == "completed")
-    art_keys = ", ".join(sorted(artifacts)) or "无"
+    keys = sorted(artifacts)
+    if len(keys) > _MAX_ARTIFACT_KEYS:
+        art_keys = ", ".join(keys[:_MAX_ARTIFACT_KEYS]) + f" 等 {len(keys)} 项"
+    else:
+        art_keys = ", ".join(keys) or "无"
     return (
         f"Pipeline「{name}」完成：{done}/{total} 步通过；"
         f"产物 {art_keys}（run {run_id}）"
