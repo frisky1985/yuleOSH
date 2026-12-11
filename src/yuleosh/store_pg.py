@@ -85,7 +85,7 @@ class PostgresStore(AbstractStore):
     # Schema & Migration
     # ------------------------------------------------------------------
 
-    _MIGRATION_VERSION = 13  # v0.13: pipelines/ci_runs/reviews/evidence 增加 org_id；PG 全程 CREATE IF NOT EXISTS 幂等，无版本门控 ALTER
+    _MIGRATION_VERSION = 14  # v0.14: 按 cloud-sync 路径回填 pipelines.org_id；PG 幂等建表 + 版本门控回填
 
     def _ensure_schema(self):
         """Create all tables if they don't exist."""
@@ -272,7 +272,19 @@ class PostgresStore(AbstractStore):
                 ALTER TABLE reviews ADD COLUMN IF NOT EXISTS org_id INTEGER;
                 ALTER TABLE evidence ADD COLUMN IF NOT EXISTS org_id INTEGER;
             """)
-            # PG 此前不写 _meta 版本号；这里对齐到 12，使 get_migration_version
+            # v14: 按 cloud-sync 路径回填 pipelines.org_id。建表/加列全程幂等，
+            # 但回填是数据操作，用 _meta 版本门控，避免每次启动都全表扫描。
+            cur.execute(
+                "SELECT value FROM _meta WHERE key='migration_version'"
+            )
+            _prev = cur.fetchone()
+            try:
+                _prev_version = int(_prev[0]) if _prev else 0
+            except (TypeError, ValueError):
+                _prev_version = 0
+            if _prev_version < 14:
+                self._backfill_pipeline_org_id(cur)
+            # PG 此前不写 _meta 版本号；这里对齐到 SQLite，使 get_migration_version
             # 与 SQLite 对称（PG 全程幂等建表，不依赖版本门控）。
             cur.execute(
                 "INSERT INTO _meta (key, value) VALUES ('migration_version', %s) "
@@ -280,6 +292,27 @@ class PostgresStore(AbstractStore):
                 (str(self._MIGRATION_VERSION), str(self._MIGRATION_VERSION)),
             )
         self.conn.commit()
+
+    @staticmethod
+    def _backfill_pipeline_org_id(cur) -> None:
+        """Attribute ``pipelines.org_id`` from cloud-sync ``spec_path`` (v14).
+
+        与 SQLite 的 ``_run_migration_v14`` 同口径：只回填能由路径确定租户的
+        行，其余保持 NULL。
+        """
+        from yuleosh.store import org_id_from_spec_path
+
+        cur.execute(
+            "SELECT id, spec_path FROM pipelines"
+            " WHERE org_id IS NULL AND spec_path IS NOT NULL AND spec_path <> ''"
+        )
+        updates = []
+        for row in cur.fetchall():
+            org_id = org_id_from_spec_path(row[1])
+            if org_id is not None:
+                updates.append((org_id, row[0]))
+        for org_id, row_id in updates:
+            cur.execute("UPDATE pipelines SET org_id=%s WHERE id=%s", (org_id, row_id))
 
     # ------------------------------------------------------------------
     # Multi-tenant: Organizations

@@ -28,6 +28,45 @@ def _session_token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+_CLOUD_SYNC_NESTED = re.compile(r"[/\\]cloud-sync[/\\](\d+)[/\\][^/\\]+[/\\]")
+_CLOUD_SYNC_ANY = re.compile(r"[/\\]cloud-sync[/\\]")
+
+
+def org_id_from_spec_path(spec_path: str | None) -> int | None:
+    """Best-effort tenant attribution for a cloud-sync project path (v14).
+
+    Cloud projects live at ``cloud-sync/<org_id>/<pid>/`` (current layout) or
+    ``cloud-sync/<pid>/`` (legacy flat layout, before ``migrate_legacy``);
+    legacy dirs carry ``org_id`` in their ``project.json``.
+
+    Only deterministic matches are returned: the nested form requires a further
+    path segment after the digits so that a *flat numeric* project id is never
+    mistaken for an org id.  ``None`` means "cannot attribute" — callers keep
+    the row NULL rather than guess.
+    """
+    if not spec_path:
+        return None
+    text = str(spec_path)
+    nested = _CLOUD_SYNC_NESTED.search(text)
+    if nested:
+        return int(nested.group(1))
+    if not _CLOUD_SYNC_ANY.search(text):
+        return None
+    for parent in list(Path(text).parents)[:5]:
+        meta = parent / "project.json"
+        if not meta.is_file():
+            continue
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        try:
+            return int(data.get("org_id"))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 class Store(AbstractStore):
     """SQLite-backed persistent store. Thread-safe, testable.
 
@@ -86,7 +125,7 @@ class Store(AbstractStore):
             del self._local.conn
 
     # Current migration version — bump to trigger new table creation
-    _MIGRATION_VERSION = 13  # v0.13: pipelines/ci_runs/reviews/evidence 增加 org_id（租户归属）
+    _MIGRATION_VERSION = 14  # v0.14: 按 cloud-sync 路径回填 pipelines.org_id（v13 补列）
 
     def _migrate(self):
         # Create or update meta table for tracking migration version
@@ -345,6 +384,8 @@ class Store(AbstractStore):
             self._run_migration_v12()
         if version < 13:
             self._run_migration_v13()
+        if version < 14:
+            self._run_migration_v14()
 
         # Record migration version
         self.conn.execute(
@@ -498,6 +539,32 @@ class Store(AbstractStore):
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN org_id INTEGER")
             except OperationalError:
                 pass
+        self.conn.commit()
+
+    def _run_migration_v14(self):
+        """Migration v14: backfill ``pipelines.org_id`` from cloud-sync paths.
+
+        v13 只补了列；云上项目的目录固定为 ``cloud-sync/<org_id>/<pid>/``，
+        所以历史行可以按 ``spec_path`` 确定归属（与 ``api/evidence.py`` 的租户
+        目录口径一致）。反推不出来的行（CLI/桌面本地项目）保持 NULL —— 它们
+        本来就不属于任何租户，继续计入平台口径。
+
+        ``ci_runs`` / ``reviews`` / ``evidence`` 没有路径列，无法反推，只能
+        从新写入开始归因。
+        """
+        rows = self.conn.execute(
+            "SELECT id, spec_path FROM pipelines"
+            " WHERE org_id IS NULL AND spec_path IS NOT NULL AND spec_path <> ''"
+        ).fetchall()
+        updates = []
+        for row in rows:
+            org_id = org_id_from_spec_path(row["spec_path"])
+            if org_id is not None:
+                updates.append((org_id, row["id"]))
+        if updates:
+            self.conn.executemany(
+                "UPDATE pipelines SET org_id=? WHERE id=?", updates
+            )
         self.conn.commit()
 
     # ------------------------------------------------------------------

@@ -336,3 +336,88 @@ class TestTenancyMigration:
             Store.reset()
 
 
+class TestTenancyBackfill:
+    """v14: 历史 pipelines 行按 cloud-sync 路径回填 org_id。
+
+    只回填能由路径/元数据确定租户的行；无法确定（CLI/桌面本地项目）保持
+    NULL，继续计入平台口径。
+    """
+
+    @pytest.fixture
+    def store(self, tmp_path):
+        from yuleosh.store import Store
+
+        Store.reset()
+        s = Store(str(tmp_path / "test.db"))
+        yield s
+        s.close()
+        Store.reset()
+
+    @staticmethod
+    def _org_id(store, name):
+        row = store.conn.execute(
+            "SELECT org_id FROM pipelines WHERE name=?", (name,)
+        ).fetchone()
+        return row["org_id"]
+
+    @staticmethod
+    def _seed_spec(tmp_path, *parts) -> str:
+        spec = tmp_path.joinpath(*parts, "spec.md")
+        spec.parent.mkdir(parents=True, exist_ok=True)
+        spec.write_text("x", encoding="utf-8")
+        return str(spec)
+
+    def test_nested_layout_attributed_and_excluded(self, tmp_path, store):
+        demo = store.create_organization("yuleosh Demo", "demo")
+        spec = self._seed_spec(tmp_path, "cloud-sync", str(demo["id"]), "p1")
+        store.save_pipeline("demo-run", {"status": "completed", "spec_path": spec})
+
+        store._run_migration_v14()
+
+        assert self._org_id(store, "demo-run") == demo["id"]
+        assert store.get_usage_stats(exclude_demo=True)["total_pipelines"] == 0
+
+    def test_legacy_flat_layout_uses_project_json(self, tmp_path, store):
+        demo = store.create_organization("yuleosh Demo", "demo")
+        spec = self._seed_spec(tmp_path, "cloud-sync", "p1")
+        (tmp_path / "cloud-sync" / "p1" / "project.json").write_text(
+            json.dumps({"id": "p1", "org_id": str(demo["id"])}), encoding="utf-8"
+        )
+        store.save_pipeline("legacy-demo", {"status": "completed", "spec_path": spec})
+
+        store._run_migration_v14()
+
+        assert self._org_id(store, "legacy-demo") == demo["id"]
+
+    def test_flat_numeric_id_is_not_treated_as_org(self, tmp_path, store):
+        # cloud-sync/7/spec.md —— 7 也可能是 project id，不能当 org id 猜
+        spec = self._seed_spec(tmp_path, "cloud-sync", "7")
+        (tmp_path / "cloud-sync" / "7" / "project.json").write_text(
+            json.dumps({"id": "7"}), encoding="utf-8"
+        )
+        store.save_pipeline("ambiguous", {"status": "completed", "spec_path": spec})
+
+        store._run_migration_v14()
+
+        assert self._org_id(store, "ambiguous") is None
+
+    def test_local_project_path_stays_unattributed(self, tmp_path, store):
+        spec = self._seed_spec(tmp_path, "work", "local-proj")
+        store.save_pipeline("local-run", {"status": "completed", "spec_path": spec})
+
+        store._run_migration_v14()
+
+        assert self._org_id(store, "local-run") is None
+        assert store.get_usage_stats(exclude_demo=True)["total_pipelines"] == 1
+
+    def test_backfill_is_idempotent(self, tmp_path, store):
+        demo = store.create_organization("yuleosh Demo", "demo")
+        spec = self._seed_spec(tmp_path, "cloud-sync", str(demo["id"]), "p1")
+        store.save_pipeline("demo-run", {"status": "completed", "spec_path": spec})
+
+        store._run_migration_v14()
+        store._run_migration_v14()
+
+        assert self._org_id(store, "demo-run") == demo["id"]
+
+
