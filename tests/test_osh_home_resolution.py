@@ -180,14 +180,17 @@ class TestEvidenceReadPaths:
         """GIVEN env 重定向 THEN 列表读的是重定向后的目录。"""
         ev = tmp_path / ".osh" / "evidence"
         ev.mkdir(parents=True)
-        (ev / "traceability-matrix.json").write_text("{}", encoding="utf-8")
+        # 人可读产物才会进列表；机器真源（.json）按设计隐藏，仅可经
+        # /api/v1/evidence/file?name= 下载，故这里用 .md 断言重定向生效。
+        (ev / "traceability-matrix.md").write_text("# matrix\n", encoding="utf-8")
+        (ev / "manifest.json").write_text("{}", encoding="utf-8")
         monkeypatch.setenv("OSH_HOME", str(tmp_path))
 
         from yuleosh.api.evidence import _list_evidence_files
 
         payload, status = _list_evidence_files()
         assert status == 200
-        assert [f["name"] for f in payload["data"]["files"]] == ["traceability-matrix.json"]
+        assert [f["name"] for f in payload["data"]["files"]] == ["traceability-matrix.md"]
 
     def test_generate_guard_accepts_redirected_root(self, monkeypatch, tmp_path):
         """GIVEN env 重定向 THEN 守卫用同一个根判定 project_dir。"""

@@ -917,11 +917,13 @@ class TestEvidence:
             assert data["count"] == 0
 
     def test_list_files_with_data(self, tmp_path, monkeypatch):
-        """Create mock evidence files."""
+        """List only human-readable artifacts; machine JSON stays hidden."""
         from yuleosh.api.evidence import handle_evidence
         ev_dir = tmp_path / ".osh" / "evidence"
         ev_dir.mkdir(parents=True, exist_ok=True)
         (ev_dir / "report.pdf").write_text("report data")
+        (ev_dir / "coverage.md").write_text("# coverage")
+        # 机器真源（.json）按设计不进 UI 列表，只可单文件下载。
         (ev_dir / "trace.json").write_text("{}")
         monkeypatch.setattr("yuleosh.api.OSH_HOME", str(tmp_path))
         result, status = handle_evidence("GET", "files", {}, {}, current_user={"user_id": 1, "org_id": 1, "email": "t@t.com", "role": "admin"})
@@ -930,7 +932,8 @@ class TestEvidence:
         assert data["count"] == 2
         names = {f["name"] for f in data["files"]}
         assert "report.pdf" in names
-        assert "trace.json" in names
+        assert "coverage.md" in names
+        assert "trace.json" not in names
 
     def test_download_pack_not_found(self, tmp_path):
         from yuleosh.api.evidence import handle_evidence
