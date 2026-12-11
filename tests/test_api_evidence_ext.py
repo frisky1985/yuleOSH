@@ -233,3 +233,129 @@ class TestEvidenceFileDownload:
                 handler=None, current_user=_USER,
             )
         assert code == 404
+
+
+class TestEvidenceProjectScope:
+    """``?project_id=`` scopes read endpoints; omitted → global fallback.
+
+    Compatibility contract: legacy single-workspace deployments keep reading
+    ``.osh/evidence``; per-project reads prefer the cloud-sync layout and fall
+    back to the desktop workspace layout, never leaking the global dir.
+    """
+
+    def _cloud_ev(self, home, pid="p1"):
+        d = home / "cloud-sync" / pid / "files" / "evidence"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def test_files_project_cloud_sync(self, tmp_path):
+        """Cloud-sync layout is preferred and machine files stay hidden."""
+        ev = self._cloud_ev(tmp_path)
+        (ev / "traceability-matrix.md").write_text("# m\n", encoding="utf-8")
+        (ev / "manifest.json").write_text("{}", encoding="utf-8")
+        with patch.dict(os.environ, {"OSH_HOME": str(tmp_path)}):
+            result, code = handle_evidence(
+                "GET", "files", {}, {"project_id": "p1"}, current_user=_USER,
+            )
+        assert code == 200
+        assert [f["name"] for f in result["data"]["files"]] == [
+            "traceability-matrix.md"
+        ]
+        assert result["data"]["scope"] == "project"
+        assert result["data"]["project_id"] == "p1"
+
+    def test_files_project_desktop_workspace(self, tmp_path):
+        """Falls back to the desktop workspace layout when no cloud-sync dir."""
+        ws = tmp_path / "desktop-ws"
+        ev = ws / "p2" / "evidence"
+        ev.mkdir(parents=True)
+        (ev / "aspice.md").write_text("x", encoding="utf-8")
+        with patch.dict(os.environ, {
+            "OSH_HOME": str(tmp_path / "osh"),
+            "YULEOSH_DESKTOP_HOME": str(ws),
+        }):
+            result, code = handle_evidence(
+                "GET", "files", {}, {"project_id": "p2"}, current_user=_USER,
+            )
+        assert code == 200
+        assert result["data"]["count"] == 1
+        assert result["data"]["files"][0]["name"] == "aspice.md"
+
+    def test_files_global_fallback(self, tmp_path):
+        """No project_id → legacy global ``.osh/evidence``."""
+        ev = tmp_path / ".osh" / "evidence"
+        ev.mkdir(parents=True)
+        (ev / "global.md").write_text("g", encoding="utf-8")
+        with patch.dict(os.environ, {"OSH_HOME": str(tmp_path)}):
+            result, code = handle_evidence(
+                "GET", "files", {}, {}, current_user=_USER,
+            )
+        assert code == 200
+        assert result["data"]["scope"] == "global"
+        assert result["data"]["project_id"] is None
+        assert result["data"]["files"][0]["name"] == "global.md"
+
+    def test_unknown_project_does_not_leak_global(self, tmp_path):
+        """A project id with nothing synced must NOT fall back to global."""
+        ev = tmp_path / ".osh" / "evidence"
+        ev.mkdir(parents=True)
+        (ev / "global.md").write_text("g", encoding="utf-8")
+        with patch.dict(os.environ, {
+            "OSH_HOME": str(tmp_path),
+            "YULEOSH_DESKTOP_HOME": str(tmp_path / "ws"),
+        }):
+            result, code = handle_evidence(
+                "GET", "files", {}, {"project_id": "nope"}, current_user=_USER,
+            )
+        assert code == 200
+        assert result["data"]["count"] == 0
+
+    @pytest.mark.parametrize("bad", ["../etc", "a/b", "a\\b", "a b", ".", ".."])
+    def test_invalid_project_id_rejected(self, bad, tmp_path):
+        """Traversal / separator / dot-segment ids → 400, not silent fallback."""
+        with patch.dict(os.environ, {"OSH_HOME": str(tmp_path)}):
+            result, code = handle_evidence(
+                "GET", "files", {}, {"project_id": bad}, current_user=_USER,
+            )
+        assert code == 400
+        assert "Invalid project id" in result["error"]
+
+    def test_history_project(self, tmp_path):
+        """History is scoped to the project's snapshots."""
+        ev = self._cloud_ev(tmp_path)
+        (ev / "compliance-pack-20260101-000000.zip").write_bytes(b"PK\x03\x04")
+        (ev / "compliance-pack.zip").write_bytes(b"PK\x03\x04")
+        with patch.dict(os.environ, {"OSH_HOME": str(tmp_path)}):
+            result, code = handle_evidence(
+                "GET", "history", {}, {"project_id": "p1"}, current_user=_USER,
+            )
+        assert code == 200
+        assert result["data"]["count"] == 1
+        assert result["data"]["has_latest"] is True
+
+    def test_download_file_project(self, tmp_path):
+        """Single-file download reads from the project's evidence dir."""
+        ev = self._cloud_ev(tmp_path)
+        (ev / "report.md").write_text("# r\n", encoding="utf-8")
+        with patch.dict(os.environ, {"OSH_HOME": str(tmp_path)}), _auth_patch():
+            h = _fake_handler()
+            out = handle_evidence(
+                "GET", "file", {},
+                {"name": "report.md", "project_id": "p1"},
+                handler=h, current_user=_USER,
+            )
+        assert out is None
+        assert h.written == b"# r\n"
+
+    def test_download_pack_project(self, tmp_path):
+        """Pack download reads the project's compliance-pack.zip."""
+        ev = self._cloud_ev(tmp_path)
+        (ev / "compliance-pack.zip").write_bytes(b"PK\x03\x04pack")
+        with patch.dict(os.environ, {"OSH_HOME": str(tmp_path)}), _auth_patch():
+            h = _fake_handler()
+            out = handle_evidence(
+                "GET", "pack", {}, {"project_id": "p1"},
+                handler=h, current_user=_USER,
+            )
+        assert out is None
+        assert h.written == b"PK\x03\x04pack"

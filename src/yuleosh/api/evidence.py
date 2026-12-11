@@ -41,9 +41,70 @@ def _ev_home() -> str:
     return resolve_osh_home(OSH_HOME)
 
 
+def _desktop_workspace_root() -> Path:
+    """Desktop workspace root — mirrors ``desktop.workspace.workspace_root``.
+
+    不直接 import 该模块：桌面工作区在 SaaS 侧可能不存在，且这里只需要
+    路径推导，避免把 desktop 依赖带进 api 层。
+    """
+    return Path(os.environ.get(
+        "YULEOSH_DESKTOP_HOME",
+        str(Path.home() / "yuleosh-workspace"),
+    ))
+
+
+def _validate_project_id(raw: str | None) -> tuple[str, tuple[dict, int] | None]:
+    """Validate an optional ``project_id`` query param.
+
+    Empty → ("", None) meaning "global scope".  Anything that is not a bare
+    ``[A-Za-z0-9_-]+`` segment is rejected with 400 instead of silently
+    falling back to the global evidence dir (a typo must not leak it).
+    """
+    pid = (raw or "").strip()
+    if not pid:
+        return "", None
+    if not all(c.isalnum() or c in "-_" for c in pid):
+        return "", json_error("Invalid project id", 400)
+    return pid, None
+
+
+def _resolve_evidence_dir(project_id: str = "") -> Path:
+    """Resolve the evidence directory to read from.
+
+    Compatibility contract (2026-12):
+      - no ``project_id`` → the legacy global ``.osh/evidence`` (single
+        workspace deployments keep working unchanged);
+      - ``project_id`` given → that project's evidence dir, preferring the
+        cloud-sync layout (``cloud-sync/<id>/files/evidence``) and falling
+        back to the desktop workspace layout (``<workspace>/<id>/evidence``).
+
+    The per-project path only affects **reads**; generation still writes to
+    the global dir, so callers should pass ``project_id`` on every request.
+    """
+    if not project_id:
+        return Path(_ev_home()) / ".osh" / "evidence"
+    home = Path(_ev_home())
+    candidates = [
+        home / "cloud-sync" / project_id / "files" / "evidence",
+        _desktop_workspace_root() / project_id / "evidence",
+    ]
+    for cand in candidates:
+        if cand.is_dir():
+            return cand
+    # Nothing synced yet — return the primary candidate so listing is empty
+    # and downloads 404, rather than leaking the global evidence dir.
+    return candidates[0]
+
+
 @require_auth
 def handle_evidence(method: str, path_tail: str, body: dict, query: dict, handler=None, **kwargs):
-    """Route to evidence sub-resources."""
+    """Route to evidence sub-resources.
+
+    ``project_id`` (query param) scopes the read-only endpoints
+    (files/history/pack/file) to a single project; when omitted they fall
+    back to the legacy global ``.osh/evidence`` directory.
+    """
+    project_id = _qp(query or {}, "project_id")
     if path_tail == "generate" and method == "POST":
         return _generate_evidence(body)
     elif path_tail == "stage" and method == "POST":
@@ -55,9 +116,9 @@ def handle_evidence(method: str, path_tail: str, body: dict, query: dict, handle
     elif path_tail == "status" and method == "GET":
         return _get_status()
     elif path_tail == "files" and method == "GET":
-        return _list_evidence_files()
+        return _list_evidence_files(project_id)
     elif path_tail == "history" and method == "GET":
-        return _list_evidence_history()
+        return _list_evidence_history(project_id)
     elif path_tail == "pack" and method == "GET":
         return _download_pack(handler, query)
     elif path_tail == "file" and method == "GET":
@@ -332,8 +393,11 @@ def _is_human_evidence_file(f: Path) -> bool:
     return f.suffix.lower() in _EVIDENCE_HUMAN_SUFFIXES
 
 
-def _list_evidence_files() -> tuple[dict, int]:
+def _list_evidence_files(project_id: str = "") -> tuple[dict, int]:
     """GET /api/v1/evidence/files — list generated evidence files.
+
+    ``?project_id=<id>`` scopes to that project's evidence dir; omitted →
+    legacy global ``.osh/evidence``.
 
     Only human-readable artifacts (md/html/pdf/xlsx/csv/txt and the
     compliance-pack.zip bundle) are returned.  Machine-authoritative
@@ -342,7 +406,10 @@ def _list_evidence_files() -> tuple[dict, int]:
     still downloadable via ``/api/v1/evidence/file?name=<bare>`` so that
     the evidence chain verifier and audit automation can fetch them.
     """
-    ev_dir = Path(_ev_home()) / ".osh" / "evidence"
+    pid, err = _validate_project_id(project_id)
+    if err:
+        return err
+    ev_dir = _resolve_evidence_dir(pid)
     files = []
     if ev_dir.exists():
         for f in sorted(ev_dir.iterdir()):
@@ -354,16 +421,25 @@ def _list_evidence_files() -> tuple[dict, int]:
                     "type": f.suffix.lstrip("."),
                 })
 
-    return json_ok({"files": files, "count": len(files)})
+    return json_ok({
+        "files": files,
+        "count": len(files),
+        "project_id": pid or None,
+        "scope": "project" if pid else "global",
+    })
 
 
-def _list_evidence_history() -> tuple[dict, int]:
+def _list_evidence_history(project_id: str = "") -> tuple[dict, int]:
     """GET /api/v1/evidence/history — list versioned evidence pack snapshots.
 
     Each generation snapshots compliance-pack.zip to compliance-pack-<ts>.zip,
     so this returns a chronological (newest-first) list of downloadable versions.
+    ``?project_id=<id>`` scopes to that project.
     """
-    ev_dir = Path(_ev_home()) / ".osh" / "evidence"
+    pid, err = _validate_project_id(project_id)
+    if err:
+        return err
+    ev_dir = _resolve_evidence_dir(pid)
     versions = []
     if ev_dir.exists():
         # Sort by mtime (newest first) — not by name, because same-second
@@ -385,6 +461,8 @@ def _list_evidence_history() -> tuple[dict, int]:
         "versions": versions,
         "count": len(versions),
         "has_latest": latest.exists(),
+        "project_id": pid or None,
+        "scope": "project" if pid else "global",
     })
 
 
@@ -469,10 +547,16 @@ def _download_pack(handler, query: dict | None = None) -> tuple[dict, int]:
     """GET /api/v1/evidence/pack — download compliance ZIP pack.
 
     With ?version=<name> downloads a specific history snapshot; otherwise the
-    latest compliance-pack.zip.  version must be a bare filename (path-traversal
-    guarded) and resolve inside the evidence dir.
+    latest compliance-pack.zip.  ?project_id=<id> scopes to a project's
+    evidence dir; omitted → global.  version must be a bare filename
+    (path-traversal guarded) and resolve inside the evidence dir.
     """
-    ev_dir = Path(_ev_home()) / ".osh" / "evidence"
+    pid, err = _validate_project_id(
+        _qp(query or {}, "project_id") if query else ""
+    )
+    if err:
+        return err
+    ev_dir = _resolve_evidence_dir(pid)
     version = _qp(query or {}, "version").strip() if query else ""
 
     # Only treat ?version= as a real snapshot when it looks like one
@@ -557,10 +641,17 @@ def _download_file(handler, query: dict | None = None) -> tuple[dict, int] | Non
 
     SECURITY: `name` must be a bare file name (no path separators, no
     dot-segments, no quote/newline/NUL to keep Content-Disposition well-formed),
-    and the resolved path must stay inside .osh/evidence (also blocks symlink
+    and the resolved path must stay inside the evidence dir (also blocks symlink
     escapes).  Missing file → 404, bad name → 400.
+
+    ``?project_id=<id>`` scopes to a project's evidence dir; omitted → global.
     """
-    ev_dir = Path(_ev_home()).resolve() / ".osh" / "evidence"
+    pid, err = _validate_project_id(
+        _qp(query or {}, "project_id") if query else ""
+    )
+    if err:
+        return err
+    ev_dir = _resolve_evidence_dir(pid).resolve()
     name = (_qp(query or {}, "name") or "").strip()
 
     if (
