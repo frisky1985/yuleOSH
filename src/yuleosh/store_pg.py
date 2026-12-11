@@ -690,6 +690,10 @@ class PostgresStore(AbstractStore):
         self.conn.commit()
 
     def get_monthly_usage_by_user(self, org_id: int) -> list[dict]:
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return []
         with self.conn.cursor() as cur:
             month_start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
             cur.execute(
@@ -710,6 +714,10 @@ class PostgresStore(AbstractStore):
             } for r in rows]
 
     def get_monthly_usage(self, org_id: int) -> dict:
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return {"project_count": 0, "pipeline_runs": 0, "llm_tokens": 0, "storage_mb": 0}
         with self.conn.cursor() as cur:
             month_start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
             cur.execute(

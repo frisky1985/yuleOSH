@@ -121,3 +121,11 @@ class TestDemoExclusion:
         store.get_organization.return_value = {"id": 7}
 
         assert dcs.is_demo_org(store, "7") is True
+
+    def test_matches_by_slug_without_user_lookup(self):
+        # PostgresStore has no get_user_by_email — slug fallback must work.
+        store = MagicMock(spec=["get_organization"])
+        store.get_organization.return_value = {"id": 8}
+
+        assert dcs.is_demo_org(store, "8") is True
+        assert dcs.is_demo_org(store, "9") is False

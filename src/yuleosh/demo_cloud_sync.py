@@ -62,9 +62,11 @@ def is_demo_org(store, org_id: Any) -> bool:
     ``ensure_demo_account``), so email attribution is checked first.
     """
     target = str(org_id)
-    user = store.get_user_by_email(DEMO_EMAIL)
-    if user and user.get("org_id") is not None and str(user["org_id"]) == target:
-        return True
+    getter = getattr(store, "get_user_by_email", None)
+    if callable(getter):
+        user = getter(DEMO_EMAIL)
+        if user and user.get("org_id") is not None and str(user["org_id"]) == target:
+            return True
     org = store.get_organization(DEMO_ORG_SLUG)
     return bool(org and str(org.get("id")) == target)
 

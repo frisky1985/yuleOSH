@@ -101,8 +101,8 @@ def handle_get_usage(method: str, path_tail: str, body: dict, query: dict,
     llm_tokens_limit = 0
     by_user: list[dict] = []
     is_demo = False
-    from yuleosh.store import Store
     from yuleosh.demo_cloud_sync import is_demo_org
+    from yuleosh.store import Store
     org = None
     try:
         store = Store()
@@ -218,6 +218,15 @@ def handle_upgrade_plan(method: str, path_tail: str, body: dict, query: dict,
         return {"error": f"Invalid plan. Choose 'pro' or 'enterprise'"}, 400
 
     tenant_slug = _get_tenant_slug(user)
+
+    from yuleosh.demo_cloud_sync import is_demo_org
+    from yuleosh.store import Store
+
+    _store = Store()
+    _org = _store.get_organization(tenant_slug)
+    if _org and is_demo_org(_store, _org["id"]):
+        return {"error": "Demo tenant is not billable"}, 403
+
     success_url = body.get("success_url", "/billing")
     cancel_url = body.get("cancel_url", "/billing")
 

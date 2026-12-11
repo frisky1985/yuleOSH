@@ -1357,6 +1357,18 @@ class Store(AbstractStore):
         user_id is matched as text (the dev user is the string "local-dev";
         real users carry an int id — SQLite stores both, so CAST avoids misses).
         """
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return {
+                "user_id": user_id,
+                "pipeline_runs": 0,
+                "llm_calls": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "cost": 0.0,
+                "current_model": None,
+            }
         uid = str(user_id)
         pipeline_runs = self.conn.execute(
             "SELECT COALESCE(SUM(amount), 0) FROM usage_log"
