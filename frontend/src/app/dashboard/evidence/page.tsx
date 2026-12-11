@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/api-fetch";
+import { getDashboardProjects, type DashboardProject } from "@/lib/api";
 
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -35,6 +36,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 interface EvidenceFile {
   name: string;
@@ -115,6 +123,22 @@ export default function EvidencePage() {
   const [packTarget, setPackTarget] = useState<{ version?: string } | null>(null);
   const [packFormats, setPackFormats] = useState<string[]>([]);
 
+  // 项目维度：为空 = 当前工作区（全局 .osh/evidence，兼容旧行为）。
+  const [projects, setProjects] = useState<DashboardProject[]>([]);
+  const [selectedProject, setSelectedProject] = useState<string>("");
+
+  // 加载项目列表（失败则只保留「当前工作区（全局）」，不阻断证据页）。
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await getDashboardProjects();
+        setProjects(res.projects || []);
+      } catch {
+        setProjects([]);
+      }
+    })();
+  }, []);
+
   // P1 渐进执行模式 (2026-10-18)
   const [incremental, setIncremental] = useState<boolean>(false);
   const [incStatus, setIncStatus] = useState<IncrementalStatus | null>(null);
@@ -190,8 +214,11 @@ export default function EvidencePage() {
   /** 返回本次加载到的文件数（供生成后计算真实增量，闭包里的 files 是旧值）。 */
   const fetchEvidence = useCallback(async (): Promise<number> => {
     let count = 0;
+    const query = selectedProject
+      ? `?project_id=${encodeURIComponent(selectedProject)}`
+      : "";
     await apiFetch<{ files: EvidenceFile[]; count: number }>(
-      "/api/v1/evidence/files",
+      `/api/v1/evidence/files${query}`,
     )
       .then((data) => {
         setFiles(data.files || []);
@@ -201,7 +228,7 @@ export default function EvidencePage() {
           versions: HistoryVersion[];
           count: number;
           has_latest: boolean;
-        }>("/api/v1/evidence/history")
+        }>(`/api/v1/evidence/history${query}`)
           .then((h) => {
             setHistory(h.versions || []);
           })
@@ -216,7 +243,7 @@ export default function EvidencePage() {
         setLoading(false);
       });
     return count;
-  }, []);
+  }, [selectedProject]);
 
   const load = useCallback(async (): Promise<number> => {
     setLoading(true);
@@ -310,6 +337,7 @@ export default function EvidencePage() {
 
   const handleDownloadPack = (extraFormats: string[] = [], version?: string) => {
     const params = new URLSearchParams();
+    if (selectedProject) params.set("project_id", selectedProject);
     if (version) params.set("version", version);
     if (extraFormats.length) params.set("formats", ["md", ...extraFormats].join(","));
     const qs = params.toString();
@@ -330,6 +358,7 @@ export default function EvidencePage() {
   // （GET /api/v1/evidence/file?name=x.md&format=pdf）。
   const handleDownloadFile = (name: string, format: string = "md") => {
     const params = new URLSearchParams({ name });
+    if (selectedProject) params.set("project_id", selectedProject);
     if (format !== "md") params.set("format", format);
     const a = document.createElement("a");
     a.href = `/api/v1/evidence/file?${params.toString()}`;
@@ -359,6 +388,32 @@ export default function EvidencePage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {/* 项目维度：默认「当前工作区（全局）」= 旧行为不变 */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-[#94a3b8]">项目</span>
+              <Select
+                value={selectedProject || "__global__"}
+                onValueChange={(v) => {
+                  setSelectedProject(!v || v === "__global__" ? "" : v);
+                  // 切换项目时丢弃上一项目的浮层上下文。
+                  setPreviewFile(null);
+                  setDownloadTarget(null);
+                  setPackTarget(null);
+                }}
+              >
+                <SelectTrigger size="sm" className="w-48 border-[#1e293b]">
+                  <SelectValue placeholder="当前工作区" />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectItem value="__global__">当前工作区（全局）</SelectItem>
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             {/* P1 渐进模式开关 (2026-10-18) */}
             <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
               <input
@@ -388,6 +443,11 @@ export default function EvidencePage() {
             <Button
               onClick={() => void handleGenerate()}
               disabled={generating}
+              title={
+                selectedProject
+                  ? "生成仍写入当前工作区（全局）；按项目生成将在后续接入"
+                  : undefined
+              }
               className="bg-gradient-to-r from-[#722ed1] to-[#1677ff] text-white hover:from-[#722ed1]/90 hover:to-[#1677ff]/90"
             >
               {generating ? (
@@ -747,6 +807,7 @@ export default function EvidencePage() {
       <EvidencePreviewDialog
         open={previewFile !== null}
         file={previewFile}
+        projectId={selectedProject}
         onOpenChange={(open) => {
           if (!open) setPreviewFile(null);
         }}

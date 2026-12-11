@@ -74,9 +74,12 @@ def _resolve_evidence_dir(project_id: str = "") -> Path:
     Compatibility contract (2026-12):
       - no ``project_id`` → the legacy global ``.osh/evidence`` (single
         workspace deployments keep working unchanged);
-      - ``project_id`` given → that project's evidence dir, preferring the
-        cloud-sync layout (``cloud-sync/<id>/files/evidence``) and falling
-        back to the desktop workspace layout (``<workspace>/<id>/evidence``).
+      - ``project_id`` given → that project's evidence dir, checked against
+        every known layout in priority order:
+          1. ``projects/<id>/.osh/evidence``  (SaaS store project pipeline)
+          2. ``cloud-sync/<id>/files/evidence`` (synced desktop project)
+          3. ``<desktop-workspace>/<id>/.osh/evidence`` (local pipeline)
+          4. ``<desktop-workspace>/<id>/evidence`` (artifact folder)
 
     The per-project path only affects **reads**; generation still writes to
     the global dir, so callers should pass ``project_id`` on every request.
@@ -84,15 +87,18 @@ def _resolve_evidence_dir(project_id: str = "") -> Path:
     if not project_id:
         return Path(_ev_home()) / ".osh" / "evidence"
     home = Path(_ev_home())
+    workspace = _desktop_workspace_root()
     candidates = [
+        home / "projects" / project_id / ".osh" / "evidence",
         home / "cloud-sync" / project_id / "files" / "evidence",
-        _desktop_workspace_root() / project_id / "evidence",
+        workspace / project_id / ".osh" / "evidence",
+        workspace / project_id / "evidence",
     ]
     for cand in candidates:
         if cand.is_dir():
             return cand
-    # Nothing synced yet — return the primary candidate so listing is empty
-    # and downloads 404, rather than leaking the global evidence dir.
+    # Nothing generated/synced yet — return the primary candidate so listing
+    # is empty and downloads 404, rather than leaking the global evidence dir.
     return candidates[0]
 
 
