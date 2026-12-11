@@ -28,7 +28,7 @@ setup(
     ],
     extras_require={
         "saas": ["bcrypt>=5.0", "pyjwt>=2.13", "psycopg2-binary>=2.9", "pyserial>=3.5", "stripe>=15.0"],
-        "dev": ["pytest", "pytest-cov", "pytest-mock"],
+        "dev": ["pytest", "pytest-cov", "pytest-mock", "numpy>=1.26"],
     },
     # NOTE: console_scripts entry point is defined in pyproject.toml
     # (yuleosh = yuleosh._entry:main). This file is legacy-only.

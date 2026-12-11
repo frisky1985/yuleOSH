@@ -11,13 +11,14 @@ tests / evidence) that the desktop produced.
 Storage layout (under ``OSH_HOME/cloud-sync/``)::
 
     cloud-sync/
-      {project_id}/
-        project.json        # project metadata
-        artifacts.json      # artifact tree
-        files/              # materialized artifact files
-          requirements/requirements.md
-          code/src/main.c
-          ...
+      {org_id}/               # tenant boundary — never shared across orgs
+        {project_id}/
+          project.json        # project metadata (includes org_id)
+          artifacts.json      # artifact tree
+          files/              # materialized artifact files
+            requirements/requirements.md
+            code/src/main.c
+            ...
 
 Endpoints
 ---------
@@ -38,40 +39,63 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from yuleosh.api.middleware import require_auth
+
 log = logging.getLogger("api.desktop_sync")
 
 
-def _sync_root() -> Path:
-    """Return the cloud-sync storage root (created if missing)."""
+def _safe_segment(value: Any) -> str:
+    """Keep only ``[A-Za-z0-9_-]`` — used for org/project path segments."""
+    return "".join(c for c in str(value or "") if c.isalnum() or c in "-_")
+
+
+def _sync_root(org_id: str) -> Path:
+    """Return the **per-tenant** cloud-sync root (created if missing).
+
+    Tenant isolation (2026-12): each org owns ``cloud-sync/<org_id>/`` so a
+    logged-in user can only ever address projects inside their own org.
+    """
     osh_home = os.environ.get("OSH_HOME", str(Path.home() / ".yuleosh"))
-    root = Path(osh_home) / "cloud-sync"
+    root = Path(osh_home) / "cloud-sync" / org_id
     root.mkdir(parents=True, exist_ok=True)
     return root
 
 
-def _project_dir(project_id: str) -> Path:
-    # Prevent path traversal.
-    safe = "".join(c for c in project_id if c.isalnum() or c in "-_")
-    if safe != project_id:
+def _project_dir(org_id: str, project_id: str) -> Path:
+    # Prevent path traversal (org_id is pre-sanitised by the dispatcher).
+    safe = _safe_segment(project_id)
+    if not safe or safe != project_id:
         raise ValueError("Invalid project id")
-    return _sync_root() / safe
+    return _sync_root(org_id) / safe
 
 
 def _json(data: dict, status: int = 200):
     return data, status
 
 
+@require_auth
 def handle_desktop_sync(method: str, path_tail: str, body: Any, query: dict,
-                        handler=None) -> tuple:
-    """Dispatcher for /api/v1/desktop-sync routes."""
+                        handler=None, **kwargs) -> tuple:
+    """Dispatcher for /api/v1/desktop-sync routes (org-scoped).
+
+    Every operation is confined to the authenticated user's ``org_id``;
+    a missing org fails closed with 401 rather than falling back to a
+    shared directory.
+    """
+    current_user = (kwargs or {}).get("current_user") or {}
+    org_id = _safe_segment(current_user.get("org_id"))
+    if not org_id:
+        log.error("desktop-sync called without current_user.org_id — failing closed")
+        return _json({"ok": False, "error": "无法识别当前用户组织 (org_id 缺失)"}, 401)
+
     parts = (path_tail or "").strip("/").split("/")
 
     # POST /api/v1/desktop-sync  → receive a synced project
     if not parts or parts == [""]:
         if method == "POST":
-            return _receive_sync(body)
+            return _receive_sync(org_id, body)
         if method == "GET":
-            return _list_synced()
+            return _list_synced(org_id)
         return _json({"ok": False, "error": "Method not allowed"}, 405)
 
     project_id = parts[0]
@@ -79,16 +103,16 @@ def handle_desktop_sync(method: str, path_tail: str, body: Any, query: dict,
     # /api/v1/desktop-sync/{id}
     if len(parts) == 1:
         if method == "GET":
-            return _get_synced(project_id)
+            return _get_synced(org_id, project_id)
         if method == "DELETE":
-            return _delete_synced(project_id)
+            return _delete_synced(org_id, project_id)
         return _json({"ok": False, "error": "Method not allowed"}, 405)
 
     # /api/v1/desktop-sync/{id}/files/{path...}
     if len(parts) >= 2 and parts[1] == "files":
         rel = "/".join(parts[2:])
         if method == "GET":
-            return _read_synced_file(project_id, rel)
+            return _read_synced_file(org_id, project_id, rel)
         return _json({"ok": False, "error": "Method not allowed"}, 405)
 
     return _json({"ok": False, "error": f"Unknown sub-resource: {parts[1]}"}, 404)
@@ -96,7 +120,7 @@ def handle_desktop_sync(method: str, path_tail: str, body: Any, query: dict,
 
 # ── Handlers ──────────────────────────────────────────────────────────────
 
-def _receive_sync(body: Any) -> tuple:
+def _receive_sync(org_id: str, body: Any) -> tuple:
     """Receive a desktop project sync and persist it to cloud storage.
 
     Supports both full and incremental modes:
@@ -113,15 +137,16 @@ def _receive_sync(body: Any) -> tuple:
         return _json({"ok": False, "error": "project_id is required"}, 400)
 
     try:
-        proj_dir = _project_dir(project_id)
+        proj_dir = _project_dir(org_id, project_id)
     except ValueError:
         return _json({"ok": False, "error": "Invalid project id"}, 400)
 
     proj_dir.mkdir(parents=True, exist_ok=True)
 
-    # Persist metadata.
+    # Persist metadata (org_id is recorded for audit / ownership checks).
     meta = data.get("project", {})
     meta["id"] = project_id
+    meta["org_id"] = org_id
     meta["synced_at"] = data.get("synced_at", datetime.now().isoformat())
     meta["cloud_synced"] = True
     (proj_dir / "project.json").write_text(
@@ -211,9 +236,9 @@ def _receive_sync(body: Any) -> tuple:
     }, 201)
 
 
-def _list_synced() -> tuple:
-    """List all cloud-synced desktop projects."""
-    root = _sync_root()
+def _list_synced(org_id: str) -> tuple:
+    """List cloud-synced desktop projects for the current org only."""
+    root = _sync_root(org_id)
     projects = []
     for entry in sorted(root.iterdir(), reverse=True):
         if not entry.is_dir():
@@ -229,10 +254,10 @@ def _list_synced() -> tuple:
     return _json({"ok": True, "projects": projects})
 
 
-def _get_synced(project_id: str) -> tuple:
+def _get_synced(org_id: str, project_id: str) -> tuple:
     """Get a synced project's metadata + artifact tree."""
     try:
-        proj_dir = _project_dir(project_id)
+        proj_dir = _project_dir(org_id, project_id)
     except ValueError:
         return _json({"ok": False, "error": "Invalid project id"}, 400)
     meta_path = proj_dir / "project.json"
@@ -249,10 +274,10 @@ def _get_synced(project_id: str) -> tuple:
     return _json({"ok": True, "project": meta, "artifacts": tree})
 
 
-def _read_synced_file(project_id: str, rel_path: str) -> tuple:
+def _read_synced_file(org_id: str, project_id: str, rel_path: str) -> tuple:
     """Read a materialized artifact file from a synced project."""
     try:
-        proj_dir = _project_dir(project_id)
+        proj_dir = _project_dir(org_id, project_id)
     except ValueError:
         return _json({"ok": False, "error": "Invalid project id"}, 400)
     files_dir = proj_dir / "files"
@@ -275,10 +300,10 @@ def _read_synced_file(project_id: str, rel_path: str) -> tuple:
         })
 
 
-def _delete_synced(project_id: str) -> tuple:
+def _delete_synced(org_id: str, project_id: str) -> tuple:
     """Remove a synced project from cloud storage."""
     try:
-        proj_dir = _project_dir(project_id)
+        proj_dir = _project_dir(org_id, project_id)
     except ValueError:
         return _json({"ok": False, "error": "Invalid project id"}, 400)
     if not proj_dir.exists():

@@ -24,6 +24,8 @@ interface EvidencePreviewDialogProps {
   open: boolean;
   file: { name: string; type: string } | null;
   onOpenChange: (open: boolean) => void;
+  /** 项目 id；省略时读取全局 .osh/evidence（兼容旧行为）。 */
+  projectId?: string;
 }
 
 // marked 全局配置：GFM + 表格 + 代码块行号标记（可选）
@@ -69,11 +71,17 @@ export function EvidencePreviewDialog({
   open,
   file,
   onOpenChange,
+  projectId = "",
 }: EvidencePreviewDialogProps) {
   const [content, setContent] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>("");
   const [truncated, setTruncated] = useState(false);
+
+  // 项目维度拼进所有文件 URL：省略时走全局证据目录。
+  const projectQuery = projectId
+    ? `&project_id=${encodeURIComponent(projectId)}`
+    : "";
 
   // open 时 fetch 内容；file 不变也不重拉（避免每次打开都请求）
   useEffect(() => {
@@ -90,7 +98,7 @@ export function EvidencePreviewDialog({
       setError("");
       setTruncated(false);
 
-      const url = `/api/v1/evidence/file?name=${encodeURIComponent(file.name)}`;
+      const url = `/api/v1/evidence/file?name=${encodeURIComponent(file.name)}${projectQuery}`;
       // 直接用原生 fetch —— 这个端点返回流式二进制（handler 路径），
       // 不走 apiFetch 的 JSON 信封解包。
       await fetch(url, { credentials: "same-origin" })
@@ -145,7 +153,7 @@ export function EvidencePreviewDialog({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, file?.name]);
+  }, [open, file?.name, projectId]);
 
   // Dialog 关闭时清空内容，下一次打开会触发重拉。
   // 用渲染期校正（对比上一次 open）代替 effect 内同步 setState。
@@ -215,7 +223,7 @@ export function EvidencePreviewDialog({
             type="button"
             onClick={() => {
               const a = document.createElement("a");
-              a.href = `/api/v1/evidence/file?name=${encodeURIComponent(file.name)}`;
+              a.href = `/api/v1/evidence/file?name=${encodeURIComponent(file.name)}${projectQuery}`;
               a.download = file.name;
               document.body.appendChild(a);
               a.click();
@@ -283,7 +291,7 @@ export function EvidencePreviewDialog({
               // inline=1 → 后端回 Content-Disposition: inline，浏览器内嵌阅读器
               // 才能直接显示；缺省 attachment 会变成下载。PDF 为二进制，
               // 不经 srcDoc，避免 base64 膨胀与二次编码。
-              src={`/api/v1/evidence/file?name=${encodeURIComponent(file.name)}&inline=1`}
+              src={`/api/v1/evidence/file?name=${encodeURIComponent(file.name)}&inline=1${projectQuery}`}
               title={file.name}
               className="block w-full h-full min-h-[400px] bg-white border-0"
             />
