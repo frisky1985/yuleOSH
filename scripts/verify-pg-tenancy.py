@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2025 frisky1985
 # SPDX-License-Identifier: MIT
-"""Real-PostgreSQL smoke test for the v13/v14 tenancy migration.
+"""Real-PostgreSQL smoke test for the v13/v14/v15 tenancy migration.
 
 The offline suite (``tests/test_store_pg_deep.py``) only asserts the DDL
 strings handed to a *mocked* cursor.  This script runs the very same migration
@@ -11,16 +11,17 @@ against a live server, which is the only way to catch dialect-level problems:
 
 Checks
 ------
-  1. ``migration_version`` reaches the current ``_MIGRATION_VERSION`` (14)
-  2. ``pipelines`` / ``ci_runs`` / ``reviews`` / ``evidence`` all gain ``org_id``
+  1. ``migration_version`` reaches the current ``_MIGRATION_VERSION`` (15)
+  2. ``pipelines`` / ``ci_runs`` / ``reviews`` / ``evidence`` / ``projects``
+     all gain ``org_id``
   3. ``_migrate()`` is idempotent (called twice, no error, version unchanged)
   4. write paths persist ``org_id`` (save_pipeline / save_ci / save_review /
-     log_evidence)
+     log_evidence / init_project)
   5. v14 backfill attributes ``cloud-sync/<org_id>/<pid>/`` rows
   6. v14 backfill attributes legacy flat ``cloud-sync/<pid>/`` rows via
      ``project.json``'s ``org_id``
   7. v14 backfill leaves local rows and ambiguous flat-numeric project ids NULL
-  8. ``get_usage_stats(exclude_demo=True)`` drops the demo tenant from the four
+  8. ``get_usage_stats(exclude_demo=True)`` drops the demo tenant from the five
      counters and from the ``pipeline_statuses`` / ``ci_by_layer`` breakdowns
 
 Usage::
@@ -58,7 +59,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 DEFAULT_SCHEMA = "yuleosh_tenancy_verify"
 _SCHEMA_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_TABLES = ("pipelines", "ci_runs", "reviews", "evidence")
+_TABLES = ("pipelines", "ci_runs", "reviews", "evidence", "projects")
 
 
 def mask_dsn(dsn: str) -> str:
@@ -106,7 +107,7 @@ def _make_cloud_spec(root: Path, *parts: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Verify the yuleOSH v13/v14 tenancy migration on PostgreSQL."
+        description="Verify the yuleOSH v13/v14/v15 tenancy migration on PostgreSQL."
     )
     parser.add_argument(
         "--dsn", default=os.environ.get("YULEOSH_DB_URL", ""),
@@ -229,11 +230,14 @@ def main() -> int:
             store.save_ci({"layer": 1, "org_id": acme_id})
             store.save_review("acme-review", {"status": "done", "org_id": acme_id})
             store.log_evidence("acme-ev", "log", "/tmp/acme-ev", 1, org_id=acme_id)
+            # v15: projects 写路径落 org_id
+            store.init_project("acme-proj", "desc", acme_id)
             for table, key, value in (
                 ("pipelines", "name", "acme-run"),
                 ("ci_runs", "layer", 1),
                 ("reviews", "task_name", "acme-review"),
                 ("evidence", "name", "acme-ev"),
+                ("projects", "name", "acme-proj"),
             ):
                 with conn.cursor() as cur:
                     cur.execute(f"SELECT org_id FROM {table} WHERE {key}=%s", (value,))
@@ -322,7 +326,10 @@ def main() -> int:
             store.save_ci({"layer": 9, "org_id": demo_id})
             store.save_review("demo-review", {"status": "done", "org_id": demo_id})
             store.log_evidence("demo-ev", "log", "/tmp/demo-ev", 1, org_id=demo_id)
-            return "ci/review/evidence"
+            # v15: demo 项目（init_project 落 org_id + org_projects 双写）
+            store.init_project("demo-proj", "d", demo_id)
+            store.create_org_project(demo_id, "demo-proj", "demo-proj", "d")
+            return "ci/review/evidence/project"
 
         rep.run("seed demo rows", _demo_rows)
 
@@ -336,12 +343,15 @@ def main() -> int:
             assert (full["total_ci_runs"], filtered["total_ci_runs"]) == (2, 1)
             assert (full["total_reviews"], filtered["total_reviews"]) == (2, 1)
             assert (full["total_evidence"], filtered["total_evidence"]) == (2, 1)
+            # projects: acme-proj（check 4）+ demo-proj（check 8）
+            assert full["total_projects"] == 2, full["total_projects"]
+            assert filtered["total_projects"] == 1, filtered["total_projects"]
             assert "demo-only" in full["pipeline_statuses"], full["pipeline_statuses"]
             assert "demo-only" not in filtered["pipeline_statuses"], (
                 filtered["pipeline_statuses"]
             )
             assert filtered["ci_by_layer"] == {"1": 1}, filtered["ci_by_layer"]
-            return "4 counters + 2 breakdowns"
+            return "5 counters + 2 breakdowns"
 
         rep.run("get_usage_stats(exclude_demo=True)", _stats)
 

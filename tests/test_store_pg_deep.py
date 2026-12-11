@@ -859,14 +859,14 @@ class TestTenancyMigrationDDL:
             str(c.args[0]) for c in cursor.execute.call_args_list if c.args
         )
 
-    def test_migrate_adds_org_id_to_four_tables(self, store, mock_db):
+    def test_migrate_adds_org_id_to_five_tables(self, store, mock_db):
         _, cursor, _ = mock_db
         cursor.execute.reset_mock()
 
         store._migrate()
 
         sql = self._sql(cursor)
-        for table in ("pipelines", "ci_runs", "reviews", "evidence"):
+        for table in ("pipelines", "ci_runs", "reviews", "evidence", "projects"):
             assert (
                 f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS org_id INTEGER" in sql
             ), table
@@ -886,14 +886,28 @@ class TestTenancyMigrationDDL:
         assert updates
         assert updates[0].args[1] == (42, 7)
 
-    def test_migrate_skips_backfill_when_up_to_date(self, store, mock_db):
+    def test_migrate_backfills_projects_org_id(self, store, mock_db):
         _, cursor, _ = mock_db
         cursor.execute.reset_mock()
+        # prev=14：pipelines 回填已完成（跳过），触发 v15 projects 回填。
         cursor.fetchone.return_value = (14,)
 
         store._migrate()
 
-        assert "UPDATE pipelines SET org_id" not in self._sql(cursor)
+        sql = self._sql(cursor)
+        assert "UPDATE projects SET org_id" in sql
+        assert "UPDATE pipelines SET org_id" not in sql
+
+    def test_migrate_skips_backfill_when_up_to_date(self, store, mock_db):
+        _, cursor, _ = mock_db
+        cursor.execute.reset_mock()
+        cursor.fetchone.return_value = (15,)
+
+        store._migrate()
+
+        sql = self._sql(cursor)
+        assert "UPDATE pipelines SET org_id" not in sql
+        assert "UPDATE projects SET org_id" not in sql
 
     def test_migrate_records_version(self, store, mock_db):
         _, cursor, _ = mock_db

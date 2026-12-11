@@ -85,7 +85,7 @@ class PostgresStore(AbstractStore):
     # Schema & Migration
     # ------------------------------------------------------------------
 
-    _MIGRATION_VERSION = 14  # v0.14: 按 cloud-sync 路径回填 pipelines.org_id；PG 幂等建表 + 版本门控回填
+    _MIGRATION_VERSION = 15  # v0.15: projects 加 org_id 并按 org_projects.name 回填；PG 幂等建表 + 版本门控回填
 
     def _ensure_schema(self):
         """Create all tables if they don't exist."""
@@ -144,7 +144,8 @@ class PostgresStore(AbstractStore):
                     spec_path TEXT,
                     created_at TEXT, updated_at TEXT,
                     pipeline_run_count INTEGER DEFAULT 0,
-                    last_active_at TEXT
+                    last_active_at TEXT,
+                    org_id INTEGER
                 );
 
                 -- Multi-tenant tables
@@ -271,6 +272,8 @@ class PostgresStore(AbstractStore):
                 ALTER TABLE ci_runs ADD COLUMN IF NOT EXISTS org_id INTEGER;
                 ALTER TABLE reviews ADD COLUMN IF NOT EXISTS org_id INTEGER;
                 ALTER TABLE evidence ADD COLUMN IF NOT EXISTS org_id INTEGER;
+                -- v15: projects 租户归属（可空，历史/CLI 写入为 NULL，视为非 demo）
+                ALTER TABLE projects ADD COLUMN IF NOT EXISTS org_id INTEGER;
             """)
             # reviews.task_name 是 save_review 的 ON CONFLICT 目标，必须有唯一
             # 索引，否则 PG 直接报 42P10（no unique or exclusion constraint
@@ -299,6 +302,8 @@ class PostgresStore(AbstractStore):
                 _prev_version = 0
             if _prev_version < 14:
                 self._backfill_pipeline_org_id(cur)
+            if _prev_version < 15:
+                self._backfill_projects_org_id(cur)
             # PG 此前不写 _meta 版本号；这里对齐到 SQLite，使 get_migration_version
             # 与 SQLite 对称（PG 全程幂等建表，不依赖版本门控）。
             cur.execute(
@@ -328,6 +333,19 @@ class PostgresStore(AbstractStore):
                 updates.append((org_id, row[0]))
         for org_id, row_id in updates:
             cur.execute("UPDATE pipelines SET org_id=%s WHERE id=%s", (org_id, row_id))
+
+    @staticmethod
+    def _backfill_projects_org_id(cur) -> None:
+        """Attribute ``projects.org_id`` from ``org_projects`` by name (v15).
+
+        与 SQLite 的 ``_run_migration_v15`` 同口径：按 name 匹配回填，无法
+        匹配的历史/CLI 行保持 NULL。
+        """
+        cur.execute(
+            "UPDATE projects SET org_id = op.org_id"
+            " FROM org_projects op"
+            " WHERE op.name = projects.name AND projects.org_id IS NULL"
+        )
 
     # ------------------------------------------------------------------
     # Multi-tenant: Organizations
@@ -716,14 +734,14 @@ class PostgresStore(AbstractStore):
     # Projects
     # ------------------------------------------------------------------
 
-    def init_project(self, name: str, description: str = ""):
+    def init_project(self, name: str, description: str = "", org_id: int | None = None):
         now = datetime.now().isoformat()
         with self.conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO projects (name, description, created_at, updated_at)
-                VALUES (%s,%s,%s,%s)
+                INSERT INTO projects (name, description, created_at, updated_at, org_id)
+                VALUES (%s,%s,%s,%s,%s)
                 ON CONFLICT (name) DO NOTHING
-            """, (name, description, now, now))
+            """, (name, description, now, now, org_id))
         self.conn.commit()
 
     def get_project(self, name: str) -> Optional[dict]:
@@ -993,7 +1011,7 @@ class PostgresStore(AbstractStore):
             ci = _count("ci_runs")
             rv = _count("reviews")
             ev = _count("evidence")
-            cur.execute("SELECT COUNT(*) FROM projects"); pj = cur.fetchone()[0]
+            pj = _count("projects")
 
             if exclude_demo:
                 from yuleosh.demo_cloud_sync import DEMO_EMAIL, DEMO_ORG_SLUG

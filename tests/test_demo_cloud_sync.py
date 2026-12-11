@@ -215,6 +215,25 @@ class TestBillingReadPaths:
         assert filtered["total_organizations"] == 1
         assert filtered["total_users"] == 1
 
+    def test_usage_stats_excludes_demo_projects(self, store):
+        demo = store.create_organization("yuleosh Demo", "demo")
+        acme = store.create_organization("Acme", "acme")
+
+        # demo 项目：init_project 落 org_id（与 create_org_project 双写同 name）
+        store.init_project("demo-proj", "d", demo["id"])
+        store.create_org_project(demo["id"], "demo-proj", "demo-proj", "d")
+        # 真实租户项目
+        store.init_project("acme-proj", "d", acme["id"])
+        store.create_org_project(acme["id"], "acme-proj", "acme-proj", "d")
+        # 历史/CLI 项目（无 org 归属）—— 始终计入平台口径
+        store.init_project("legacy-proj", "d")
+
+        full = store.get_usage_stats()
+        filtered = store.get_usage_stats(exclude_demo=True)
+
+        assert full["total_projects"] == 3
+        assert filtered["total_projects"] == 2  # demo-proj 被排除
+
     def test_trial_status_not_in_trial_for_demo(self, store):
         from yuleosh.usage.metering import get_trial_status
 
