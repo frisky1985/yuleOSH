@@ -249,3 +249,90 @@ class TestBillingReadPaths:
         assert "not billable" in result["error"]
 
 
+class TestTenancyMigration:
+    """v13: pipelines/ci_runs/reviews/evidence 的 org_id 与 demo 过滤。
+
+    这四张表原先没有租户归属，``get_usage_stats`` 只能做平台级统计。迁移后
+    写入方带上 ``org_id``，读侧据此排除演示租户；迁移前的历史行（NULL）与
+    CLI 写入（0）保持"非 demo"。
+    """
+
+    @pytest.fixture
+    def store(self, tmp_path):
+        from yuleosh.store import Store
+
+        Store.reset()
+        s = Store(str(tmp_path / "test.db"))
+        yield s
+        s.close()
+        Store.reset()
+
+    @staticmethod
+    def _columns(store, table):
+        return {r["name"] for r in store.conn.execute(f"PRAGMA table_info({table})")}
+
+    def test_org_id_column_added_to_all_four_tables(self, store):
+        for table in ("pipelines", "ci_runs", "reviews", "evidence"):
+            assert "org_id" in self._columns(store, table)
+
+    def test_demo_pipeline_excluded_from_stats(self, store):
+        demo = store.create_organization("yuleosh Demo", "demo")
+        acme = store.create_organization("Acme", "acme")
+
+        store.save_pipeline("demo-run", {"status": "completed", "org_id": demo["id"]})
+        store.save_pipeline("acme-run", {"status": "completed", "org_id": acme["id"]})
+
+        filtered = store.get_usage_stats(exclude_demo=True)
+        assert filtered["total_pipelines"] == 1
+        # 分组统计也必须同步过滤，否则明细会泄漏 demo 数据
+        assert sum(filtered["pipeline_statuses"].values()) == 1
+
+        assert store.get_usage_stats()["total_pipelines"] == 2
+
+    def test_legacy_rows_without_org_id_count_as_non_demo(self, store):
+        demo = store.create_organization("yuleosh Demo", "demo")
+        store.save_pipeline("legacy-run", {"status": "created"})  # org_id -> NULL
+        store.save_pipeline("demo-run", {"status": "created", "org_id": demo["id"]})
+
+        filtered = store.get_usage_stats(exclude_demo=True)
+
+        assert filtered["total_pipelines"] == 1
+
+    def test_ci_review_evidence_org_id_applied(self, store):
+        demo = store.create_organization("yuleosh Demo", "demo")
+        store.save_ci({"layer": 1, "org_id": demo["id"]})
+        store.save_review("task-demo", {"status": "done", "org_id": demo["id"]})
+        store.log_evidence("e-demo", "log", "/tmp/e-demo", 10, org_id=demo["id"])
+
+        stats = store.get_usage_stats(exclude_demo=True)
+
+        assert stats["total_ci_runs"] == 0
+        assert stats["total_reviews"] == 0
+        assert stats["total_evidence"] == 0
+        # 默认口径仍能看到这些行
+        full = store.get_usage_stats()
+        assert (full["total_ci_runs"], full["total_reviews"], full["total_evidence"]) == (1, 1, 1)
+
+    def test_migration_is_idempotent_on_reopen(self, tmp_path):
+        from yuleosh.store import Store
+
+        path = str(tmp_path / "test.db")
+        Store.reset()
+        s = Store(path)
+        demo = s.create_organization("yuleosh Demo", "demo")
+        s.save_pipeline("demo-run", {"status": "completed", "org_id": demo["id"]})
+        s.close()
+        Store.reset()
+
+        # 重新打开会再次执行 _migrate（含 v13），必须幂等且不丢数据
+        Store.reset()
+        s2 = Store(path)
+        try:
+            assert "org_id" in self._columns(s2, "pipelines")
+            assert s2.get_usage_stats(exclude_demo=True)["total_pipelines"] == 0
+            assert s2.get_usage_stats()["total_pipelines"] == 1
+        finally:
+            s2.close()
+            Store.reset()
+
+

@@ -85,7 +85,7 @@ class PostgresStore(AbstractStore):
     # Schema & Migration
     # ------------------------------------------------------------------
 
-    _MIGRATION_VERSION = 12  # v0.12: workspace 地基；PG 全程 CREATE IF NOT EXISTS 幂等，无版本门控 ALTER
+    _MIGRATION_VERSION = 13  # v0.13: pipelines/ci_runs/reviews/evidence 增加 org_id；PG 全程 CREATE IF NOT EXISTS 幂等，无版本门控 ALTER
 
     def _ensure_schema(self):
         """Create all tables if they don't exist."""
@@ -117,7 +117,7 @@ class PostgresStore(AbstractStore):
                     spec_path TEXT, status TEXT DEFAULT 'created',
                     created_at TEXT, updated_at TEXT,
                     artifacts TEXT DEFAULT '{}', steps TEXT DEFAULT '[]',
-                    errors TEXT DEFAULT '[]'
+                    errors TEXT DEFAULT '[]', org_id INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS ci_runs (
                     id SERIAL PRIMARY KEY,
@@ -125,18 +125,18 @@ class PostgresStore(AbstractStore):
                     status TEXT DEFAULT 'running',
                     started_at TEXT, completed_at TEXT,
                     stages TEXT DEFAULT '[]', coverage TEXT,
-                    errors TEXT DEFAULT '[]'
+                    errors TEXT DEFAULT '[]', org_id INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS reviews (
                     id SERIAL PRIMARY KEY,
                     task_name TEXT NOT NULL, decision TEXT,
                     status TEXT DEFAULT 'running',
-                    created_at TEXT, data TEXT DEFAULT '{}'
+                    created_at TEXT, data TEXT DEFAULT '{}', org_id INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS evidence (
                     id SERIAL PRIMARY KEY,
                     name TEXT NOT NULL, type TEXT, path TEXT,
-                    size INTEGER, created_at TEXT
+                    size INTEGER, created_at TEXT, org_id INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS projects (
                     id SERIAL PRIMARY KEY,
@@ -265,6 +265,12 @@ class PostgresStore(AbstractStore):
                     project_id TEXT
                 );
                 ALTER TABLE pipeline_runs ADD COLUMN IF NOT EXISTS project_id TEXT;
+
+                -- v13: 租户归属（可空，历史行/CLI 写入为 NULL，视为非 demo）
+                ALTER TABLE pipelines ADD COLUMN IF NOT EXISTS org_id INTEGER;
+                ALTER TABLE ci_runs ADD COLUMN IF NOT EXISTS org_id INTEGER;
+                ALTER TABLE reviews ADD COLUMN IF NOT EXISTS org_id INTEGER;
+                ALTER TABLE evidence ADD COLUMN IF NOT EXISTS org_id INTEGER;
             """)
             # PG 此前不写 _meta 版本号；这里对齐到 12，使 get_migration_version
             # 与 SQLite 对称（PG 全程幂等建表，不依赖版本门控）。
@@ -552,12 +558,13 @@ class PostgresStore(AbstractStore):
     def save_pipeline(self, name: str, data: dict):
         with self.conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO pipelines (name, spec_path, status, created_at, updated_at, artifacts, steps, errors)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                INSERT INTO pipelines (name, spec_path, status, created_at, updated_at, artifacts, steps, errors, org_id)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (name) DO UPDATE SET
                     spec_path=EXCLUDED.spec_path, status=EXCLUDED.status,
                     updated_at=EXCLUDED.updated_at, artifacts=EXCLUDED.artifacts,
-                    steps=EXCLUDED.steps, errors=EXCLUDED.errors
+                    steps=EXCLUDED.steps, errors=EXCLUDED.errors,
+                    org_id=EXCLUDED.org_id
             """, (
                 name, data.get("spec_path", ""), data.get("status", "created"),
                 data.get("created_at", datetime.now().isoformat()),
@@ -565,6 +572,7 @@ class PostgresStore(AbstractStore):
                 json.dumps(data.get("artifacts", {})),
                 json.dumps(data.get("steps", [])),
                 json.dumps(data.get("errors", [])),
+                data.get("org_id"),
             ))
         self.conn.commit()
 
@@ -588,8 +596,8 @@ class PostgresStore(AbstractStore):
     def save_ci(self, data: dict):
         with self.conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO ci_runs (layer, commit_hash, status, started_at, completed_at, stages, coverage, errors)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                INSERT INTO ci_runs (layer, commit_hash, status, started_at, completed_at, stages, coverage, errors, org_id)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
             """, (
                 data.get("layer", 0), data.get("commit", ""),
                 data.get("status", "running"),
@@ -598,6 +606,7 @@ class PostgresStore(AbstractStore):
                 json.dumps(data.get("stages", [])),
                 json.dumps(data.get("coverage")),
                 json.dumps(data.get("errors", [])),
+                data.get("org_id"),
             ))
         self.conn.commit()
 
@@ -615,15 +624,15 @@ class PostgresStore(AbstractStore):
     def save_review(self, task_name: str, data: dict):
         with self.conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO reviews (task_name, decision, status, created_at, data)
-                VALUES (%s,%s,%s,%s,%s)
+                INSERT INTO reviews (task_name, decision, status, created_at, data, org_id)
+                VALUES (%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (task_name) DO UPDATE SET
                     decision=EXCLUDED.decision, status=EXCLUDED.status,
-                    data=EXCLUDED.data
+                    data=EXCLUDED.data, org_id=EXCLUDED.org_id
             """, (
                 task_name, data.get("decision"), data.get("status", "running"),
                 data.get("created_at", datetime.now().isoformat()),
-                json.dumps(data)
+                json.dumps(data), data.get("org_id")
             ))
         self.conn.commit()
 
@@ -639,12 +648,14 @@ class PostgresStore(AbstractStore):
     # Evidence
     # ------------------------------------------------------------------
 
-    def log_evidence(self, name: str, type_: str, path: str, size: int = 0):
+    def log_evidence(self, name: str, type_: str, path: str, size: int = 0,
+                     org_id: int | None = None):
         now = datetime.now().isoformat()
         with self.conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO evidence (name, type, path, size, created_at) VALUES (%s,%s,%s,%s,%s)",
-                (name, type_, path, size, now)
+                "INSERT INTO evidence (name, type, path, size, created_at, org_id)"
+                " VALUES (%s,%s,%s,%s,%s,%s)",
+                (name, type_, path, size, now, org_id)
             )
         self.conn.commit()
 
@@ -901,22 +912,44 @@ class PostgresStore(AbstractStore):
         return legacy + org
 
     def get_usage_stats(self, exclude_demo: bool = False) -> dict:
-        with self.conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM pipelines"); pipe = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM ci_runs"); ci = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM reviews"); rv = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM evidence"); ev = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM projects"); pj = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM organizations"); org = cur.fetchone()[0]
-            cur.execute("SELECT status, COUNT(*) as c FROM pipelines GROUP BY status")
-            pipe_statuses = {r[0]: r[1] for r in cur.fetchall()}
-            cur.execute("SELECT layer, COUNT(*) as c FROM ci_runs GROUP BY layer")
-            ci_layers = {str(r[0]): r[1] for r in cur.fetchall()}
-        user_count = self.get_total_users()
+        """Return aggregated usage statistics.
+
+        ``exclude_demo`` drops the demo tenant from every tenanted counter:
+        organizations/users by slug/email, and pipelines/ci_runs/reviews/evidence
+        by ``org_id``.  Rows written before the v13 migration (``org_id IS
+        NULL``) and CLI writes (``org_id = 0``) count as non-demo.
+        """
+        demo_id = None
         if exclude_demo:
-            from yuleosh.demo_cloud_sync import DEMO_EMAIL, DEMO_ORG_SLUG
+            from yuleosh.demo_cloud_sync import DEMO_ORG_SLUG
 
             with self.conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id FROM organizations WHERE slug=%s", (DEMO_ORG_SLUG,)
+                )
+                row = cur.fetchone()
+                demo_id = row[0] if row else None
+
+        # Shared tenancy filter for the four org-scoped tables (table names are
+        # literals, never user input).
+        where, params = "", ()
+        if demo_id is not None:
+            where, params = " WHERE org_id IS NULL OR org_id <> %s", (demo_id,)
+
+        with self.conn.cursor() as cur:
+            def _count(table: str) -> int:
+                cur.execute(f"SELECT COUNT(*) FROM {table}{where}", params)
+                return cur.fetchone()[0]
+
+            pipe = _count("pipelines")
+            ci = _count("ci_runs")
+            rv = _count("reviews")
+            ev = _count("evidence")
+            cur.execute("SELECT COUNT(*) FROM projects"); pj = cur.fetchone()[0]
+
+            if exclude_demo:
+                from yuleosh.demo_cloud_sync import DEMO_EMAIL, DEMO_ORG_SLUG
+
                 cur.execute(
                     "SELECT COUNT(*) FROM organizations WHERE slug <> %s",
                     (DEMO_ORG_SLUG,),
@@ -929,6 +962,21 @@ class PostgresStore(AbstractStore):
                     (DEMO_ORG_SLUG, DEMO_EMAIL),
                 )
                 user_count = cur.fetchone()[0]
+            else:
+                cur.execute("SELECT COUNT(*) FROM organizations")
+                org = cur.fetchone()[0]
+                user_count = self.get_total_users()
+
+            cur.execute(
+                f"SELECT status, COUNT(*) as c FROM pipelines{where} GROUP BY status",
+                params,
+            )
+            pipe_statuses = {r[0]: r[1] for r in cur.fetchall()}
+            cur.execute(
+                f"SELECT layer, COUNT(*) as c FROM ci_runs{where} GROUP BY layer",
+                params,
+            )
+            ci_layers = {str(r[0]): r[1] for r in cur.fetchall()}
         return {
             "total_pipelines": pipe, "total_ci_runs": ci,
             "total_reviews": rv, "total_evidence": ev,
