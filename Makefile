@@ -318,3 +318,12 @@ desktop-clean:
 desktop-clean-all: desktop-clean
 	rm -rf $(CURDIR)/desktop/bundled/python
 	@echo "  ✅ desktop/bundled/python removed (will re-download)"
+
+# ------------------------------------------------------------------
+# Demo data: tenant-neutral fixtures → cloud-sync/<demo_org_id>/
+# ------------------------------------------------------------------
+
+.PHONY: demo-seed
+
+demo-seed:
+	python scripts/seed_demo_cloud_sync.py --home $(CURDIR)

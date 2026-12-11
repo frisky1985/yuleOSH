@@ -103,3 +103,21 @@ class TestResolveDemoOrg:
 
         assert resolve_demo_org_id(tmp_path) == "6"
         store.create_organization.assert_called_once()
+
+
+class TestDemoExclusion:
+    def test_matches_by_demo_user_org(self):
+        store = MagicMock()
+        store.get_user_by_email.return_value = {"org_id": 32}
+        store.get_organization.return_value = {"id": 32}
+
+        assert dcs.is_demo_org(store, "32") is True
+        assert dcs.is_demo_org(store, 32) is True
+        assert dcs.is_demo_org(store, "1") is False
+
+    def test_matches_by_slug_when_user_missing(self):
+        store = MagicMock()
+        store.get_user_by_email.return_value = None
+        store.get_organization.return_value = {"id": 7}
+
+        assert dcs.is_demo_org(store, "7") is True

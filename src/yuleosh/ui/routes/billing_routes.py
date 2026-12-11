@@ -100,12 +100,18 @@ def handle_get_usage(method: str, path_tail: str, body: dict, query: dict,
     user_count = 0
     llm_tokens_limit = 0
     by_user: list[dict] = []
+    is_demo = False
     from yuleosh.store import Store
+    from yuleosh.demo_cloud_sync import is_demo_org
     org = None
     try:
         store = Store()
         org = store.get_organization(tenant_slug)
         if org:
+            is_demo = is_demo_org(store, org["id"])
+            if is_demo:
+                # Demo tenant is excluded from billing/metrics.
+                usage_data = dict.fromkeys(usage_data, 0)
             org_usage = store.get_monthly_usage(org["id"])
             llm_tokens_used = org_usage.get("llm_tokens", 0) or 0
             pipeline_runs_used = org_usage.get("pipeline_runs", 0) or 0
@@ -129,6 +135,7 @@ def handle_get_usage(method: str, path_tail: str, body: dict, query: dict,
         "plan": usage.get("plan", "free"),
         "period": usage.get("period", ""),
         "role": user.get("role", "member"),
+        "demo": is_demo,
         "usage": {
             "ci_runs": usage_data.get("ci_runs", 0),
             "api_calls": usage_data.get("api_calls", 0),

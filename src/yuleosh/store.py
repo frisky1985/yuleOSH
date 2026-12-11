@@ -1291,7 +1291,14 @@ class Store(AbstractStore):
         self.conn.commit()
 
     def get_monthly_usage(self, org_id: int) -> dict:
-        """Get aggregated usage for the current month."""
+        """Get aggregated usage for the current month.
+
+        The demo tenant is excluded from billing/metrics.
+        """
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return {"project_count": 0, "pipeline_runs": 0, "llm_tokens": 0, "storage_mb": 0}
         month_start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
         rows = self.conn.execute(
             "SELECT resource, SUM(amount) FROM usage_log WHERE org_id=? AND recorded_at >= ? GROUP BY resource",
@@ -1315,6 +1322,10 @@ class Store(AbstractStore):
         NULL rows are excluded from the per-user split (still counted in the
         org total via get_monthly_usage).
         """
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return []
         month_start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
         rows = self.conn.execute(
             "SELECT user_id, user_email,"
