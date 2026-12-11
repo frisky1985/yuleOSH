@@ -28,6 +28,45 @@ def _session_token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+_CLOUD_SYNC_NESTED = re.compile(r"[/\\]cloud-sync[/\\](\d+)[/\\][^/\\]+[/\\]")
+_CLOUD_SYNC_ANY = re.compile(r"[/\\]cloud-sync[/\\]")
+
+
+def org_id_from_spec_path(spec_path: str | None) -> int | None:
+    """Best-effort tenant attribution for a cloud-sync project path (v14).
+
+    Cloud projects live at ``cloud-sync/<org_id>/<pid>/`` (current layout) or
+    ``cloud-sync/<pid>/`` (legacy flat layout, before ``migrate_legacy``);
+    legacy dirs carry ``org_id`` in their ``project.json``.
+
+    Only deterministic matches are returned: the nested form requires a further
+    path segment after the digits so that a *flat numeric* project id is never
+    mistaken for an org id.  ``None`` means "cannot attribute" — callers keep
+    the row NULL rather than guess.
+    """
+    if not spec_path:
+        return None
+    text = str(spec_path)
+    nested = _CLOUD_SYNC_NESTED.search(text)
+    if nested:
+        return int(nested.group(1))
+    if not _CLOUD_SYNC_ANY.search(text):
+        return None
+    for parent in list(Path(text).parents)[:5]:
+        meta = parent / "project.json"
+        if not meta.is_file():
+            continue
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        try:
+            return int(data.get("org_id"))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 class Store(AbstractStore):
     """SQLite-backed persistent store. Thread-safe, testable.
 
@@ -86,7 +125,7 @@ class Store(AbstractStore):
             del self._local.conn
 
     # Current migration version — bump to trigger new table creation
-    _MIGRATION_VERSION = 12  # v0.12: workspace 地基 (workspaces/workspace_projects + pipeline_runs.project_id)
+    _MIGRATION_VERSION = 14  # v0.14: 按 cloud-sync 路径回填 pipelines.org_id（v13 补列）
 
     def _migrate(self):
         # Create or update meta table for tracking migration version
@@ -96,22 +135,25 @@ class Store(AbstractStore):
                 name TEXT UNIQUE NOT NULL,
                 spec_path TEXT, status TEXT DEFAULT 'created',
                 created_at TEXT, updated_at TEXT,
-                artifacts TEXT DEFAULT '{}', steps TEXT DEFAULT '[]', errors TEXT DEFAULT '[]'
+                artifacts TEXT DEFAULT '{}', steps TEXT DEFAULT '[]', errors TEXT DEFAULT '[]',
+                org_id INTEGER
             );
             CREATE TABLE IF NOT EXISTS ci_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 layer INTEGER NOT NULL, commit_hash TEXT, status TEXT DEFAULT 'running',
                 started_at TEXT, completed_at TEXT,
-                stages TEXT DEFAULT '[]', coverage TEXT, errors TEXT DEFAULT '[]'
+                stages TEXT DEFAULT '[]', coverage TEXT, errors TEXT DEFAULT '[]',
+                org_id INTEGER
             );
             CREATE TABLE IF NOT EXISTS reviews (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 task_name TEXT NOT NULL, decision TEXT, status TEXT DEFAULT 'running',
-                created_at TEXT, data TEXT DEFAULT '{}'
+                created_at TEXT, data TEXT DEFAULT '{}', org_id INTEGER
             );
             CREATE TABLE IF NOT EXISTS evidence (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL, type TEXT, path TEXT, size INTEGER, created_at TEXT
+                name TEXT NOT NULL, type TEXT, path TEXT, size INTEGER, created_at TEXT,
+                org_id INTEGER
             );
             CREATE TABLE IF NOT EXISTS projects (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -340,6 +382,21 @@ class Store(AbstractStore):
             self._run_migration_v11()
         if version < 12:
             self._run_migration_v12()
+        if version < 13:
+            self._run_migration_v13()
+        if version < 14:
+            self._run_migration_v14()
+
+        # reviews.task_name 是 save_review 的冲突键（INSERT OR REPLACE），必须
+        # 有唯一索引；历史库缺这条索引会让"替换"退化成"追加"。若已有重复行，
+        # 建索引会失败，此时只告警，不阻塞其余迁移。
+        try:
+            self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_reviews_task_name"
+                " ON reviews (task_name)"
+            )
+        except sqlite3.Error as exc:
+            log.warning("reviews.task_name 存在重复行，跳过唯一索引：%s", exc)
 
         # Record migration version
         self.conn.execute(
@@ -479,6 +536,48 @@ class Store(AbstractStore):
             pass
         self.conn.commit()
 
+    def _run_migration_v13(self):
+        """Migration v13: org_id on pipelines / ci_runs / reviews / evidence.
+
+        这些表此前是全局（CLI/桌面）口径，没有租户归属。补 ``org_id`` 后可把
+        演示租户写入的行从 ``get_usage_stats`` 的平台统计中排除。列为可空：
+        历史行与 CLI 写入（org_id=0/NULL）保持"非 demo"，只有显式落库的
+        租户 id 才能被过滤。OperationalError 守卫保证重复执行幂等。
+        """
+        from sqlite3 import OperationalError
+        for table in ("pipelines", "ci_runs", "reviews", "evidence"):
+            try:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN org_id INTEGER")
+            except OperationalError:
+                pass
+        self.conn.commit()
+
+    def _run_migration_v14(self):
+        """Migration v14: backfill ``pipelines.org_id`` from cloud-sync paths.
+
+        v13 只补了列；云上项目的目录固定为 ``cloud-sync/<org_id>/<pid>/``，
+        所以历史行可以按 ``spec_path`` 确定归属（与 ``api/evidence.py`` 的租户
+        目录口径一致）。反推不出来的行（CLI/桌面本地项目）保持 NULL —— 它们
+        本来就不属于任何租户，继续计入平台口径。
+
+        ``ci_runs`` / ``reviews`` / ``evidence`` 没有路径列，无法反推，只能
+        从新写入开始归因。
+        """
+        rows = self.conn.execute(
+            "SELECT id, spec_path FROM pipelines"
+            " WHERE org_id IS NULL AND spec_path IS NOT NULL AND spec_path <> ''"
+        ).fetchall()
+        updates = []
+        for row in rows:
+            org_id = org_id_from_spec_path(row["spec_path"])
+            if org_id is not None:
+                updates.append((org_id, row["id"]))
+        if updates:
+            self.conn.executemany(
+                "UPDATE pipelines SET org_id=? WHERE id=?", updates
+            )
+        self.conn.commit()
+
     # ------------------------------------------------------------------
     # Usage Statistics
     # ------------------------------------------------------------------
@@ -503,25 +602,71 @@ class Store(AbstractStore):
         org = self.conn.execute("SELECT COUNT(*) as c FROM org_projects").fetchone()["c"]
         return legacy + org
 
-    def get_usage_stats(self) -> dict:
-        """Return aggregated usage statistics."""
+    def get_usage_stats(self, exclude_demo: bool = False) -> dict:
+        """Return aggregated usage statistics.
+
+        ``exclude_demo`` drops the demo tenant from every tenanted counter:
+        organizations/users by slug/email, and pipelines/ci_runs/reviews/evidence
+        by ``org_id``.  Rows written before the v13 migration (``org_id IS
+        NULL``) and CLI writes (``org_id = 0``) count as non-demo.
+        """
         conn = self.conn
-        pipe_count = conn.execute("SELECT COUNT(*) as c FROM pipelines").fetchone()["c"]
-        ci_count = conn.execute("SELECT COUNT(*) as c FROM ci_runs").fetchone()["c"]
-        review_count = conn.execute("SELECT COUNT(*) as c FROM reviews").fetchone()["c"]
-        ev_count = conn.execute("SELECT COUNT(*) as c FROM evidence").fetchone()["c"]
+
+        demo_id = None
+        if exclude_demo:
+            from yuleosh.demo_cloud_sync import DEMO_ORG_SLUG
+
+            row = conn.execute(
+                "SELECT id FROM organizations WHERE slug = ?", (DEMO_ORG_SLUG,)
+            ).fetchone()
+            demo_id = row["id"] if row else None
+
+        # Shared tenancy filter for the four org-scoped tables (table names are
+        # literals, never user input).
+        where, params = "", ()
+        if demo_id is not None:
+            where, params = " WHERE org_id IS NULL OR org_id <> ?", (demo_id,)
+
+        def _count(table: str) -> int:
+            return conn.execute(
+                f"SELECT COUNT(*) as c FROM {table}{where}", params
+            ).fetchone()["c"]
+
+        pipe_count = _count("pipelines")
+        ci_count = _count("ci_runs")
+        review_count = _count("reviews")
+        ev_count = _count("evidence")
         proj_count = conn.execute("SELECT COUNT(*) as c FROM projects").fetchone()["c"]
-        org_count = conn.execute("SELECT COUNT(*) as c FROM organizations").fetchone()["c"]
-        user_count = self.get_total_users()
+
+        if exclude_demo:
+            from yuleosh.demo_cloud_sync import DEMO_EMAIL, DEMO_ORG_SLUG
+
+            org_count = conn.execute(
+                "SELECT COUNT(*) as c FROM organizations WHERE slug <> ?",
+                (DEMO_ORG_SLUG,),
+            ).fetchone()["c"]
+            user_count = conn.execute(
+                "SELECT COUNT(*) as c FROM users u"
+                " LEFT JOIN organizations o ON u.org_id = o.id"
+                " WHERE COALESCE(o.slug, '') <> ? AND u.email <> ?",
+                (DEMO_ORG_SLUG, DEMO_EMAIL),
+            ).fetchone()["c"]
+        else:
+            org_count = conn.execute(
+                "SELECT COUNT(*) as c FROM organizations"
+            ).fetchone()["c"]
+            user_count = self.get_total_users()
 
         # Aggregate pipeline statuses
         pipe_statuses = conn.execute(
-            "SELECT status, COUNT(*) as c FROM pipelines GROUP BY status"
+            f"SELECT status, COUNT(*) as c FROM pipelines{where} GROUP BY status",
+            params,
         ).fetchall()
 
         # Aggregate CI layer statistics
         ci_layers = conn.execute(
-            "SELECT layer, COUNT(*) as c FROM ci_runs GROUP BY layer"
+            f"SELECT layer, COUNT(*) as c FROM ci_runs{where} GROUP BY layer",
+            params,
         ).fetchall()
 
         return {
@@ -1197,13 +1342,13 @@ class Store(AbstractStore):
 
     def save_pipeline(self, name: str, data: dict):
         self.conn.execute("""INSERT OR REPLACE INTO pipelines 
-            (name, spec_path, status, created_at, updated_at, artifacts, steps, errors)
-            VALUES (?,?,?,?,?,?,?,?)""", (
+            (name, spec_path, status, created_at, updated_at, artifacts, steps, errors, org_id)
+            VALUES (?,?,?,?,?,?,?,?,?)""", (
             name, data.get("spec_path",""), data.get("status","created"),
             data.get("created_at",datetime.now().isoformat()),
             data.get("updated_at",datetime.now().isoformat()),
             json.dumps(data.get("artifacts",{})), json.dumps(data.get("steps",[])),
-            json.dumps(data.get("errors",[])),
+            json.dumps(data.get("errors",[])), data.get("org_id"),
         ))
         self.conn.commit()
 
@@ -1218,12 +1363,12 @@ class Store(AbstractStore):
 
     def save_ci(self, data: dict):
         self.conn.execute("""INSERT INTO ci_runs 
-            (layer, commit_hash, status, started_at, completed_at, stages, coverage, errors)
-            VALUES (?,?,?,?,?,?,?,?)""", (
+            (layer, commit_hash, status, started_at, completed_at, stages, coverage, errors, org_id)
+            VALUES (?,?,?,?,?,?,?,?,?)""", (
             data.get("layer",0), data.get("commit",""), data.get("status","running"),
             data.get("started_at",datetime.now().isoformat()), data.get("completed_at"),
             json.dumps(data.get("stages",[])), json.dumps(data.get("coverage")),
-            json.dumps(data.get("errors",[])),
+            json.dumps(data.get("errors",[])), data.get("org_id"),
         ))
         self.conn.commit()
 
@@ -1233,9 +1378,10 @@ class Store(AbstractStore):
 
     def save_review(self, task_name: str, data: dict):
         self.conn.execute("""INSERT OR REPLACE INTO reviews
-            (task_name, decision, status, created_at, data) VALUES (?,?,?,?,?)""",
+            (task_name, decision, status, created_at, data, org_id) VALUES (?,?,?,?,?,?)""",
             (task_name, data.get("decision"), data.get("status","running"),
-             data.get("created_at",datetime.now().isoformat()), json.dumps(data)))
+             data.get("created_at",datetime.now().isoformat()), json.dumps(data),
+             data.get("org_id")))
         self.conn.commit()
 
     def list_reviews(self, limit: int = 10) -> list[dict]:
@@ -1243,9 +1389,12 @@ class Store(AbstractStore):
             "SELECT task_name,decision,status,created_at FROM reviews ORDER BY created_at DESC LIMIT ?", (limit,))
         return [dict(r) for r in cur.fetchall()]
 
-    def log_evidence(self, name: str, type_: str, path: str, size: int = 0):
-        self.conn.execute("INSERT INTO evidence (name,type,path,size,created_at) VALUES (?,?,?,?,?)",
-            (name, type_, path, size, datetime.now().isoformat()))
+    def log_evidence(self, name: str, type_: str, path: str, size: int = 0,
+                     org_id: int | None = None):
+        self.conn.execute(
+            "INSERT INTO evidence (name,type,path,size,created_at,org_id)"
+            " VALUES (?,?,?,?,?,?)",
+            (name, type_, path, size, datetime.now().isoformat(), org_id))
         self.conn.commit()
 
     def list_evidence(self) -> list[dict]:
@@ -1281,7 +1430,14 @@ class Store(AbstractStore):
         user_id / run_id / user_email (v8, 2026-08-10): optional user
         attribution so LLM token consumption can be split per user.
         Historical callers omit them → NULL columns, fully backward compatible.
+
+        The demo tenant is excluded from billing: its events are dropped at
+        the write layer so raw ``usage_log`` exports/analytics never count it.
         """
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return
         now = datetime.now().isoformat()
         self.conn.execute(
             "INSERT INTO usage_log (org_id, project_id, resource, amount, recorded_at,"
@@ -1291,7 +1447,14 @@ class Store(AbstractStore):
         self.conn.commit()
 
     def get_monthly_usage(self, org_id: int) -> dict:
-        """Get aggregated usage for the current month."""
+        """Get aggregated usage for the current month.
+
+        The demo tenant is excluded from billing/metrics.
+        """
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return {"project_count": 0, "pipeline_runs": 0, "llm_tokens": 0, "storage_mb": 0}
         month_start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
         rows = self.conn.execute(
             "SELECT resource, SUM(amount) FROM usage_log WHERE org_id=? AND recorded_at >= ? GROUP BY resource",
@@ -1315,6 +1478,10 @@ class Store(AbstractStore):
         NULL rows are excluded from the per-user split (still counted in the
         org total via get_monthly_usage).
         """
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return []
         month_start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
         rows = self.conn.execute(
             "SELECT user_id, user_email,"
@@ -1346,6 +1513,18 @@ class Store(AbstractStore):
         user_id is matched as text (the dev user is the string "local-dev";
         real users carry an int id — SQLite stores both, so CAST avoids misses).
         """
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return {
+                "user_id": user_id,
+                "pipeline_runs": 0,
+                "llm_calls": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "cost": 0.0,
+                "current_model": None,
+            }
         uid = str(user_id)
         pipeline_runs = self.conn.execute(
             "SELECT COALESCE(SUM(amount), 0) FROM usage_log"

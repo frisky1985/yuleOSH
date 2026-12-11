@@ -85,7 +85,7 @@ class PostgresStore(AbstractStore):
     # Schema & Migration
     # ------------------------------------------------------------------
 
-    _MIGRATION_VERSION = 12  # v0.12: workspace 地基；PG 全程 CREATE IF NOT EXISTS 幂等，无版本门控 ALTER
+    _MIGRATION_VERSION = 14  # v0.14: 按 cloud-sync 路径回填 pipelines.org_id；PG 幂等建表 + 版本门控回填
 
     def _ensure_schema(self):
         """Create all tables if they don't exist."""
@@ -117,7 +117,7 @@ class PostgresStore(AbstractStore):
                     spec_path TEXT, status TEXT DEFAULT 'created',
                     created_at TEXT, updated_at TEXT,
                     artifacts TEXT DEFAULT '{}', steps TEXT DEFAULT '[]',
-                    errors TEXT DEFAULT '[]'
+                    errors TEXT DEFAULT '[]', org_id INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS ci_runs (
                     id SERIAL PRIMARY KEY,
@@ -125,18 +125,18 @@ class PostgresStore(AbstractStore):
                     status TEXT DEFAULT 'running',
                     started_at TEXT, completed_at TEXT,
                     stages TEXT DEFAULT '[]', coverage TEXT,
-                    errors TEXT DEFAULT '[]'
+                    errors TEXT DEFAULT '[]', org_id INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS reviews (
                     id SERIAL PRIMARY KEY,
                     task_name TEXT NOT NULL, decision TEXT,
                     status TEXT DEFAULT 'running',
-                    created_at TEXT, data TEXT DEFAULT '{}'
+                    created_at TEXT, data TEXT DEFAULT '{}', org_id INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS evidence (
                     id SERIAL PRIMARY KEY,
                     name TEXT NOT NULL, type TEXT, path TEXT,
-                    size INTEGER, created_at TEXT
+                    size INTEGER, created_at TEXT, org_id INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS projects (
                     id SERIAL PRIMARY KEY,
@@ -265,8 +265,41 @@ class PostgresStore(AbstractStore):
                     project_id TEXT
                 );
                 ALTER TABLE pipeline_runs ADD COLUMN IF NOT EXISTS project_id TEXT;
+
+                -- v13: 租户归属（可空，历史行/CLI 写入为 NULL，视为非 demo）
+                ALTER TABLE pipelines ADD COLUMN IF NOT EXISTS org_id INTEGER;
+                ALTER TABLE ci_runs ADD COLUMN IF NOT EXISTS org_id INTEGER;
+                ALTER TABLE reviews ADD COLUMN IF NOT EXISTS org_id INTEGER;
+                ALTER TABLE evidence ADD COLUMN IF NOT EXISTS org_id INTEGER;
             """)
-            # PG 此前不写 _meta 版本号；这里对齐到 12，使 get_migration_version
+            # reviews.task_name 是 save_review 的 ON CONFLICT 目标，必须有唯一
+            # 索引，否则 PG 直接报 42P10（no unique or exclusion constraint
+            # matching）。连接是 autocommit（见 conn property），语句彼此独立，
+            # 因此历史库存在重复行时只告警，不会拖垮整个迁移。
+            try:
+                cur.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_reviews_task_name"
+                    " ON reviews (task_name)"
+                )
+            except Exception as exc:  # noqa: BLE001
+                import logging
+
+                logging.getLogger("yuleosh.store_pg").warning(
+                    "reviews.task_name 存在重复行，跳过唯一索引：%s", exc
+                )
+            # v14: 按 cloud-sync 路径回填 pipelines.org_id。建表/加列全程幂等，
+            # 但回填是数据操作，用 _meta 版本门控，避免每次启动都全表扫描。
+            cur.execute(
+                "SELECT value FROM _meta WHERE key='migration_version'"
+            )
+            _prev = cur.fetchone()
+            try:
+                _prev_version = int(_prev[0]) if _prev else 0
+            except (TypeError, ValueError):
+                _prev_version = 0
+            if _prev_version < 14:
+                self._backfill_pipeline_org_id(cur)
+            # PG 此前不写 _meta 版本号；这里对齐到 SQLite，使 get_migration_version
             # 与 SQLite 对称（PG 全程幂等建表，不依赖版本门控）。
             cur.execute(
                 "INSERT INTO _meta (key, value) VALUES ('migration_version', %s) "
@@ -274,6 +307,27 @@ class PostgresStore(AbstractStore):
                 (str(self._MIGRATION_VERSION), str(self._MIGRATION_VERSION)),
             )
         self.conn.commit()
+
+    @staticmethod
+    def _backfill_pipeline_org_id(cur) -> None:
+        """Attribute ``pipelines.org_id`` from cloud-sync ``spec_path`` (v14).
+
+        与 SQLite 的 ``_run_migration_v14`` 同口径：只回填能由路径确定租户的
+        行，其余保持 NULL。
+        """
+        from yuleosh.store import org_id_from_spec_path
+
+        cur.execute(
+            "SELECT id, spec_path FROM pipelines"
+            " WHERE org_id IS NULL AND spec_path IS NOT NULL AND spec_path <> ''"
+        )
+        updates = []
+        for row in cur.fetchall():
+            org_id = org_id_from_spec_path(row[1])
+            if org_id is not None:
+                updates.append((org_id, row[0]))
+        for org_id, row_id in updates:
+            cur.execute("UPDATE pipelines SET org_id=%s WHERE id=%s", (org_id, row_id))
 
     # ------------------------------------------------------------------
     # Multi-tenant: Organizations
@@ -552,12 +606,13 @@ class PostgresStore(AbstractStore):
     def save_pipeline(self, name: str, data: dict):
         with self.conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO pipelines (name, spec_path, status, created_at, updated_at, artifacts, steps, errors)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                INSERT INTO pipelines (name, spec_path, status, created_at, updated_at, artifacts, steps, errors, org_id)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (name) DO UPDATE SET
                     spec_path=EXCLUDED.spec_path, status=EXCLUDED.status,
                     updated_at=EXCLUDED.updated_at, artifacts=EXCLUDED.artifacts,
-                    steps=EXCLUDED.steps, errors=EXCLUDED.errors
+                    steps=EXCLUDED.steps, errors=EXCLUDED.errors,
+                    org_id=EXCLUDED.org_id
             """, (
                 name, data.get("spec_path", ""), data.get("status", "created"),
                 data.get("created_at", datetime.now().isoformat()),
@@ -565,6 +620,7 @@ class PostgresStore(AbstractStore):
                 json.dumps(data.get("artifacts", {})),
                 json.dumps(data.get("steps", [])),
                 json.dumps(data.get("errors", [])),
+                data.get("org_id"),
             ))
         self.conn.commit()
 
@@ -588,8 +644,8 @@ class PostgresStore(AbstractStore):
     def save_ci(self, data: dict):
         with self.conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO ci_runs (layer, commit_hash, status, started_at, completed_at, stages, coverage, errors)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                INSERT INTO ci_runs (layer, commit_hash, status, started_at, completed_at, stages, coverage, errors, org_id)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
             """, (
                 data.get("layer", 0), data.get("commit", ""),
                 data.get("status", "running"),
@@ -598,6 +654,7 @@ class PostgresStore(AbstractStore):
                 json.dumps(data.get("stages", [])),
                 json.dumps(data.get("coverage")),
                 json.dumps(data.get("errors", [])),
+                data.get("org_id"),
             ))
         self.conn.commit()
 
@@ -615,15 +672,15 @@ class PostgresStore(AbstractStore):
     def save_review(self, task_name: str, data: dict):
         with self.conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO reviews (task_name, decision, status, created_at, data)
-                VALUES (%s,%s,%s,%s,%s)
+                INSERT INTO reviews (task_name, decision, status, created_at, data, org_id)
+                VALUES (%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (task_name) DO UPDATE SET
                     decision=EXCLUDED.decision, status=EXCLUDED.status,
-                    data=EXCLUDED.data
+                    data=EXCLUDED.data, org_id=EXCLUDED.org_id
             """, (
                 task_name, data.get("decision"), data.get("status", "running"),
                 data.get("created_at", datetime.now().isoformat()),
-                json.dumps(data)
+                json.dumps(data), data.get("org_id")
             ))
         self.conn.commit()
 
@@ -639,12 +696,14 @@ class PostgresStore(AbstractStore):
     # Evidence
     # ------------------------------------------------------------------
 
-    def log_evidence(self, name: str, type_: str, path: str, size: int = 0):
+    def log_evidence(self, name: str, type_: str, path: str, size: int = 0,
+                     org_id: int | None = None):
         now = datetime.now().isoformat()
         with self.conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO evidence (name, type, path, size, created_at) VALUES (%s,%s,%s,%s,%s)",
-                (name, type_, path, size, now)
+                "INSERT INTO evidence (name, type, path, size, created_at, org_id)"
+                " VALUES (%s,%s,%s,%s,%s,%s)",
+                (name, type_, path, size, now, org_id)
             )
         self.conn.commit()
 
@@ -680,6 +739,11 @@ class PostgresStore(AbstractStore):
     def record_usage(self, org_id: int, project_id: int, resource: str, amount: int,
                      user_id: int | None = None, run_id: str | None = None,
                      user_email: str | None = None):
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        # Demo tenant is excluded from billing — drop its events at write time.
+        if is_demo_org(self, org_id):
+            return
         now = datetime.now().isoformat()
         with self.conn.cursor() as cur:
             cur.execute(
@@ -690,6 +754,10 @@ class PostgresStore(AbstractStore):
         self.conn.commit()
 
     def get_monthly_usage_by_user(self, org_id: int) -> list[dict]:
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return []
         with self.conn.cursor() as cur:
             month_start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
             cur.execute(
@@ -710,6 +778,10 @@ class PostgresStore(AbstractStore):
             } for r in rows]
 
     def get_monthly_usage(self, org_id: int) -> dict:
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return {"project_count": 0, "pipeline_runs": 0, "llm_tokens": 0, "storage_mb": 0}
         with self.conn.cursor() as cur:
             month_start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
             cur.execute(
@@ -723,6 +795,91 @@ class PostgresStore(AbstractStore):
             cur.execute("SELECT COUNT(*) FROM org_projects WHERE org_id=%s", (org_id,))
             usage["project_count"] = cur.fetchone()[0]
         return usage
+
+    def get_user_usage_summary(self, org_id: int, user_id) -> dict:
+        """Single-user usage summary (mirrors the SQLite implementation).
+
+        The demo tenant is excluded from billing → all-zero summary.
+        """
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return {
+                "user_id": user_id,
+                "pipeline_runs": 0,
+                "llm_calls": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "cost": 0.0,
+                "current_model": None,
+            }
+
+        uid = str(user_id)
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT COALESCE(SUM(amount), 0) FROM usage_log"
+                " WHERE org_id=%s AND resource='pipeline_runs' AND CAST(user_id AS TEXT)=%s",
+                (org_id, uid),
+            )
+            row = cur.fetchone()
+            pipeline_runs = (row[0] if row else 0) or 0
+
+        llm_calls = 0
+        tokens_in = 0
+        tokens_out = 0
+        cost = 0.0
+        last_model = None
+        try:
+            from yuleosh.llm.cost import CostLogger
+
+            log_path = CostLogger._ensure_log_path()
+            if os.path.exists(log_path):
+                with open(log_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            rec = json.loads(line)
+                        except Exception:
+                            continue
+                        if str(rec.get("user_id")) != uid:
+                            continue
+                        llm_calls += 1
+                        tokens_in += int(rec.get("tokens_in") or 0)
+                        tokens_out += int(rec.get("tokens_out") or 0)
+                        try:
+                            cost += float(rec.get("cost") or 0)
+                        except (TypeError, ValueError):
+                            pass
+                        if rec.get("model"):
+                            last_model = rec.get("model")
+        except Exception as e:  # noqa: BLE001
+            import logging
+
+            logging.getLogger("yuleosh.store_pg").warning(
+                "get_user_usage_summary llm log parse failed: %s", e
+            )
+
+        current_model = last_model
+        if not current_model:
+            getter = getattr(self, "get_org_llm_config", None)
+            if callable(getter):
+                try:
+                    org_cfg = getter(org_id)
+                    current_model = org_cfg.get("model") or org_cfg.get("provider")
+                except Exception:
+                    pass
+
+        return {
+            "user_id": user_id,
+            "pipeline_runs": int(pipeline_runs),
+            "llm_calls": llm_calls,
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "cost": round(cost, 4),
+            "current_model": current_model,
+        }
 
     def get_subscription(self, org_id: int) -> Optional[dict]:
         with self.conn.cursor() as cur:
@@ -802,23 +959,77 @@ class PostgresStore(AbstractStore):
             org = cur.fetchone()[0]
         return legacy + org
 
-    def get_usage_stats(self) -> dict:
+    def get_usage_stats(self, exclude_demo: bool = False) -> dict:
+        """Return aggregated usage statistics.
+
+        ``exclude_demo`` drops the demo tenant from every tenanted counter:
+        organizations/users by slug/email, and pipelines/ci_runs/reviews/evidence
+        by ``org_id``.  Rows written before the v13 migration (``org_id IS
+        NULL``) and CLI writes (``org_id = 0``) count as non-demo.
+        """
+        demo_id = None
+        if exclude_demo:
+            from yuleosh.demo_cloud_sync import DEMO_ORG_SLUG
+
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id FROM organizations WHERE slug=%s", (DEMO_ORG_SLUG,)
+                )
+                row = cur.fetchone()
+                demo_id = row[0] if row else None
+
+        # Shared tenancy filter for the four org-scoped tables (table names are
+        # literals, never user input).
+        where, params = "", ()
+        if demo_id is not None:
+            where, params = " WHERE org_id IS NULL OR org_id <> %s", (demo_id,)
+
         with self.conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM pipelines"); pipe = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM ci_runs"); ci = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM reviews"); rv = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM evidence"); ev = cur.fetchone()[0]
+            def _count(table: str) -> int:
+                cur.execute(f"SELECT COUNT(*) FROM {table}{where}", params)
+                return cur.fetchone()[0]
+
+            pipe = _count("pipelines")
+            ci = _count("ci_runs")
+            rv = _count("reviews")
+            ev = _count("evidence")
             cur.execute("SELECT COUNT(*) FROM projects"); pj = cur.fetchone()[0]
-            cur.execute("SELECT COUNT(*) FROM organizations"); org = cur.fetchone()[0]
-            cur.execute("SELECT status, COUNT(*) as c FROM pipelines GROUP BY status")
+
+            if exclude_demo:
+                from yuleosh.demo_cloud_sync import DEMO_EMAIL, DEMO_ORG_SLUG
+
+                cur.execute(
+                    "SELECT COUNT(*) FROM organizations WHERE slug <> %s",
+                    (DEMO_ORG_SLUG,),
+                )
+                org = cur.fetchone()[0]
+                cur.execute(
+                    "SELECT COUNT(*) FROM users u"
+                    " LEFT JOIN organizations o ON u.org_id = o.id"
+                    " WHERE COALESCE(o.slug, '') <> %s AND u.email <> %s",
+                    (DEMO_ORG_SLUG, DEMO_EMAIL),
+                )
+                user_count = cur.fetchone()[0]
+            else:
+                cur.execute("SELECT COUNT(*) FROM organizations")
+                org = cur.fetchone()[0]
+                user_count = self.get_total_users()
+
+            cur.execute(
+                f"SELECT status, COUNT(*) as c FROM pipelines{where} GROUP BY status",
+                params,
+            )
             pipe_statuses = {r[0]: r[1] for r in cur.fetchall()}
-            cur.execute("SELECT layer, COUNT(*) as c FROM ci_runs GROUP BY layer")
+            cur.execute(
+                f"SELECT layer, COUNT(*) as c FROM ci_runs{where} GROUP BY layer",
+                params,
+            )
             ci_layers = {str(r[0]): r[1] for r in cur.fetchall()}
         return {
             "total_pipelines": pipe, "total_ci_runs": ci,
             "total_reviews": rv, "total_evidence": ev,
             "total_projects": pj, "total_organizations": org,
-            "total_users": self.get_total_users(),
+            "total_users": user_count,
             "pipeline_statuses": pipe_statuses,
             "ci_by_layer": ci_layers,
         }

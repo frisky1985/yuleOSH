@@ -15,6 +15,7 @@ import json
 import logging
 from datetime import datetime, timedelta
 
+from yuleosh.demo_cloud_sync import is_demo_org
 from yuleosh.store import Store
 from yuleosh.usage import (
     get_usage_summary,
@@ -148,6 +149,7 @@ def _handle_sub_status(handler=None) -> tuple:
         },
         "trial": trial,
         "usage": usage.get("usage", {}),
+        "demo": is_demo_org(store, org_id),
         "plans": [
             {
                 "name": "Free",
@@ -202,6 +204,10 @@ def _handle_sub_upgrade(body: dict, handler=None) -> tuple:
     org = store.get_organization_by_id(org_id)
     if not org:
         return json_error("Organization not found", 404)
+
+    # Demo tenant is excluded from billing.
+    if is_demo_org(store, org_id):
+        return json_error("Demo tenant is not billable", 403)
 
     # Create checkout session
     result = create_checkout_session(org_id, target_tier, email, org["slug"])

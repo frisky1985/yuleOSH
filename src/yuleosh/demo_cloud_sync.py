@@ -39,12 +39,8 @@ def _store_for(home: Path):
     return Store(str(db_path))
 
 
-def resolve_demo_org_id(home: Path) -> str:
-    """Resolve the demo tenant's current numeric id (never hard-coded).
-
-    Order: demo user's org → org slug ``demo`` → create that org.
-    """
-    store = _store_for(home)
+def resolve_demo_org_id_from_store(store) -> str:
+    """Resolve the demo tenant's current numeric id from an existing store."""
     user = store.get_user_by_email(DEMO_EMAIL)
     if user and user.get("org_id") is not None:
         return str(user["org_id"])
@@ -52,6 +48,27 @@ def resolve_demo_org_id(home: Path) -> str:
     if not org:
         org = store.create_organization(DEMO_ORG_NAME, DEMO_ORG_SLUG)
     return str(org["id"])
+
+
+def resolve_demo_org_id(home: Path) -> str:
+    """Resolve the demo tenant's current numeric id (never hard-coded)."""
+    return resolve_demo_org_id_from_store(_store_for(home))
+
+
+def is_demo_org(store, org_id: Any) -> bool:
+    """True when ``org_id`` belongs to the demo tenant.
+
+    The demo user may live in an org whose slug is not ``demo`` (see
+    ``ensure_demo_account``), so email attribution is checked first.
+    """
+    target = str(org_id)
+    getter = getattr(store, "get_user_by_email", None)
+    if callable(getter):
+        user = getter(DEMO_EMAIL)
+        if user and user.get("org_id") is not None and str(user["org_id"]) == target:
+            return True
+    org = store.get_organization(DEMO_ORG_SLUG)
+    return bool(org and str(org.get("id")) == target)
 
 
 def resolve_org_id_by_slug(home: Path, slug: str) -> str:

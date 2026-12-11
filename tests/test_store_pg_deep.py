@@ -840,3 +840,65 @@ class TestRowToDict:
 def mock_description(names: list[str]) -> list[list[str]]:
     """Build a cursor.description-like list from column names."""
     return [[n] for n in names]
+
+
+# ==================================================================
+# v13/v14: 租户归属列 + 回填（无真实 PG 时断言 DDL 真的下发）
+# ==================================================================
+
+class TestTenancyMigrationDDL:
+    """环境没有真实 PostgreSQL，锁定迁移语句与版本门控的正确性。
+
+    ``psycopg2`` 由 ``mock_db`` 注入 sys.modules，因此本模块无需 saas 依赖
+    也能跑（对比 test_store_pg.py 的 importorskip）。
+    """
+
+    @staticmethod
+    def _sql(cursor) -> str:
+        return "\n".join(
+            str(c.args[0]) for c in cursor.execute.call_args_list if c.args
+        )
+
+    def test_migrate_adds_org_id_to_four_tables(self, store, mock_db):
+        _, cursor, _ = mock_db
+        cursor.execute.reset_mock()
+
+        store._migrate()
+
+        sql = self._sql(cursor)
+        for table in ("pipelines", "ci_runs", "reviews", "evidence"):
+            assert (
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS org_id INTEGER" in sql
+            ), table
+
+    def test_migrate_backfills_from_cloud_sync_path(self, store, mock_db):
+        _, cursor, _ = mock_db
+        cursor.execute.reset_mock()
+        cursor.fetchone.return_value = (13,)
+        cursor.fetchall.return_value = [(7, "/srv/cloud-sync/42/p1/spec.md")]
+
+        store._migrate()
+
+        updates = [
+            c for c in cursor.execute.call_args_list
+            if c.args and "UPDATE pipelines SET org_id" in str(c.args[0])
+        ]
+        assert updates
+        assert updates[0].args[1] == (42, 7)
+
+    def test_migrate_skips_backfill_when_up_to_date(self, store, mock_db):
+        _, cursor, _ = mock_db
+        cursor.execute.reset_mock()
+        cursor.fetchone.return_value = (14,)
+
+        store._migrate()
+
+        assert "UPDATE pipelines SET org_id" not in self._sql(cursor)
+
+    def test_migrate_records_version(self, store, mock_db):
+        _, cursor, _ = mock_db
+        cursor.execute.reset_mock()
+
+        store._migrate()
+
+        assert "migration_version" in self._sql(cursor)

@@ -171,6 +171,7 @@ body {
       <h2>当前套餐</h2>
       <span class="plan-badge" id="planBadge">-</span>
       <span class="mock-badge" id="mockBadge" style="display:none">MOCK</span>
+      <span class="mock-badge" id="demoBadge" style="display:none">DEMO · 不计费</span>
     </div>
     <div class="status-row">
       <div class="status-item"><span class="label">状态: </span><span class="value" id="planStatus">-</span></div>
@@ -233,9 +234,13 @@ async function api(method, path, body) {
   return resp.json();
 }
 
+// Demo tenant flag — set from the usage payload; gates all upgrade actions.
+let isDemo = false;
+
 async function refresh() {
-  await loadPlan();
+  // Usage first: it carries the `demo` flag that gates the upgrade buttons.
   await loadUsage();
+  await loadPlan();
 }
 
 async function loadPlan() {
@@ -276,7 +281,9 @@ async function loadPlan() {
         <li><span class="check">✓</span> 用户上限: ${p.limits.max_users === 9999 ? '∞' : p.limits.max_users}</li>
         <li><span class="check">✓</span> CI 运行/月: ${p.limits.max_ci_runs === 50000 ? '∞' : p.limits.max_ci_runs}</li>
       </ul>
-      ${isCurrent
+      ${isDemo
+        ? '<button class="btn" disabled>演示租户不可升级</button>'
+        : isCurrent
         ? '<button class="btn" disabled>当前套餐</button>'
         : p.price_monthly_cents === 0
           ? '<button class="btn">当前套餐</button>'
@@ -292,6 +299,9 @@ async function loadPlan() {
 async function loadUsage() {
   const data = await api('GET', '/api/v1/billing/usage');
   if (!data || !data.usage) return;
+
+  isDemo = !!data.demo;
+  document.getElementById('demoBadge').style.display = isDemo ? 'inline-block' : 'none';
 
   const usage = data.usage;
   const limits = data.limits || {};
@@ -346,6 +356,7 @@ async function loadUsage() {
 }
 
 async function upgrade(plan) {
+  if (isDemo) return;
   if (!confirm(`确定升级到 ${plan.toUpperCase()} 套餐？`)) return;
   const data = await api('POST', '/api/v1/billing/upgrade', {plan});
   if (data.ok) {

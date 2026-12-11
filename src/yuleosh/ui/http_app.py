@@ -59,6 +59,24 @@ def main(host: str | None = None, port: int | None = None) -> None:
                 ensure_view_test_accounts(store)
             except Exception as e:  # noqa: BLE001
                 logger.warning("View-test accounts seed skipped: %s", e)
+        # 演示项目的云端同步数据：按 demo 租户当前 id 幂等 seed（默认关闭）。
+        if os.environ.get("YULEOSH_SEED_DEMO_CLOUD_SYNC") == "1":
+            try:
+                from pathlib import Path
+
+                from yuleosh.demo_cloud_sync import resolve_demo_org_id_from_store, seed
+                fixtures = (
+                    Path(__file__).resolve().parents[3]
+                    / "demo" / "fixtures" / "cloud-sync"
+                )
+                org_id = resolve_demo_org_id_from_store(store)
+                seeded = seed(fixtures, Path(_server.OSH_HOME), org_id)
+                logger.info(
+                    "Demo cloud-sync seed: %d project(s) for org %s",
+                    len(seeded), org_id,
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Demo cloud-sync seed skipped: %s", e)
     except Exception as e:  # noqa: BLE001 — 故意 fail-open：无 Store 时 dashboard 仍可用
         logger.warning("Store init failed (dashboard will work without it): %s", e)
 

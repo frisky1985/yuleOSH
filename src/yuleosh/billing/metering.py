@@ -260,6 +260,13 @@ class BillingManager:
         if plan not in PLANS:
             return {"error": f"Invalid plan '{plan}'. Valid: {PLANS}"}
 
+        from yuleosh.demo_cloud_sync import DEMO_ORG_SLUG
+
+        # Demo tenant is excluded from billing (defense-in-depth; the HTTP
+        # route already rejects it before reaching here).
+        if tenant == DEMO_ORG_SLUG:
+            return {"error": "Demo tenant is not billable"}
+
         if self.mock_mode:
             session = MockStripeSession(
                 customer_id=customer_id,
@@ -305,6 +312,16 @@ class BillingManager:
         In real mode, this would validate webhook signatures.
         """
         event_type = payload.get("type", "")
+
+        from yuleosh.demo_cloud_sync import DEMO_ORG_SLUG
+
+        tenant = (
+            payload.get("data", {}).get("object", {})
+            .get("metadata", {}).get("tenant", "")
+        )
+        if tenant == DEMO_ORG_SLUG:
+            return {"ok": True, "action": "demo_ignored", "tenant": tenant,
+                    "type": event_type}
 
         if event_type == "checkout.session.completed":
             session_data = payload.get("data", {}).get("object", {})

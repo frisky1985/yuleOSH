@@ -78,12 +78,16 @@ def handle_stripe_webhook(payload: bytes, signature: str) -> dict:
     handled = False
     from yuleosh.store import Store
     store = Store()
+    from yuleosh.demo_cloud_sync import is_demo_org
 
     if event_type == "checkout.session.completed":
         session = event["data"]["object"]
         meta = session.get("metadata", {})
         org_id = int(meta.get("org_id", 0))
         tier = meta.get("tier", "pro")
+        if org_id and is_demo_org(store, org_id):
+            return {"status": "ok", "event_type": event_type,
+                    "handled": False, "demo": True}
         if org_id and session.get("subscription"):
             store.upsert_subscription(org_id, {
                 "stripe_subscription_id": session["subscription"],
@@ -97,6 +101,9 @@ def handle_stripe_webhook(payload: bytes, signature: str) -> dict:
     elif event_type == "customer.subscription.updated":
         sub = event["data"]["object"]
         org = store.get_org_by_stripe_subscription(sub["id"])
+        if org and is_demo_org(store, org["id"]):
+            return {"status": "ok", "event_type": event_type,
+                    "handled": False, "demo": True}
         if org:
             store.upsert_subscription(org["id"], {
                 "stripe_subscription_id": sub["id"],
@@ -111,6 +118,9 @@ def handle_stripe_webhook(payload: bytes, signature: str) -> dict:
     elif event_type == "customer.subscription.deleted":
         sub = event["data"]["object"]
         org = store.get_org_by_stripe_subscription(sub["id"])
+        if org and is_demo_org(store, org["id"]):
+            return {"status": "ok", "event_type": event_type,
+                    "handled": False, "demo": True}
         if org:
             store.update_org_tier(org["id"], "community")
             handled = True
