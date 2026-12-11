@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 type Plan = {
   id: string;
@@ -117,6 +117,32 @@ function Check({ color }: { color: string }) {
 
 export default function PricingPage() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  // demo 租户感知：演示租户不可升级（后端 upgrade 已 403）。仅客户端探测，
+  // 匿名 / 失败一律保持 isDemo=false，默认渲染与无会话时完全一致。
+  const [isDemo, setIsDemo] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        // 用原生 fetch 而非 api.request：后者对 401 会跳 /login，
+        // 公开定价页不能把匿名访客踢走；401 / 网络错误 → 忽略。
+        const res = await fetch("/api/auth/session", {
+          method: "GET",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (alive && data?.org_slug === "demo") setIsDemo(true);
+      } catch {
+        /* 未登录 / 网络异常 → 保持非 demo */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   return (
     <div className="relative min-h-screen bg-[#0a0e17] text-[#e2e8f0] overflow-x-hidden">
@@ -179,6 +205,13 @@ export default function PricingPage() {
       </nav>
 
       <main className="pt-16">
+        {isDemo && (
+          <div className="bg-[#722ed1]/10 border-b border-[#722ed1]/30">
+            <div className="max-w-4xl mx-auto px-4 py-2 text-center text-xs text-[#c4b5fd]">
+              DEMO · 不计费 —— 演示租户仅供体验，不可升级套餐
+            </div>
+          </div>
+        )}
         {/* Hero */}
         <section className="relative bg-grid py-20 sm:py-24 overflow-hidden">
           <div className="absolute top-1/3 left-1/4 w-96 h-96 bg-[#722ed1]/5 rounded-full blur-[120px]"></div>
@@ -229,17 +262,33 @@ export default function PricingPage() {
                       </li>
                     ))}
                   </ul>
-                  <Link
-                    href={plan.cta.href}
-                    className="mt-5 block w-full text-center py-2.5 rounded-lg text-xs font-semibold transition-all"
-                    style={{
-                      border: `1px solid ${plan.accent}55`,
-                      background: `${plan.accent}12`,
-                      color: plan.accent,
-                    }}
-                  >
-                    {plan.cta.label}
-                  </Link>
+                  {isDemo && plan.id !== "oss" ? (
+                    <button
+                      type="button"
+                      disabled
+                      title="演示租户不可升级，请注册正式账号后联系销售"
+                      className="mt-5 block w-full text-center py-2.5 rounded-lg text-xs font-semibold cursor-not-allowed opacity-60"
+                      style={{
+                        border: `1px solid ${plan.accent}55`,
+                        background: `${plan.accent}12`,
+                        color: plan.accent,
+                      }}
+                    >
+                      演示租户不可升级
+                    </button>
+                  ) : (
+                    <Link
+                      href={plan.cta.href}
+                      className="mt-5 block w-full text-center py-2.5 rounded-lg text-xs font-semibold transition-all"
+                      style={{
+                        border: `1px solid ${plan.accent}55`,
+                        background: `${plan.accent}12`,
+                        color: plan.accent,
+                      }}
+                    >
+                      {plan.cta.label}
+                    </Link>
+                  )}
                 </div>
               ))}
             </div>

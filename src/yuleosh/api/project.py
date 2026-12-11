@@ -81,14 +81,16 @@ def _create_project(store, body: dict, user: dict | None = None) -> tuple[dict, 
         r"[^a-z0-9-]", "", name.lower().replace(" ", "-")
     )
 
-    # 1) legacy table (spec/pipeline chain resolves projects by name)
-    store.init_project(name, description)
+    org_id = (user or {}).get("org_id")
+
+    # 1) legacy table (spec/pipeline chain resolves projects by name).
+    #    落 org_id 使 demo 租户的项目能被 get_usage_stats(exclude_demo) 排除。
+    store.init_project(name, description, org_id)
     if spec_path:
         # A4: spec_path update via the Store interface (SHALL-A4.1).
         store.update_project_spec_path(name, spec_path)
 
     # 2) org-scoped table (Dashboard lists per-org projects)
-    org_id = (user or {}).get("org_id")
     proj = None
     if org_id:
         try:
@@ -319,7 +321,7 @@ def _seed_demo_project(store, body: dict, user: dict | None = None) -> tuple[dic
         # Idempotent: only create the org row if it isn't there yet; always
         # (re)ensure the sample spec file so the pipeline can run immediately.
         if not store.get_org_project(org_id, slug):
-            store.init_project(name, description)
+            store.init_project(name, description, org_id)
             try:
                 store.create_org_project(org_id, name, slug, description)
             except Exception as e:  # noqa: BLE001

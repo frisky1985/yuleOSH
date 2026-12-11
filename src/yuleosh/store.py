@@ -125,7 +125,7 @@ class Store(AbstractStore):
             del self._local.conn
 
     # Current migration version — bump to trigger new table creation
-    _MIGRATION_VERSION = 14  # v0.14: 按 cloud-sync 路径回填 pipelines.org_id（v13 补列）
+    _MIGRATION_VERSION = 15  # v0.15: projects 加 org_id 并按 org_projects.name 回填
 
     def _migrate(self):
         # Create or update meta table for tracking migration version
@@ -158,7 +158,8 @@ class Store(AbstractStore):
             CREATE TABLE IF NOT EXISTS projects (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT UNIQUE NOT NULL, description TEXT, spec_path TEXT,
-                created_at TEXT, updated_at TEXT
+                created_at TEXT, updated_at TEXT,
+                org_id INTEGER
             );
         """)
         self.conn.commit()
@@ -386,6 +387,8 @@ class Store(AbstractStore):
             self._run_migration_v13()
         if version < 14:
             self._run_migration_v14()
+        if version < 15:
+            self._run_migration_v15()
 
         # reviews.task_name 是 save_review 的冲突键（INSERT OR REPLACE），必须
         # 有唯一索引；历史库缺这条索引会让"替换"退化成"追加"。若已有重复行，
@@ -578,6 +581,31 @@ class Store(AbstractStore):
             )
         self.conn.commit()
 
+    def _run_migration_v15(self):
+        """Migration v15: org_id on projects, backfilled from org_projects.
+
+        ``projects`` 此前是全局口径（无 org_id）。demo 项目经 init_project +
+        create_org_project 双写后只在 ``org_projects`` 有租户归属，导致
+        ``get_usage_stats`` 的 ``total_projects`` 无法排除 demo。补列后按
+        ``name`` 回填：与 ``org_projects`` 同名的行继承其 org_id；无法匹配的
+        历史/CLI 行保持 NULL，继续计入平台口径。OperationalError 守卫保证
+        重复执行幂等。
+        """
+        from sqlite3 import OperationalError
+        try:
+            self.conn.execute("ALTER TABLE projects ADD COLUMN org_id INTEGER")
+        except OperationalError:
+            pass
+        self.conn.execute(
+            "UPDATE projects SET org_id = ("
+            "  SELECT op.org_id FROM org_projects op"
+            "  WHERE op.name = projects.name LIMIT 1"
+            ") WHERE org_id IS NULL AND EXISTS ("
+            "  SELECT 1 FROM org_projects op WHERE op.name = projects.name"
+            ")"
+        )
+        self.conn.commit()
+
     # ------------------------------------------------------------------
     # Usage Statistics
     # ------------------------------------------------------------------
@@ -636,7 +664,7 @@ class Store(AbstractStore):
         ci_count = _count("ci_runs")
         review_count = _count("reviews")
         ev_count = _count("evidence")
-        proj_count = conn.execute("SELECT COUNT(*) as c FROM projects").fetchone()["c"]
+        proj_count = _count("projects")
 
         if exclude_demo:
             from yuleosh.demo_cloud_sync import DEMO_EMAIL, DEMO_ORG_SLUG
@@ -1401,10 +1429,12 @@ class Store(AbstractStore):
         cur = self.conn.execute("SELECT * FROM evidence ORDER BY created_at DESC")
         return [dict(r) for r in cur.fetchall()]
 
-    def init_project(self, name: str, description: str = ""):
+    def init_project(self, name: str, description: str = "", org_id: int | None = None):
         now = datetime.now().isoformat()
-        self.conn.execute("INSERT OR IGNORE INTO projects (name,description,created_at,updated_at) VALUES (?,?,?,?)",
-            (name, description, now, now))
+        self.conn.execute(
+            "INSERT OR IGNORE INTO projects (name,description,created_at,updated_at,org_id)"
+            " VALUES (?,?,?,?,?)",
+            (name, description, now, now, org_id))
         self.conn.commit()
 
     def get_project(self, name: str) -> Optional[dict]:
