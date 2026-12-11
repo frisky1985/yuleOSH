@@ -126,13 +126,16 @@ class FusedRecall:
         for t in tokens:
             clauses.append("content LIKE ?")
             params.append(f"%{t}%")
+        # bank 限定必须 AND 在 OR 组之外；若拼进 clauses 会被 OR 掉，
+        # 造成「内容匹配即可跨 bank」的隔离泄漏（第一性原理验收 F2/F4 发现）。
+        where = "status = 'active' AND (" + " OR ".join(clauses) + ")"
         if bank_id:
-            clauses.append("bank_id = ?")
+            where += " AND bank_id = ?"
             params.append(bank_id)
         params.append(limit)
         rows = conn.execute(
-            "SELECT * FROM memory_facts WHERE status = 'active' AND ("
-            + " OR ".join(clauses) + ") ORDER BY trust DESC LIMIT ?",
+            f"SELECT * FROM memory_facts WHERE {where} "
+            "ORDER BY trust DESC LIMIT ?",
             params,
         ).fetchall()
         return [dict(r) for r in rows]

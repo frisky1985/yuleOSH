@@ -153,7 +153,10 @@ class MemoryContextAssembler:
             for tok in _query_tokens(query):
                 results.extend(
                     self._store.recall(
-                        tok, limit=self.max_facts, reinforce=False
+                        tok, limit=self.max_facts, reinforce=False,
+                        # 单 bank 限定时兜底也必须带 bank_id，否则退化成
+                        # 全局召回、泄漏其它项目的私有记忆（验收 F4 发现）。
+                        bank_id=banks[0],
                     )
                 )
         return results
