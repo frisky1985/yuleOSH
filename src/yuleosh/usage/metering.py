@@ -77,6 +77,12 @@ def get_org_tier(store, org_id: int) -> str:
 
 def get_trial_status(store, org_id: int) -> dict:
     """Get trial status for an org."""
+    from yuleosh.demo_cloud_sync import is_demo_org
+
+    # The demo tenant is never in trial — it is excluded from billing.
+    if is_demo_org(store, org_id):
+        return {"in_trial": False, "days_left": 0}
+
     org = store.get_organization_by_id(org_id)
     if not org:
         return {"in_trial": False, "days_left": 0}

@@ -503,8 +503,13 @@ class Store(AbstractStore):
         org = self.conn.execute("SELECT COUNT(*) as c FROM org_projects").fetchone()["c"]
         return legacy + org
 
-    def get_usage_stats(self) -> dict:
-        """Return aggregated usage statistics."""
+    def get_usage_stats(self, exclude_demo: bool = False) -> dict:
+        """Return aggregated usage statistics.
+
+        ``exclude_demo`` drops the demo tenant from the counters that carry
+        tenancy (organizations/users).  The pipeline/ci/review/evidence
+        counters have no ``org_id`` column and remain platform-wide.
+        """
         conn = self.conn
         pipe_count = conn.execute("SELECT COUNT(*) as c FROM pipelines").fetchone()["c"]
         ci_count = conn.execute("SELECT COUNT(*) as c FROM ci_runs").fetchone()["c"]
@@ -513,6 +518,20 @@ class Store(AbstractStore):
         proj_count = conn.execute("SELECT COUNT(*) as c FROM projects").fetchone()["c"]
         org_count = conn.execute("SELECT COUNT(*) as c FROM organizations").fetchone()["c"]
         user_count = self.get_total_users()
+
+        if exclude_demo:
+            from yuleosh.demo_cloud_sync import DEMO_EMAIL, DEMO_ORG_SLUG
+
+            org_count = conn.execute(
+                "SELECT COUNT(*) as c FROM organizations WHERE slug <> ?",
+                (DEMO_ORG_SLUG,),
+            ).fetchone()["c"]
+            user_count = conn.execute(
+                "SELECT COUNT(*) as c FROM users u"
+                " LEFT JOIN organizations o ON u.org_id = o.id"
+                " WHERE COALESCE(o.slug, '') <> ? AND u.email <> ?",
+                (DEMO_ORG_SLUG, DEMO_EMAIL),
+            ).fetchone()["c"]
 
         # Aggregate pipeline statuses
         pipe_statuses = conn.execute(
@@ -1281,7 +1300,14 @@ class Store(AbstractStore):
         user_id / run_id / user_email (v8, 2026-08-10): optional user
         attribution so LLM token consumption can be split per user.
         Historical callers omit them → NULL columns, fully backward compatible.
+
+        The demo tenant is excluded from billing: its events are dropped at
+        the write layer so raw ``usage_log`` exports/analytics never count it.
         """
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return
         now = datetime.now().isoformat()
         self.conn.execute(
             "INSERT INTO usage_log (org_id, project_id, resource, amount, recorded_at,"

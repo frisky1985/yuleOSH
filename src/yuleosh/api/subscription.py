@@ -149,6 +149,7 @@ def _handle_sub_status(handler=None) -> tuple:
         },
         "trial": trial,
         "usage": usage.get("usage", {}),
+        "demo": is_demo_org(store, org_id),
         "plans": [
             {
                 "name": "Free",

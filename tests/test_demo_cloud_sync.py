@@ -129,3 +129,123 @@ class TestDemoExclusion:
 
         assert dcs.is_demo_org(store, "8") is True
         assert dcs.is_demo_org(store, "9") is False
+
+
+class TestWriteLayerExclusion:
+    """The demo tenant must be dropped at the usage-log write layer.
+
+    Read-side zeroing hides demo usage from the billing page, but raw
+    ``usage_log`` query / export / analytics would still count it.  These
+    tests assert the rows are never written at all.
+    """
+
+    @pytest.fixture
+    def store(self, tmp_path):
+        from yuleosh.store import Store
+
+        Store.reset()
+        s = Store(str(tmp_path / "test.db"))
+        yield s
+        s.close()
+        Store.reset()
+
+    @staticmethod
+    def _usage_rows(store, org_id):
+        return store.conn.execute(
+            "SELECT COUNT(*) FROM usage_log WHERE org_id=?", (org_id,)
+        ).fetchone()[0]
+
+    def test_demo_record_usage_is_dropped(self, store):
+        demo = store.create_organization("yuleosh Demo", "demo")
+
+        store.record_usage(demo["id"], 1, "pipeline_runs", 1)
+
+        assert self._usage_rows(store, demo["id"]) == 0
+
+    def test_demo_record_pipeline_run_writes_nothing(self, store):
+        from yuleosh.usage.metering import record_pipeline_run
+
+        demo = store.create_organization("yuleosh Demo", "demo")
+
+        record_pipeline_run(store, demo["id"], 0, llm_tokens=500)
+
+        assert self._usage_rows(store, demo["id"]) == 0
+
+    def test_non_demo_record_usage_still_persisted(self, store):
+        acme = store.create_organization("Acme", "acme")
+
+        store.record_usage(acme["id"], 1, "pipeline_runs", 3)
+
+        assert self._usage_rows(store, acme["id"]) == 1
+        assert store.get_monthly_usage(acme["id"])["pipeline_runs"] == 3
+
+
+class TestBillingReadPaths:
+    """P1/P2: demo tenant excluded from stats / trial / per-user usage."""
+
+    @pytest.fixture
+    def store(self, tmp_path):
+        from yuleosh.store import Store
+
+        Store.reset()
+        s = Store(str(tmp_path / "test.db"))
+        yield s
+        s.close()
+        Store.reset()
+
+    @staticmethod
+    def _add_user(store, org_id, email):
+        store.conn.execute(
+            "INSERT INTO users (org_id, email, role, created_at) VALUES (?,?,?,?)",
+            (org_id, email, "admin", "2026-01-01T00:00:00"),
+        )
+        store.conn.commit()
+
+    def test_usage_stats_excludes_demo(self, store):
+        demo = store.create_organization("yuleosh Demo", "demo")
+        acme = store.create_organization("Acme", "acme")
+        self._add_user(store, demo["id"], "demo@yuleosh.com")
+        self._add_user(store, acme["id"], "dev@acme.com")
+
+        full = store.get_usage_stats()
+        filtered = store.get_usage_stats(exclude_demo=True)
+
+        assert full["total_organizations"] == 2
+        assert full["total_users"] == 2
+        assert filtered["total_organizations"] == 1
+        assert filtered["total_users"] == 1
+
+    def test_trial_status_not_in_trial_for_demo(self, store):
+        from yuleosh.usage.metering import get_trial_status
+
+        demo = store.create_organization("yuleosh Demo", "demo")
+
+        assert get_trial_status(store, demo["id"]) == {"in_trial": False, "days_left": 0}
+
+    def test_user_usage_summary_zero_for_demo(self, store):
+        demo = store.create_organization("yuleosh Demo", "demo")
+        self._add_user(store, demo["id"], "demo@yuleosh.com")
+        # Insert a raw row to prove the READ-side guard (write layer drops it).
+        store.conn.execute(
+            "INSERT INTO usage_log (org_id, project_id, resource, amount,"
+            " recorded_at, user_id) VALUES (?,?,?,?,?,?)",
+            (demo["id"], 1, "pipeline_runs", 5, "2026-01-01T00:00:00", 1),
+        )
+        store.conn.commit()
+
+        summary = store.get_user_usage_summary(demo["id"], 1)
+
+        assert summary["pipeline_runs"] == 0
+        assert summary["llm_calls"] == 0
+        assert summary["cost"] == 0.0
+
+    def test_legacy_billing_manager_rejects_demo(self, tmp_path):
+        from yuleosh.billing.metering import BillingManager
+
+        billing = BillingManager(data_root=str(tmp_path))
+        result = billing.create_checkout_session("demo", "pro")
+
+        assert "error" in result
+        assert "not billable" in result["error"]
+
+

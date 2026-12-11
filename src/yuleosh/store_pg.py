@@ -680,6 +680,11 @@ class PostgresStore(AbstractStore):
     def record_usage(self, org_id: int, project_id: int, resource: str, amount: int,
                      user_id: int | None = None, run_id: str | None = None,
                      user_email: str | None = None):
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        # Demo tenant is excluded from billing — drop its events at write time.
+        if is_demo_org(self, org_id):
+            return
         now = datetime.now().isoformat()
         with self.conn.cursor() as cur:
             cur.execute(
@@ -731,6 +736,91 @@ class PostgresStore(AbstractStore):
             cur.execute("SELECT COUNT(*) FROM org_projects WHERE org_id=%s", (org_id,))
             usage["project_count"] = cur.fetchone()[0]
         return usage
+
+    def get_user_usage_summary(self, org_id: int, user_id) -> dict:
+        """Single-user usage summary (mirrors the SQLite implementation).
+
+        The demo tenant is excluded from billing → all-zero summary.
+        """
+        from yuleosh.demo_cloud_sync import is_demo_org
+
+        if is_demo_org(self, org_id):
+            return {
+                "user_id": user_id,
+                "pipeline_runs": 0,
+                "llm_calls": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "cost": 0.0,
+                "current_model": None,
+            }
+
+        uid = str(user_id)
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT COALESCE(SUM(amount), 0) FROM usage_log"
+                " WHERE org_id=%s AND resource='pipeline_runs' AND CAST(user_id AS TEXT)=%s",
+                (org_id, uid),
+            )
+            row = cur.fetchone()
+            pipeline_runs = (row[0] if row else 0) or 0
+
+        llm_calls = 0
+        tokens_in = 0
+        tokens_out = 0
+        cost = 0.0
+        last_model = None
+        try:
+            from yuleosh.llm.cost import CostLogger
+
+            log_path = CostLogger._ensure_log_path()
+            if os.path.exists(log_path):
+                with open(log_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            rec = json.loads(line)
+                        except Exception:
+                            continue
+                        if str(rec.get("user_id")) != uid:
+                            continue
+                        llm_calls += 1
+                        tokens_in += int(rec.get("tokens_in") or 0)
+                        tokens_out += int(rec.get("tokens_out") or 0)
+                        try:
+                            cost += float(rec.get("cost") or 0)
+                        except (TypeError, ValueError):
+                            pass
+                        if rec.get("model"):
+                            last_model = rec.get("model")
+        except Exception as e:  # noqa: BLE001
+            import logging
+
+            logging.getLogger("yuleosh.store_pg").warning(
+                "get_user_usage_summary llm log parse failed: %s", e
+            )
+
+        current_model = last_model
+        if not current_model:
+            getter = getattr(self, "get_org_llm_config", None)
+            if callable(getter):
+                try:
+                    org_cfg = getter(org_id)
+                    current_model = org_cfg.get("model") or org_cfg.get("provider")
+                except Exception:
+                    pass
+
+        return {
+            "user_id": user_id,
+            "pipeline_runs": int(pipeline_runs),
+            "llm_calls": llm_calls,
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "cost": round(cost, 4),
+            "current_model": current_model,
+        }
 
     def get_subscription(self, org_id: int) -> Optional[dict]:
         with self.conn.cursor() as cur:
@@ -810,7 +900,7 @@ class PostgresStore(AbstractStore):
             org = cur.fetchone()[0]
         return legacy + org
 
-    def get_usage_stats(self) -> dict:
+    def get_usage_stats(self, exclude_demo: bool = False) -> dict:
         with self.conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) FROM pipelines"); pipe = cur.fetchone()[0]
             cur.execute("SELECT COUNT(*) FROM ci_runs"); ci = cur.fetchone()[0]
@@ -822,11 +912,28 @@ class PostgresStore(AbstractStore):
             pipe_statuses = {r[0]: r[1] for r in cur.fetchall()}
             cur.execute("SELECT layer, COUNT(*) as c FROM ci_runs GROUP BY layer")
             ci_layers = {str(r[0]): r[1] for r in cur.fetchall()}
+        user_count = self.get_total_users()
+        if exclude_demo:
+            from yuleosh.demo_cloud_sync import DEMO_EMAIL, DEMO_ORG_SLUG
+
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COUNT(*) FROM organizations WHERE slug <> %s",
+                    (DEMO_ORG_SLUG,),
+                )
+                org = cur.fetchone()[0]
+                cur.execute(
+                    "SELECT COUNT(*) FROM users u"
+                    " LEFT JOIN organizations o ON u.org_id = o.id"
+                    " WHERE COALESCE(o.slug, '') <> %s AND u.email <> %s",
+                    (DEMO_ORG_SLUG, DEMO_EMAIL),
+                )
+                user_count = cur.fetchone()[0]
         return {
             "total_pipelines": pipe, "total_ci_runs": ci,
             "total_reviews": rv, "total_evidence": ev,
             "total_projects": pj, "total_organizations": org,
-            "total_users": self.get_total_users(),
+            "total_users": user_count,
             "pipeline_statuses": pipe_statuses,
             "ci_by_layer": ci_layers,
         }

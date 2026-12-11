@@ -33,7 +33,7 @@ def handle_stats(method: str, path_tail: str, body: dict, query: dict, **kwargs)
 def _overview():
     """GET /api/v1/stats/overview — aggregated counts of everything."""
     store = Store()
-    stats = store.get_usage_stats()
+    stats = store.get_usage_stats(exclude_demo=True)
 
     # Add computed fields
     success_rate = 0

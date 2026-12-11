@@ -117,6 +117,9 @@ def handle_get_usage(method: str, path_tail: str, body: dict, query: dict,
             pipeline_runs_used = org_usage.get("pipeline_runs", 0) or 0
             project_count = org_usage.get("project_count", 0) or 0
             user_count = store.count_org_users(org["id"])
+            if is_demo:
+                # Demo tenant is excluded from billing/metrics.
+                user_count = 0
             by_user = store.get_monthly_usage_by_user(org["id"])
             # LLM token quota from TIERS (tier-aware), merged into limits.
             from yuleosh.usage.metering import TIERS
