@@ -57,9 +57,9 @@
 
 ## What is yuleOSH?
 
-**yuleOSH** is an ASPICE assistance tool for embedded development powered by AI. It converts natural language requirements into complete, CI/CD-ready firmware projects with Automotive SPICE traceability assistance across all 47 process areas (SWE, SYS, HWE, MLE, SUP, MAN, ACQ, SPL, PIM, REU, VAL).
+**yuleOSH** is an ASPICE assistance platform for embedded development. It turns the engineering work your team already does into audit-ready evidence — bidirectional traceability across all 47 process areas (SWE, SYS, HWE, MLE, SUP, MAN, ACQ, SPL, PIM, REU, VAL), deterministic gate verdicts, and a one-click evidence pack. AI assists the generation; what you can defend in an audit is the evidence.
 
-**In one sentence:** yuleOSH takes a spec or user story and outputs reviewed, tested, CI-instrumented firmware with ASPICE traceability assistance — all in under 2 minutes.
+**In one sentence:** yuleOSH cuts audit preparation from weeks to minutes — the traceability matrix, deterministic gate verdicts and the evidence pack are generated from the same pipeline that builds your firmware, instead of being reconstructed by hand the week before the audit.
 
 > 📖 **完整使用说明**: [docs/USER-GUIDE.md](docs/USER-GUIDE.md) — 从安装、初始化、
 > 写 spec、配置 LLM、跑全流程 pipeline 到出合规证据包的完整操作指南。
@@ -79,7 +79,7 @@ yuleosh init my-project
 cd my-project && yuleosh pipeline run docs/spec.md
 ```
 
-**3 commands. 2 minutes. From zero to firmware.**  
+**3 commands. 2 minutes. From spec to an evidenced firmware project.**  
 No MCU board, no compiler setup, no document reading required.
 
 ---
