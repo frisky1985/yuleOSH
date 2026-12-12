@@ -40,6 +40,8 @@ export interface Artifact {
   path: string;
   name: string;
   stepId: string | null;
+  /** 可选的证据行号；未提供时打开文件第 1 行。 */
+  line?: number | null;
 }
 
 export interface AgentColumn {
@@ -85,6 +87,10 @@ export interface WorkspaceState {
   lastEventId: number;
   error: string | null;
   loading: boolean;
+  /** 当前写操作标识；所有项目写操作共享，避免并发覆盖快照。 */
+  pendingAction: string | null;
+  /** 最近一次写操作成功结果。 */
+  notice: string | null;
 }
 
 // 后端快照（snake_case，由 manager.get_snapshot 输出）
@@ -94,7 +100,7 @@ interface BackendColumn {
   status: string;
   current_step: { step_id: string; name: string; status: string } | null;
   steps: WorkspaceStepSnake[];
-  artifacts: { path: string; name: string; step_id: string | null }[];
+  artifacts: { path: string; name: string; step_id: string | null; line?: number | null }[];
 }
 interface WorkspaceStepSnake {
   step_id: string | null;
@@ -221,6 +227,7 @@ export function snapshotToState(snap: BackendSnapshot, base: WorkspaceState): Wo
         path: a.path,
         name: a.name,
         stepId: a.step_id ?? null,
+        line: typeof a.line === "number" && a.line > 0 ? a.line : null,
       })),
     };
   });
@@ -268,6 +275,8 @@ export function emptyState(): WorkspaceState {
     lastEventId: 0,
     error: null,
     loading: true,
+    pendingAction: null,
+    notice: null,
   };
 }
 
@@ -344,6 +353,12 @@ export function applyWorkspaceFrame(state: WorkspaceState, frame: RealtimeFrame)
         // stage_end
         if (existing) {
           existing.status = typeof payload.status === "string" ? payload.status : "passed";
+          if (typeof payload.error === "string") existing.error = payload.error;
+          if (typeof payload.output_path === "string") existing.outputPath = payload.output_path;
+          if (typeof payload.completed_at === "string") existing.completedAt = payload.completed_at;
+          if (typeof payload.finished_at === "string") existing.completedAt = payload.finished_at;
+          if (typeof payload.duration_s === "number") existing.durationS = payload.duration_s;
+          if (typeof payload.duration_ms === "number") existing.durationS = payload.duration_ms / 1000;
         }
         col.status = columnStatus(col.steps);
         col.currentStep = currentStep(col.steps);
@@ -363,7 +378,8 @@ export function applyWorkspaceFrame(state: WorkspaceState, frame: RealtimeFrame)
     const target = agent ? columns.find((c) => c.agent === agent) || null : null;
     if (target) {
       const filePath = typeof payload.file_path === "string" ? payload.file_path : "";
-      target.artifacts.push({ path: filePath, name: filePath, stepId: stepKey ?? null });
+      const line = typeof payload.line === "number" && payload.line > 0 ? payload.line : null;
+      target.artifacts.push({ path: filePath, name: filePath, stepId: stepKey ?? null, line });
     }
   }
 
@@ -382,19 +398,20 @@ export interface UseWorkspaceResult {
   state: WorkspaceState;
   refresh: () => Promise<void>;
   /** 切换当前活动项目（持久化 active_project_id）：PUT active-project */
-  selectProject: (projectId: string) => Promise<void>;
+  selectProject: (projectId: string) => Promise<boolean>;
   /** 纯查看某项目快照（不改持久化 active）：GET projects/{pid} */
   viewProject: (projectId: string) => Promise<void>;
   /** 把已有 project 加入本 workspace：POST projects；重复加入由后端 409 */
-  addProject: (projectId: string, name?: string) => Promise<void>;
+  addProject: (projectId: string, name?: string) => Promise<boolean>;
   /** 从本 workspace 移除项目：DELETE projects/{pid} */
-  removeProject: (projectId: string) => Promise<void>;
+  removeProject: (projectId: string) => Promise<boolean>;
 }
 
 export function useWorkspace(projectId: string | null | undefined): UseWorkspaceResult {
   const [state, setState] = useState<WorkspaceState>(emptyState);
   // 追踪最新 state，供 actions 读取 workspace.id（避免闭包陈旧 wid）
   const stateRef = useRef(state);
+  const pendingRef = useRef<string | null>(null);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
@@ -451,21 +468,55 @@ export function useWorkspace(projectId: string | null | undefined): UseWorkspace
   }, []);
   const workspaceId = () => stateRef.current.workspace?.id ?? null;
 
-  const selectProject = useCallback(
-    async (projectId: string) => {
+  const runMutation = useCallback(
+    async (
+      action: string,
+      notice: string,
+      request: (workspaceId: number) => Promise<BackendSnapshot>,
+    ): Promise<boolean> => {
+      if (pendingRef.current) return false;
+      pendingRef.current = action;
+      setState((s) => ({ ...s, pendingAction: action, error: null, notice: null }));
       const id = workspaceId();
-      if (id == null) return fail("工作区未加载");
+      if (id == null) {
+        pendingRef.current = null;
+        setState((s) => ({ ...s, pendingAction: null, error: "工作区未加载" }));
+        return false;
+      }
       try {
-        const snap = await apiFetch<BackendSnapshot>(`/api/v1/workspaces/${id}/active-project`, {
-          method: "PUT",
-          body: JSON.stringify({ project_id: projectId }),
-        });
-        replace(snap);
+        const snap = await request(id);
+        setState((s) => snapshotToState(snap, {
+          ...s,
+          loading: false,
+          pendingAction: null,
+          notice,
+        }));
+        return true;
       } catch (err) {
-        fail(err instanceof Error ? err.message : String(err));
+        setState((s) => ({
+          ...s,
+          pendingAction: null,
+          notice: null,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+        return false;
+      } finally {
+        pendingRef.current = null;
       }
     },
-    [fail, replace],
+    [],
+  );
+
+  const selectProject = useCallback(
+    (projectId: string) => runMutation(
+      `select:${projectId}`,
+      "已切换当前项目",
+      (id) => apiFetch<BackendSnapshot>(`/api/v1/workspaces/${id}/active-project`, {
+        method: "PUT",
+        body: JSON.stringify({ project_id: projectId }),
+      }),
+    ),
+    [runMutation],
   );
 
   const viewProject = useCallback(
@@ -485,38 +536,30 @@ export function useWorkspace(projectId: string | null | undefined): UseWorkspace
   );
 
   const addProject = useCallback(
-    async (projectId: string, name?: string) => {
-      const id = workspaceId();
-      if (id == null) return fail("工作区未加载");
-      try {
+    (projectId: string, name?: string) => runMutation(
+      "add",
+      "项目已添加到协作空间",
+      (id) => {
         const body: Record<string, unknown> = { project_id: projectId };
         if (name) body.name = name;
-        const snap = await apiFetch<BackendSnapshot>(`/api/v1/workspaces/${id}/projects`, {
+        return apiFetch<BackendSnapshot>(`/api/v1/workspaces/${id}/projects`, {
           method: "POST",
           body: JSON.stringify(body),
         });
-        replace(snap);
-      } catch (err) {
-        fail(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [fail, replace],
+      },
+    ),
+    [runMutation],
   );
 
   const removeProject = useCallback(
-    async (projectId: string) => {
-      const id = workspaceId();
-      if (id == null) return fail("工作区未加载");
-      try {
-        const snap = await apiFetch<BackendSnapshot>(`/api/v1/workspaces/${id}/projects/${projectId}`, {
-          method: "DELETE",
-        });
-        replace(snap);
-      } catch (err) {
-        fail(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [fail, replace],
+    (projectId: string) => runMutation(
+      `remove:${projectId}`,
+      "项目已从协作空间移除",
+      (id) => apiFetch<BackendSnapshot>(`/api/v1/workspaces/${id}/projects/${projectId}`, {
+        method: "DELETE",
+      }),
+    ),
+    [runMutation],
   );
 
   return { state, refresh: load, selectProject, viewProject, addProject, removeProject };

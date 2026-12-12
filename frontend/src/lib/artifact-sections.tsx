@@ -74,6 +74,25 @@ export function flattenFiles(node: TreeNode | null | undefined): string[] {
   return (node.children || []).flatMap((c) => flattenFiles(c));
 }
 
+/** 将流水线输出的绝对/相对路径解析为桌面产物树中的唯一文件。 */
+export function resolveArtifactPath(
+  node: TreeNode | null | undefined,
+  target: string,
+): string | null {
+  const normalized = target.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!normalized) return null;
+  const files = flattenFiles(node);
+  const exact = files.find((path) => path === normalized);
+  if (exact) return exact;
+  const matches = files
+    .filter((path) => normalized.endsWith(`/${path}`) || path.endsWith(`/${normalized}`))
+    .sort((a, b) => b.length - a.length);
+  if (matches.length === 1) return matches[0];
+  if (!normalized.includes("/")) return null;
+  if (matches.length > 1 && matches[0].length > matches[1].length) return matches[0];
+  return null;
+}
+
 /** 递归过滤文件树：路径含 query 则保留，否则剪掉。 */
 export function filterTree(node: TreeNode | null | undefined, query: string): TreeNode | null {
   if (!node) return null;

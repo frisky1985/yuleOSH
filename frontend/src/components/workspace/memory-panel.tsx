@@ -24,14 +24,31 @@ export interface MemoryPanelProps {
   shared: MemoryFact[];
   loading: boolean;
   error: string | null;
-  onAdd: (input: AddMemoryInput) => void;
-  onShare: (factId: number) => void;
-  onArchive: (factId: number) => void;
+  pendingAction: string | null;
+  notice: string | null;
+  lastArchived: MemoryFact | null;
+  onAdd: (input: AddMemoryInput) => Promise<boolean>;
+  onShare: (factId: number) => Promise<boolean>;
+  onArchive: (factId: number) => Promise<boolean>;
+  onRestore: (factId: number) => Promise<boolean>;
   /** v4：错误态「重试」（通常接 memory.refresh） */
   onRetry: () => void;
 }
 
-export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, onArchive, onRetry }: MemoryPanelProps) {
+export function MemoryPanel({
+  project,
+  shared,
+  loading,
+  error,
+  pendingAction,
+  notice,
+  lastArchived,
+  onAdd,
+  onShare,
+  onArchive,
+  onRestore,
+  onRetry,
+}: MemoryPanelProps) {
   const [content, setContent] = useState("");
   const [scope, setScope] = useState<MemoryScope>("project");
   const [category, setCategory] = useState("");
@@ -39,6 +56,7 @@ export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, o
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
 
+  const busy = Boolean(pendingAction);
   const canAdd = content.trim().length > 0;
 
   const categories = useMemo(
@@ -55,22 +73,24 @@ export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, o
   const filteredProject = project.filter(matches);
   const filteredShared = shared.filter(matches);
 
-  const submit = () => {
-    if (!canAdd) return;
+  const submit = async () => {
+    if (!canAdd || busy) return;
     const input: AddMemoryInput = { scope, content: content.trim() };
     if (category.trim()) input.category = category.trim();
-    onAdd(input);
-    setContent("");
-    setCategory("");
+    if (await onAdd(input)) {
+      setContent("");
+      setCategory("");
+    }
   };
 
   const archiveButton = (id: number) => (
     <button
       type="button"
       data-testid={`archive-${id}`}
-      onClick={() => onArchive(id)}
-      title="归档（不再参与召回，可恢复）"
-      className="shrink-0 rounded p-1 text-[#64748b] hover:bg-[#ef4444]/10 hover:text-[#fca5a5]"
+      disabled={busy}
+      onClick={() => void onArchive(id)}
+      title="归档（不再参与召回，可撤销）"
+      className="shrink-0 rounded p-1 text-[#64748b] hover:bg-[#ef4444]/10 hover:text-[#fca5a5] disabled:opacity-40"
     >
       <Archive className="h-3.5 w-3.5" />
     </button>
@@ -114,12 +134,34 @@ export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, o
         </div>
       )}
 
+      {notice && (
+        <div data-testid="memory-notice" className="rounded-md border border-[#10b981]/30 bg-[#10b981]/10 px-3 py-1.5 text-xs text-[#a7f3d0]">
+          {notice}
+        </div>
+      )}
+
+      {lastArchived && (
+        <div data-testid="memory-archived" className="flex items-center justify-between gap-3 rounded-md border border-[#f59e0b]/30 bg-[#f59e0b]/10 px-3 py-2 text-xs text-[#fde68a]">
+          <span className="min-w-0 truncate">已归档：{lastArchived.content}</span>
+          <button
+            type="button"
+            data-testid="memory-undo-archive"
+            disabled={busy}
+            onClick={() => void onRestore(lastArchived.id)}
+            className="shrink-0 rounded border border-[#f59e0b]/40 px-2 py-1 text-[11px] hover:bg-[#f59e0b]/20 disabled:opacity-40"
+          >
+            {pendingAction === `restore:${lastArchived.id}` ? "恢复中…" : "撤销归档"}
+          </button>
+        </div>
+      )}
+
       {/* 添加表单 */}
       <div className="flex flex-col gap-2 rounded-md border border-[#1e293b] bg-[#0a0e17]/40 p-3">
         <div className="flex gap-2">
           <select
             data-testid="memory-scope-select"
             value={scope}
+            disabled={busy}
             onChange={(e) => setScope(e.target.value as MemoryScope)}
             className="rounded-md border border-[#1e293b] bg-[#0a0e17] px-2 py-1.5 text-xs text-[#e2e8f0] focus:border-[#722ed1]/60 focus:outline-none"
           >
@@ -129,6 +171,7 @@ export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, o
           <input
             data-testid="memory-category-input"
             value={category}
+            disabled={busy}
             onChange={(e) => setCategory(e.target.value)}
             placeholder="分类（可选，默认 general）"
             className="flex-1 rounded-md border border-[#1e293b] bg-[#0a0e17] px-2.5 py-1.5 text-xs text-[#e2e8f0] placeholder:text-[#475569] focus:border-[#722ed1]/60 focus:outline-none"
@@ -138,9 +181,10 @@ export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, o
           <input
             data-testid="memory-content-input"
             value={content}
+            disabled={busy}
             onChange={(e) => setContent(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") submit();
+              if (e.key === "Enter") void submit();
             }}
             placeholder="记录一条记忆…"
             className="flex-1 rounded-md border border-[#1e293b] bg-[#0a0e17] px-2.5 py-1.5 text-xs text-[#e2e8f0] placeholder:text-[#475569] focus:border-[#722ed1]/60 focus:outline-none"
@@ -148,11 +192,11 @@ export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, o
           <button
             type="button"
             data-testid="memory-add-btn"
-            disabled={!canAdd}
-            onClick={submit}
+            disabled={!canAdd || busy}
+            onClick={() => void submit()}
             className="inline-flex items-center gap-1 rounded-md bg-[#722ed1] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#722ed1]/80 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Plus className="h-3.5 w-3.5" /> 添加
+            <Plus className="h-3.5 w-3.5" /> {pendingAction === "add" ? "添加中…" : "添加"}
           </button>
         </div>
       </div>
@@ -216,9 +260,10 @@ export function MemoryPanel({ project, shared, loading, error, onAdd, onShare, o
                       <button
                         type="button"
                         data-testid={`share-${f.id}`}
-                        onClick={() => onShare(f.id)}
+                        disabled={busy}
+                        onClick={() => void onShare(f.id)}
                         title="共享到工作区"
-                        className="rounded p-1 text-[#64748b] hover:bg-[#722ed1]/10 hover:text-[#a78bfa]"
+                        className="rounded p-1 text-[#64748b] hover:bg-[#722ed1]/10 hover:text-[#a78bfa] disabled:opacity-40"
                       >
                         <Share2 className="h-3.5 w-3.5" />
                       </button>

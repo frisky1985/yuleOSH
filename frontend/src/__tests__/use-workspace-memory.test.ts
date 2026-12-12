@@ -137,5 +137,45 @@ describe("useWorkspaceMemory", () => {
     expect(url).toBe("/api/v1/workspaces/7/memory/5?project_id=p1");
     expect(opts.method).toBe("DELETE");
     expect(result.current.project).toHaveLength(0);
+    expect(result.current.lastArchived?.id).toBe(5);
+    expect(result.current.pendingAction).toBeNull();
+  });
+
+  it("restoreFact 撤销归档并重新显示记忆", async () => {
+    apiMock.mockResolvedValueOnce({ project: [fact({ id: 5 })], shared: [] });
+    apiMock.mockResolvedValueOnce(fact({ id: 5, status: "archived" }));
+    apiMock.mockResolvedValueOnce({ project: [], shared: [] });
+    apiMock.mockResolvedValueOnce(fact({ id: 5, status: "active" }));
+    apiMock.mockResolvedValueOnce({ project: [fact({ id: 5 })], shared: [] });
+    const { result } = renderHook(() => useWorkspaceMemory(7, "p1"));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => { await result.current.archiveFact(5); });
+    let restored = false;
+    await act(async () => { restored = await result.current.restoreFact(5); });
+
+    expect(restored).toBe(true);
+    const [url, opts] = apiMock.mock.calls[3];
+    expect(url).toBe("/api/v1/workspaces/7/memory/5/restore?project_id=p1");
+    expect(opts.method).toBe("POST");
+    expect(result.current.lastArchived).toBeNull();
+    expect(result.current.project).toHaveLength(1);
+    expect(result.current.notice).toBe("已撤销归档");
+  });
+
+  it("写入失败返回 false、保留错误并清除 pending", async () => {
+    apiMock.mockResolvedValueOnce({ project: [], shared: [] });
+    apiMock.mockRejectedValueOnce(new Error("write failed"));
+    const { result } = renderHook(() => useWorkspaceMemory(7, "p1"));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    let added = true;
+    await act(async () => {
+      added = await result.current.addMemory({ scope: "project", content: "保留这段输入" });
+    });
+    expect(added).toBe(false);
+    expect(result.current.error).toBe("write failed");
+    expect(result.current.pendingAction).toBeNull();
+    expect(result.current.notice).toBeNull();
   });
 });

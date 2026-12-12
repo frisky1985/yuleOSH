@@ -24,6 +24,7 @@ import { getDesktopBridge, useHasMounted, useIsDesktop } from "@/lib/desktop-bri
 import {
   buildSections,
   flattenFiles,
+  resolveArtifactPath,
   sectionMeta,
   sectionOf,
   type TreeNode,
@@ -41,6 +42,7 @@ import { DesktopHeader } from "./components/desktop-header";
 import { GapsPanel } from "./components/gaps-panel";
 import { PreflightBar } from "./components/preflight-bar";
 import { ReviewPanel } from "./components/review-panel";
+import { WorkspaceHome } from "@/components/workspace/workspace-home";
 import type { SyncStatus } from "./components/sync-status-chip";
 import { UserDock } from "./components/user-dock";
 import { useActiveProjectWorkspace } from "./hooks/use-active-project";
@@ -91,6 +93,7 @@ export default function DesktopWorkspacePage() {
   const goHistoryRef = useRef<(delta: number) => void>(() => {});
   // 证据缺口收件箱
   const [sidebarTab, setSidebarTab] = useState<"files" | "board" | "gaps">("files");
+  const [showWorkspace, setShowWorkspace] = useState(false);
   const [reviewInitialFilter, setReviewInitialFilter] = useState<"all" | "unreviewed" | "approved" | "rejected" | "needs_revision">("all");
   const [lastLogLine, setLastLogLine] = useState("");
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
@@ -831,9 +834,25 @@ export default function DesktopWorkspacePage() {
 
   // 从缺口/看板定位产物：切回文件视角 + 套用筛选 + 打开文件（自动展开所属分区）
   const locateArtifact = (path: string, filter: ReviewFilter = "all") => {
+    setShowWorkspace(false);
     setSidebarTab("files");
     setReviewFilter(filter);
     void handleSelectFile(path);
+  };
+
+  const openWorkspaceArtifact = (path: string, line = 1) => {
+    const target = resolveArtifactPath(tree, path);
+    if (!target) {
+      pushAssistant(`未在当前工程产物中找到「${path}」，请先刷新产物树。`);
+      return;
+    }
+    setShowWorkspace(false);
+    setSidebarTab("files");
+    void handleSelectFile(target).then(() => setHighlightLine(line));
+  };
+
+  const openWorkspaceFailure = (runId: string) => {
+    setRunDetailJob(runId);
   };
 
   // 看板视角：五大分区的产物就绪度
@@ -923,6 +942,26 @@ export default function DesktopWorkspacePage() {
     }).catch(() => {});
   }, [projects, running, pollProgress, pollStage]);
 
+  // 独立协作路由 / 浏览器深链：回到同一桌面文件与运行详情。
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const pid = params.get("projectId") || "";
+    const file = params.get("file");
+    const line = Number.parseInt(params.get("line") || "", 10);
+    const runId = params.get("runId");
+    if (pid) setActiveId(pid);
+    if (file) {
+      setShowWorkspace(false);
+      setSidebarTab("files");
+      setDeepLink({
+        projectId: pid,
+        file,
+        line: Number.isFinite(line) && line > 0 ? line : 1,
+      });
+    }
+    if (runId) setRunDetailJob(runId);
+  }, [setActiveId]);
+
   // 托盘「最近工程」点击 + 深链接入口
   useEffect(() => {
     const api = getDesktopBridge();
@@ -948,8 +987,10 @@ export default function DesktopWorkspacePage() {
   useEffect(() => {
     if (!deepLink || !tree || !activeId) return;
     if (deepLink.projectId && deepLink.projectId !== activeId) return;
-    const target = deepLink.file ? findArtifactPath(tree, deepLink.file) : null;
+    const target = deepLink.file ? resolveArtifactPath(tree, deepLink.file) : null;
     if (target) {
+      setShowWorkspace(false);
+      setSidebarTab("files");
       void handleSelectFile(target).then(() => {
         if (deepLink.line) setHighlightLine(deepLink.line);
       });
@@ -1106,7 +1147,10 @@ export default function DesktopWorkspacePage() {
                 role="tab"
                 aria-selected={sidebarTab === tab.key}
                 data-testid={`sidebar-tab-${tab.key}`}
-                onClick={() => setSidebarTab(tab.key)}
+                onClick={() => {
+                  setSidebarTab(tab.key);
+                  setShowWorkspace(false);
+                }}
                 className={`flex flex-1 items-center justify-center gap-1 rounded px-1.5 py-1 text-[11px] transition-colors ${
                   sidebarTab === tab.key ? "bg-[#1e293b] text-white" : "text-[#64748b] hover:bg-[#1e293b]/60 hover:text-white"
                 }`}
@@ -1123,13 +1167,16 @@ export default function DesktopWorkspacePage() {
               type="button"
               data-testid="workspace-entry"
               disabled={!activeId}
+              aria-pressed={showWorkspace}
               onClick={() => {
-                if (activeId) router.push(`/desktop/workspace/?projectId=${activeId}`);
+                if (activeId) setShowWorkspace((open) => !open);
               }}
-              title={activeId ? "多智能体协同工作空间" : "先在顶部选择或新建工程，再进入协作空间"}
+              title={activeId ? "在桌面内打开多智能体协作空间" : "先在顶部选择或新建工程，再进入协作空间"}
               className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[11px] transition-colors ${
                 activeId
-                  ? "text-[#a78bfa] hover:bg-[#1e293b]/60 hover:text-white"
+                  ? showWorkspace
+                    ? "bg-[#722ed1]/20 text-white"
+                    : "text-[#a78bfa] hover:bg-[#1e293b]/60 hover:text-white"
                   : "cursor-not-allowed text-[#475569]"
               }`}
             >
@@ -1159,7 +1206,10 @@ export default function DesktopWorkspacePage() {
               selectedFile={selectedFile}
               setSelectedFile={setSelectedFile}
               setFileContent={setFileContent}
-              onSelectFile={handleSelectFile}
+              onSelectFile={(path) => {
+                setShowWorkspace(false);
+                void handleSelectFile(path);
+              }}
               runs={runs}
               setRunDetailJob={setRunDetailJob}
             />
@@ -1233,7 +1283,14 @@ export default function DesktopWorkspacePage() {
           {/* Breadcrumb */}
           <div className="flex border-b border-[#1e293b] bg-[#0d111f] shrink-0 items-center justify-between px-4 py-2">
             <div className="flex items-center gap-2 text-xs text-[#64748b]">
-              {selectedFile ? (
+              {showWorkspace ? (
+                <>
+                  <Users className="h-3.5 w-3.5 text-[#a78bfa]" />
+                  <span className="text-[#cbd5e1]">协作空间</span>
+                  <span className="text-[#334155]">/</span>
+                  <span>{activeProject?.name || activeId}</span>
+                </>
+              ) : selectedFile ? (
                 <>
                   <span className="text-[#94a3b8]">{sectionOf(selectedFile)}</span>
                   <span className="text-[#334155]">/</span>
@@ -1277,6 +1334,23 @@ export default function DesktopWorkspacePage() {
 
           {/* Content pane — unified */}
           <div className="flex-1 flex flex-col overflow-hidden">
+            {showWorkspace ? (
+              <div className="flex-1 overflow-y-auto p-4">
+                <WorkspaceHome
+                  projectId={activeId ?? ""}
+                  availableProjects={projects.map((p) => ({ id: p.id, name: p.name }))}
+                  onSelectProject={setActiveId}
+                  onOpenArtifact={openWorkspaceArtifact}
+                  onOpenFailure={openWorkspaceFailure}
+                  onRun={() => {
+                    setShowWorkspace(false);
+                    void handleRunPipeline();
+                  }}
+                  onClose={() => setShowWorkspace(false)}
+                />
+              </div>
+            ) : (
+              <>
             {selectedFile ? (
               <CodeBlock
                 content={fileContent}
@@ -1362,6 +1436,8 @@ export default function DesktopWorkspacePage() {
                 onSubmitReview={(status) => void submitReview(status)}
               />
             )}
+              </>
+            )}
           </div>
 
           {/* Chatbot / CLI input */}
@@ -1419,6 +1495,7 @@ export default function DesktopWorkspacePage() {
         projectId={activeId}
         onOpenArtifact={(path) => {
           setShowTraceability(false);
+          setShowWorkspace(false);
           void handleSelectFile(path);
         }}
         bulkConfirm={bulkConfirm}
@@ -1442,9 +1519,11 @@ export default function DesktopWorkspacePage() {
         running={running}
         onRerun={(fromStage) => {
           setRunDetailJob(null);
-          handleRunPipeline(fromStage);
+          setShowWorkspace(false);
+          void handleRunPipeline(fromStage);
         }}
         onInspectLayer={(layerPath) => {
+          setShowWorkspace(false);
           const prefix = `code/${layerPath}/`;
           setQuery(prefix);
           setOpenSections((s) => ({ ...s, code: true }));
@@ -1461,7 +1540,10 @@ export default function DesktopWorkspacePage() {
         notificationsOn={notificationsOn}
         isDesktop={isDesktop}
         onSelectProject={setActiveId}
-        onOpenFile={(path) => { void handleSelectFile(path); }}
+        onOpenFile={(path) => {
+          setShowWorkspace(false);
+          void handleSelectFile(path);
+        }}
         onGovernance={handleGovernanceSelect}
         onPaletteAction={handlePaletteAction}
       />

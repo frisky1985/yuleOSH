@@ -11,7 +11,7 @@
  * 写操作成功后自动 refresh 重新拉取分区，保持 UI 与后端一致；
  * 失败只写 error，不污染已有列表。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { apiFetch } from "@/lib/api-fetch";
 import { friendlyApiError } from "@/lib/api-error-text";
@@ -46,10 +46,14 @@ export interface UseWorkspaceMemoryResult {
   shared: MemoryFact[];
   loading: boolean;
   error: string | null;
+  pendingAction: string | null;
+  notice: string | null;
+  lastArchived: MemoryFact | null;
   refresh: () => Promise<void>;
-  addMemory: (input: AddMemoryInput) => Promise<void>;
-  shareFact: (factId: number) => Promise<void>;
-  archiveFact: (factId: number) => Promise<void>;
+  addMemory: (input: AddMemoryInput) => Promise<boolean>;
+  shareFact: (factId: number) => Promise<boolean>;
+  archiveFact: (factId: number) => Promise<boolean>;
+  restoreFact: (factId: number) => Promise<boolean>;
 }
 
 // 后端 snake_case fact（dict(row) 全集，这里只取 UI 用到的字段）
@@ -75,10 +79,21 @@ interface MemoryState {
   shared: MemoryFact[];
   loading: boolean;
   error: string | null;
+  pendingAction: string | null;
+  notice: string | null;
+  lastArchived: MemoryFact | null;
 }
 
 function emptyState(): MemoryState {
-  return { project: [], shared: [], loading: true, error: null };
+  return {
+    project: [],
+    shared: [],
+    loading: true,
+    error: null,
+    pendingAction: null,
+    notice: null,
+    lastArchived: null,
+  };
 }
 
 function normalizeFact(f: BackendFact): MemoryFact {
@@ -108,6 +123,7 @@ export function useWorkspaceMemory(
   projectId: string | null | undefined,
 ): UseWorkspaceMemoryResult {
   const [state, setState] = useState<MemoryState>(emptyState);
+  const pendingRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     if (workspaceId == null || !projectId) {
@@ -119,83 +135,119 @@ export function useWorkspaceMemory(
       const data = await apiFetch<BackendMemory>(
         `/api/v1/workspaces/${workspaceId}/memory?project_id=${encodeURIComponent(projectId)}`,
       );
-      setState({
+      setState((s) => ({
+        ...s,
         project: (data.project || []).map(normalizeFact),
         shared: (data.shared || []).map(normalizeFact),
         loading: false,
         error: null,
-      });
+      }));
     } catch (err) {
       setState((s) => ({ ...s, loading: false, error: errMsg(err) }));
     }
   }, [workspaceId, projectId]);
 
   useEffect(() => {
+    setState(emptyState());
     void load();
   }, [load]);
 
+  const mutate = useCallback(
+    async (
+      action: string,
+      request: () => Promise<BackendFact>,
+      success: (fact: MemoryFact) => Partial<MemoryState>,
+    ): Promise<boolean> => {
+      if (pendingRef.current) return false;
+      pendingRef.current = action;
+      setState((s) => ({ ...s, pendingAction: action, error: null, notice: null }));
+      try {
+        const fact = normalizeFact(await request());
+        setState((s) => ({ ...s, ...success(fact), error: null }));
+        await load();
+        setState((s) => ({ ...s, pendingAction: null }));
+        return true;
+      } catch (err) {
+        setState((s) => ({ ...s, pendingAction: null, notice: null, error: errMsg(err) }));
+        return false;
+      } finally {
+        pendingRef.current = null;
+      }
+    },
+    [load],
+  );
+
+  const ready = workspaceId != null && Boolean(projectId);
+  const requireReady = useCallback(() => {
+    if (ready) return true;
+    setState((s) => ({ ...s, error: "工作区未加载" }));
+    return false;
+  }, [ready]);
+
   const addMemory = useCallback(
     async (input: AddMemoryInput) => {
-      if (workspaceId == null) {
-        setState((s) => ({ ...s, error: "工作区未加载" }));
-        return;
-      }
+      if (!requireReady()) return false;
       // 只发显式字段：entity/category/tags 未提供时不带，让后端走默认值。
       const body: Record<string, unknown> = { scope: input.scope, content: input.content };
       if (projectId) body.project_id = projectId;
       if (input.entity) body.entity = input.entity;
       if (input.category) body.category = input.category;
       if (input.tags) body.tags = input.tags;
-      try {
-        await apiFetch<BackendFact>(`/api/v1/workspaces/${workspaceId}/memory`, {
+      return mutate(
+        "add",
+        () => apiFetch<BackendFact>(`/api/v1/workspaces/${workspaceId}/memory`, {
           method: "POST",
           body: JSON.stringify(body),
-        });
-        await load();
-      } catch (err) {
-        setState((s) => ({ ...s, error: errMsg(err) }));
-      }
+        }),
+        () => ({ notice: "记忆已添加" }),
+      );
     },
-    [workspaceId, projectId, load],
+    [workspaceId, projectId, mutate, requireReady],
   );
 
   const shareFact = useCallback(
     async (factId: number) => {
-      if (workspaceId == null || !projectId) {
-        setState((s) => ({ ...s, error: "工作区未加载" }));
-        return;
-      }
-      try {
-        await apiFetch<BackendFact>(`/api/v1/workspaces/${workspaceId}/memory/share`, {
+      if (!requireReady()) return false;
+      return mutate(
+        `share:${factId}`,
+        () => apiFetch<BackendFact>(`/api/v1/workspaces/${workspaceId}/memory/share`, {
           method: "POST",
           body: JSON.stringify({ project_id: projectId, fact_id: factId }),
-        });
-        await load();
-      } catch (err) {
-        setState((s) => ({ ...s, error: errMsg(err) }));
-      }
+        }),
+        () => ({ notice: "记忆已共享到工作区" }),
+      );
     },
-    [workspaceId, projectId, load],
+    [workspaceId, projectId, mutate, requireReady],
   );
 
-  // v4：归档一条记忆（后端 DELETE，归档后不再参与召回；成功后 refresh）
   const archiveFact = useCallback(
     async (factId: number) => {
-      if (workspaceId == null || !projectId) {
-        setState((s) => ({ ...s, error: "工作区未加载" }));
-        return;
-      }
-      try {
-        await apiFetch<BackendFact>(
-          `/api/v1/workspaces/${workspaceId}/memory/${factId}?project_id=${encodeURIComponent(projectId)}`,
+      if (!requireReady()) return false;
+      return mutate(
+        `archive:${factId}`,
+        () => apiFetch<BackendFact>(
+          `/api/v1/workspaces/${workspaceId}/memory/${factId}?project_id=${encodeURIComponent(projectId || "")}`,
           { method: "DELETE" },
-        );
-        await load();
-      } catch (err) {
-        setState((s) => ({ ...s, error: errMsg(err) }));
-      }
+        ),
+        (fact) => ({ notice: "记忆已归档，可撤销", lastArchived: fact }),
+      );
     },
-    [workspaceId, projectId, load],
+    [workspaceId, projectId, mutate, requireReady],
+  );
+
+  const restoreFact = useCallback(
+    async (factId: number) => {
+      if (!requireReady()) return false;
+      return mutate(
+        `restore:${factId}`,
+        () => apiFetch<BackendFact>(
+          `/api/v1/workspaces/${workspaceId}/memory/${factId}/restore?project_id=${encodeURIComponent(projectId || "")}`,
+          { method: "POST" },
+        ),
+        () => ({ notice: "已撤销归档", lastArchived: null }),
+      );
+    },
+    [workspaceId, projectId, mutate, requireReady],
   );
 
   return {
@@ -203,9 +255,13 @@ export function useWorkspaceMemory(
     shared: state.shared,
     loading: state.loading,
     error: state.error,
+    pendingAction: state.pendingAction,
+    notice: state.notice,
+    lastArchived: state.lastArchived,
     refresh: load,
     addMemory,
     shareFact,
     archiveFact,
+    restoreFact,
   };
 }

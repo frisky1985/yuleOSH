@@ -12,6 +12,7 @@
   POST   /api/v1/workspaces/{wid}/memory                  写一条记忆（project/shared）
   POST   /api/v1/workspaces/{wid}/memory/share            把项目记忆共享到 workspace
   DELETE /api/v1/workspaces/{wid}/memory/{fid}?project_id={pid}  归档一条记忆（v4）
+  POST   /api/v1/workspaces/{wid}/memory/{fid}/restore?project_id={pid}  撤销归档
 
 实时增量复用现有 SSE ``GET /api/v1/events/stream?topics=pipeline``，不新建通道。
 """
@@ -99,6 +100,12 @@ def handle_workspaces(method, path_tail, body, query, handler):
             return _share_memory(wid, body)
         return json_error("Method not allowed", 405)
 
+    # POST /workspaces/{wid}/memory/{fact_id}/restore?project_id={pid}（撤销归档）
+    if len(parts) == 4 and parts[1] == "memory" and parts[3] == "restore":
+        if method == "POST":
+            return _restore_memory(wid, parts[2], query)
+        return json_error("Method not allowed", 405)
+
     # DELETE /workspaces/{wid}/memory/{fact_id}?project_id={pid}（v4 归档）
     if len(parts) == 3 and parts[1] == "memory":
         if method == "DELETE":
@@ -173,3 +180,14 @@ def _archive_memory(wid, fact_id, query):
     except (TypeError, ValueError):
         return json_error("Invalid fact_id", 400)
     return _wrap(lambda: get_workspace_manager().archive_memory(wid, pid, fid))
+
+
+def _restore_memory(wid, fact_id, query):
+    pid = (query or {}).get("project_id", [None])[0]
+    if not pid:
+        return json_error("Missing project_id", 400)
+    try:
+        fid = int(fact_id)
+    except (TypeError, ValueError):
+        return json_error("Invalid fact_id", 400)
+    return _wrap(lambda: get_workspace_manager().restore_memory(wid, pid, fid))

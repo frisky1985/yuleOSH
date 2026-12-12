@@ -4,7 +4,7 @@
  *  - v3 来源徽标（本项目 / 工作区共享 / 未标注）
  *  - v4 搜索过滤、分类筛选、归档回调、无匹配空态
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { MemoryPanel, type MemoryPanelProps } from "@/components/workspace/memory-panel";
 import type { MemoryFact } from "@/lib/use-workspace-memory";
@@ -34,7 +34,11 @@ function renderPanel(props: Partial<MemoryPanelProps> = {}): MemoryPanelProps {
     onAdd: jest.fn(),
     onShare: jest.fn(),
     onArchive: jest.fn(),
+    onRestore: jest.fn(),
     onRetry: jest.fn(),
+    pendingAction: null,
+    notice: null,
+    lastArchived: null,
     ...props,
   };
   render(<MemoryPanel {...all} />);
@@ -154,5 +158,39 @@ describe("MemoryPanel", () => {
     renderPanel({ project: [fact({ id: 1, content: "鉴权走 JWT" })] });
     fireEvent.change(screen.getByTestId("memory-search-input"), { target: { value: "不存在xyz" } });
     expect(screen.getByTestId("project-empty")).toHaveTextContent("没有匹配的项目记忆");
+  });
+
+  it("添加成功后才清空内容，失败保留输入", async () => {
+    const onAdd = jest.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    renderPanel({ onAdd });
+    const input = screen.getByTestId("memory-content-input");
+    fireEvent.change(input, { target: { value: "不能丢失的决策" } });
+    fireEvent.click(screen.getByTestId("memory-add-btn"));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+    expect(input).toHaveValue("不能丢失的决策");
+
+    fireEvent.click(screen.getByTestId("memory-add-btn"));
+    await waitFor(() => expect(input).toHaveValue(""));
+  });
+
+  it("pending 禁用所有记忆写操作并展示结果提示", () => {
+    renderPanel({
+      project: [fact({ id: 1 })],
+      pendingAction: "add",
+      notice: "记忆已添加",
+    });
+    expect(screen.getByTestId("memory-add-btn")).toBeDisabled();
+    expect(screen.getByTestId("memory-content-input")).toBeDisabled();
+    expect(screen.getByTestId("share-1")).toBeDisabled();
+    expect(screen.getByTestId("archive-1")).toBeDisabled();
+    expect(screen.getByTestId("memory-notice")).toHaveTextContent("记忆已添加");
+  });
+
+  it("归档后提供撤销入口", () => {
+    const onRestore = jest.fn();
+    renderPanel({ lastArchived: fact({ id: 8, content: "待恢复决策" }), onRestore });
+    expect(screen.getByTestId("memory-archived")).toHaveTextContent("待恢复决策");
+    fireEvent.click(screen.getByTestId("memory-undo-archive"));
+    expect(onRestore).toHaveBeenCalledWith(8);
   });
 });

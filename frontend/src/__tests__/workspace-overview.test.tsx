@@ -40,4 +40,12 @@ describe("WorkspaceOverview", () => {
     render(<WorkspaceOverview projects={[]} activeProjectId={null} onSelect={jest.fn()} />);
     expect(screen.getByTestId("overview-empty")).toBeInTheDocument();
   });
+
+  it("项目切换 pending 时禁用所有项目卡片", () => {
+    render(<WorkspaceOverview
+      {...({ projects: PROJECTS, activeProjectId: "p1", onSelect: jest.fn(), pendingAction: "select:p2" } as any)}
+    />);
+    expect(screen.getByTestId("project-card-p1")).toBeDisabled();
+    expect(screen.getByTestId("project-card-p2")).toBeDisabled();
+  });
 });

@@ -1,5 +1,5 @@
 // AgentColumn — 单智能体列：状态点 + 角色 + 当前步骤高亮 + 步骤列表 + 产物卡片。
-import { FileText } from "lucide-react";
+import { AlertTriangle, FileText, RotateCw } from "lucide-react";
 
 import type { AgentColumn as AgentColumnType, ColumnStatus } from "@/lib/use-workspace";
 import { ArtifactCard } from "@/components/workspace/artifact-card";
@@ -16,9 +16,12 @@ const STATUS_STYLES: Record<
 
 export interface AgentColumnProps {
   column: AgentColumnType;
+  activeRunId?: string | null;
+  onOpenArtifact?: (path: string, line?: number) => void;
+  onOpenFailure?: (runId: string, stepId: string) => void;
 }
 
-export function AgentColumn({ column }: AgentColumnProps) {
+export function AgentColumn({ column, activeRunId, onOpenArtifact, onOpenFailure }: AgentColumnProps) {
   const s = STATUS_STYLES[column.status] ?? STATUS_STYLES.idle;
   const showHighlight = column.status === "running" || column.status === "failed";
   return (
@@ -57,21 +60,42 @@ export function AgentColumn({ column }: AgentColumnProps) {
       {column.steps.length > 0 && (
         <ul className="mt-2 space-y-1" data-testid="step-list">
           {column.steps.map((st, i) => (
-            <li key={st.stepId || i} className="flex items-center gap-1.5 text-[11px] text-[#94a3b8]">
-              <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  st.status === "running"
-                    ? "bg-[#722ed1]"
-                    : st.status === "failed"
-                      ? "bg-[#ef4444]"
-                      : st.status === "passed" || st.status === "completed" || st.status === "done"
-                        ? "bg-[#10b981]"
-                        : "bg-[#475569]"
-                }`}
-              />
-              <span className="truncate" title={st.name || st.stepId || ""}>
-                {st.name || st.stepId || `步骤 ${i + 1}`}
-              </span>
+            <li key={st.stepId || i} className="text-[11px] text-[#94a3b8]">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    st.status === "running"
+                      ? "bg-[#722ed1]"
+                      : st.status === "failed"
+                        ? "bg-[#ef4444]"
+                        : st.status === "passed" || st.status === "completed" || st.status === "done"
+                          ? "bg-[#10b981]"
+                          : "bg-[#475569]"
+                  }`}
+                />
+                <span className="truncate" title={st.name || st.stepId || ""}>
+                  {st.name || st.stepId || `步骤 ${i + 1}`}
+                </span>
+              </div>
+              {st.status === "failed" && (
+                <div className="mt-1.5 rounded border border-[#ef4444]/30 bg-[#ef4444]/10 p-2">
+                  {st.error && (
+                    <div data-testid={`step-error-${st.stepId}`} className="flex items-start gap-1.5 whitespace-pre-wrap break-words text-[10px] text-[#fca5a5]">
+                      <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {st.error}
+                    </div>
+                  )}
+                  {onOpenFailure && activeRunId && st.stepId && (
+                    <button
+                      type="button"
+                      data-testid={`step-open-failure-${st.stepId}`}
+                      onClick={() => onOpenFailure(activeRunId, st.stepId || "")}
+                      className="mt-1.5 inline-flex items-center gap-1 rounded border border-[#ef4444]/40 px-2 py-1 text-[10px] text-[#fecaca] hover:bg-[#ef4444]/20"
+                    >
+                      <RotateCw className="h-3 w-3" /> 查看日志并重试
+                    </button>
+                  )}
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -87,7 +111,7 @@ export function AgentColumn({ column }: AgentColumnProps) {
             </div>
             <div className="space-y-1.5">
               {column.artifacts.map((a) => (
-                <ArtifactCard key={a.path} artifact={a} />
+                <ArtifactCard key={a.path} artifact={a} onOpen={onOpenArtifact} />
               ))}
             </div>
           </>

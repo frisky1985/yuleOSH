@@ -9,6 +9,7 @@ import type { WorkspaceProject } from "@/lib/use-workspace";
 export interface WorkspaceOverviewProps {
   projects: WorkspaceProject[];
   activeProjectId: string | null;
+  pendingAction?: string | null;
   onSelect: (projectId: string) => void;
 }
 
@@ -18,7 +19,7 @@ function fmtDate(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("zh-CN");
 }
 
-export function WorkspaceOverview({ projects, activeProjectId, onSelect }: WorkspaceOverviewProps) {
+export function WorkspaceOverview({ projects, activeProjectId, pendingAction, onSelect }: WorkspaceOverviewProps) {
   return (
     <div className="flex flex-col gap-3" data-testid="workspace-overview">
       <div className="flex items-center gap-2">
@@ -44,6 +45,7 @@ export function WorkspaceOverview({ projects, activeProjectId, onSelect }: Works
                 type="button"
                 data-testid={`project-card-${p.projectId}`}
                 data-active={active ? "true" : "false"}
+                disabled={Boolean(pendingAction)}
                 onClick={() => onSelect(p.projectId)}
                 className={`flex flex-col gap-1 rounded-lg border px-3 py-3 text-left transition-colors ${
                   active

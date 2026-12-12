@@ -99,6 +99,26 @@ describe("applyWorkspaceFrame reducer", () => {
     expect(col.status).toBe("done");
   });
 
+  it("stage_end 保留失败错误摘要与产物定位信息", () => {
+    let state = stateFrom(baseSnapshot());
+    state = applyWorkspaceFrame(
+      state,
+      frame({ payload: { kind: "stage_start", run_id: "r1", step_key: "sys-verification", agent: "小克" } }),
+    );
+    const next = applyWorkspaceFrame(
+      state,
+      frame({ payload: {
+        kind: "stage_end", run_id: "r1", step_key: "sys-verification", agent: "小克",
+        status: "failed", error: "编译失败", output_path: "/tmp/report.json", duration_s: 1.5,
+      } }),
+    );
+    const step = next.columns.find((c) => c.agent === "小克")!.steps[0];
+    expect(step.status).toBe("failed");
+    expect(step.error).toBe("编译失败");
+    expect(step.outputPath).toBe("/tmp/report.json");
+    expect(step.durationS).toBe(1.5);
+  });
+
   it("run_done 更新 activeRun 与 workspace 状态", () => {
     const state = stateFrom(baseSnapshot());
     const next = applyWorkspaceFrame(
@@ -246,16 +266,32 @@ describe("useWorkspace v2 actions", () => {
     expect(opts.method).toBe("DELETE");
   });
 
-  it("addProject 调 POST，失败时置 error", async () => {
+  it("addProject 调 POST，失败时返回 false、置 error 并清除 pending", async () => {
     apiMock.mockResolvedValueOnce(baseSnapshot());
     apiMock.mockRejectedValueOnce(new Error("project_already_member"));
     const { result } = renderHook(() => useWorkspace("p1"));
     await waitFor(() => expect(result.current.state.loading).toBe(false));
-    await act(async () => { await result.current.addProject("p1"); });
+    let added = true;
+    await act(async () => { added = await result.current.addProject("p1"); });
     const [url, opts] = apiMock.mock.calls[1];
     expect(url).toBe("/api/v1/workspaces/7/projects");
     expect(opts.method).toBe("POST");
+    expect(added).toBe(false);
     expect(result.current.state.error).toBe("project_already_member");
+    expect(result.current.state.pendingAction).toBeNull();
+    expect(result.current.state.notice).toBeNull();
+  });
+
+  it("添加成功返回 true 并给出结果提示", async () => {
+    apiMock.mockResolvedValueOnce(baseSnapshot());
+    apiMock.mockResolvedValueOnce(snapWithActive("p2"));
+    const { result } = renderHook(() => useWorkspace("p1"));
+    await waitFor(() => expect(result.current.state.loading).toBe(false));
+    let added = false;
+    await act(async () => { added = await result.current.addProject("p2"); });
+    expect(added).toBe(true);
+    expect(result.current.state.pendingAction).toBeNull();
+    expect(result.current.state.notice).toBe("项目已添加到协作空间");
   });
 
   it("viewProject 纯 GET：顶层切到 viewed，但 workspace.activeProjectId（持久化）不变", async () => {

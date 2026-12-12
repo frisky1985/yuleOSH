@@ -192,6 +192,24 @@ def test_apply_event_ignores_other_run(mgr, store):
     assert col["status"] == "idle"  # 未被污染
 
 
+def test_apply_event_stage_end_preserves_failure_details(mgr, store):
+    snap = _idle_snapshot(mgr, store)
+    snap["active_run"] = {"run_id": "r1", "status": "running", "steps": []}
+    started = mgr.apply_event(snap, {"payload": {
+        "kind": "stage_start", "run_id": "r1", "step_key": "sys-verification", "agent": "小克",
+    }})
+    ended = mgr.apply_event(started, {"payload": {
+        "kind": "stage_end", "run_id": "r1", "step_key": "sys-verification", "agent": "小克",
+        "status": "failed", "error": "编译失败", "output_path": "/tmp/report.json",
+        "duration_s": 1.5,
+    }})
+    col = next(c for c in ended["columns"] if c["agent"] == "小克")
+    assert col["steps"][0]["status"] == "failed"
+    assert col["steps"][0]["error"] == "编译失败"
+    assert col["steps"][0]["output_path"] == "/tmp/report.json"
+    assert col["steps"][0]["duration_s"] == 1.5
+
+
 def test_apply_event_run_done_sets_workspace_status(mgr, store):
     snap = _idle_snapshot(mgr, store)
     snap["active_run"] = {"run_id": "r1", "status": "running", "steps": []}

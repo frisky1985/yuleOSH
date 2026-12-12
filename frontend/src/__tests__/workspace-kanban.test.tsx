@@ -39,6 +39,8 @@ function makeState(overrides: Partial<WorkspaceState> = {}): WorkspaceState {
     lastEventId: 0,
     error: null,
     loading: false,
+    pendingAction: null,
+    notice: null,
     ...overrides,
   };
 }
@@ -116,5 +118,43 @@ describe("WorkspaceKanban", () => {
     expect(screen.queryByText("/proj/design/srs.md")).not.toBeInTheDocument();
     fireEvent.click(card);
     expect(screen.getByText("/proj/design/srs.md")).toBeInTheDocument();
+  });
+
+  it("产物打开入口回传路径与行号", () => {
+    const onOpenArtifact = jest.fn();
+    const cols = makeColumns();
+    cols[0].artifacts = [{
+      path: "/proj/design/srs.md", name: "srs.md", stepId: "sys-requirements", line: 12,
+    } as AgentColumnType["artifacts"][number]];
+    useWsMock.mockReturnValue({ state: makeState({ columns: cols }), refresh: jest.fn() });
+    render(<WorkspaceKanban {...({ projectId: "p1", onOpenArtifact } as any)} />);
+
+    fireEvent.click(screen.getByTestId("artifact-open-/proj/design/srs.md"));
+    expect(onOpenArtifact).toHaveBeenCalledWith("/proj/design/srs.md", 12);
+  });
+
+  it("失败步骤展示错误摘要并提供日志与重试入口", () => {
+    const onOpenFailure = jest.fn();
+    const cols = makeColumns();
+    cols[0].status = "failed";
+    cols[0].steps = [{
+      stepId: "sys-requirements", name: "需求生成", agent: "小明", status: "failed",
+      startedAt: null, completedAt: null, durationS: 1, error: "模型输出不完整", outputPath: null,
+    }];
+    useWsMock.mockReturnValue({
+      state: makeState({
+        columns: cols,
+        activeRun: {
+          runId: "r1", pipelineName: "full", status: "failed",
+          startedAt: null, finishedAt: null, steps: cols[0].steps,
+        },
+      }),
+      refresh: jest.fn(),
+    });
+    render(<WorkspaceKanban {...({ projectId: "p1", onOpenFailure } as any)} />);
+
+    expect(screen.getByTestId("step-error-sys-requirements")).toHaveTextContent("模型输出不完整");
+    fireEvent.click(screen.getByTestId("step-open-failure-sys-requirements"));
+    expect(onOpenFailure).toHaveBeenCalledWith("r1", "sys-requirements");
   });
 });

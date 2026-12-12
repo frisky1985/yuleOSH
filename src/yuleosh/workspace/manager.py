@@ -187,6 +187,23 @@ class WorkspaceManager:
             raise WorkspaceError("fact_not_active", status=409)
         return archived
 
+    def restore_memory(self, workspace_id: int, project_id, fact_id: int) -> dict:
+        """撤销归档，仅允许恢复本工作区中已归档的事实。"""
+        pid = str(project_id)
+        self._require_member(workspace_id, pid)
+        fact = self.memory.get_fact(int(fact_id))
+        if fact is None:
+            raise WorkspaceError("fact_not_found", status=404)
+        allowed = {f"project:{pid}", self._ws_bank(workspace_id)}
+        if fact.get("bank_id") not in allowed:
+            raise WorkspaceError("fact_not_in_workspace", status=403)
+        if fact.get("status") != "archived":
+            raise WorkspaceError("fact_not_archived", status=409)
+        restored = self.memory.unarchive_fact(int(fact_id))
+        if restored is None:
+            raise WorkspaceError("fact_not_archived", status=409)
+        return restored
+
     # ── 快照（看板首屏 + 轮询兜底） ──────────────────────────────────
 
     def get_snapshot(self, workspace_id: int, project_id=None) -> dict | None:
@@ -389,6 +406,17 @@ class WorkspaceManager:
                 else:  # stage_end
                     if existing is not None:
                         existing["status"] = payload.get("status") or "passed"
+                        if payload.get("error") is not None:
+                            existing["error"] = payload["error"]
+                        if payload.get("output_path") is not None:
+                            existing["output_path"] = payload["output_path"]
+                        completed_at = payload.get("completed_at") or payload.get("finished_at")
+                        if completed_at is not None:
+                            existing["completed_at"] = completed_at
+                        if payload.get("duration_s") is not None:
+                            existing["duration_s"] = payload["duration_s"]
+                        elif payload.get("duration_ms") is not None:
+                            existing["duration_s"] = payload["duration_ms"] / 1000
                     col["status"] = self._column_status(col["steps"])
                     col["current_step"] = self._current_step(col["steps"])
                 if new_run is not None:

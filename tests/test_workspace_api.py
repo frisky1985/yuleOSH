@@ -197,6 +197,19 @@ def test_memory_archive(use_mgr):
                       query={"project_id": ["p1"]})
     assert status == 409
 
+    # 撤销归档后恢复 active，并重新出现在项目分区。
+    data, status = _call("POST", f"{wid}/memory/{fid}/restore",
+                         query={"project_id": ["p1"]})
+    assert status == 200
+    assert data["data"]["status"] == "active"
+    data, _ = _call("GET", f"{wid}/memory", query={"project_id": ["p1"]})
+    assert any(f["id"] == fid for f in data["data"]["project"])
+
+    # 重复恢复 → 409，不能把恢复当成无条件写入。
+    _, status = _call("POST", f"{wid}/memory/{fid}/restore",
+                      query={"project_id": ["p1"]})
+    assert status == 409
+
 
 def test_memory_archive_rejects_foreign_bank(use_mgr, mem_store):
     data, _ = _call("GET", "by-project/p1")

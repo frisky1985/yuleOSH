@@ -12,6 +12,9 @@ export interface WorkspaceKanbanProps {
   projectId: string;
   /** 可选：页面层共享的 useWorkspace 实例（多组件共用单一状态源）。不传则自建。 */
   workspaceApi?: UseWorkspaceResult;
+  onOpenArtifact?: (path: string, line?: number) => void;
+  onOpenFailure?: (runId: string, stepId: string) => void;
+  onRun?: () => void;
 }
 
 function ConnectionBanner({ connection }: { connection: string }) {
@@ -36,7 +39,13 @@ function ConnectionBanner({ connection }: { connection: string }) {
   );
 }
 
-export function WorkspaceKanban({ projectId, workspaceApi }: WorkspaceKanbanProps) {
+export function WorkspaceKanban({
+  projectId,
+  workspaceApi,
+  onOpenArtifact,
+  onOpenFailure,
+  onRun,
+}: WorkspaceKanbanProps) {
   // 页面层共享实例优先；未传时自建（保持 v1 独立可用）。
   const internal = useWorkspace(projectId);
   const { state, refresh } = workspaceApi ?? internal;
@@ -88,12 +97,23 @@ export function WorkspaceKanban({ projectId, workspaceApi }: WorkspaceKanbanProp
         >
           <div className="text-sm font-medium text-[#cbd5e1]">该项目还没有运行中的流水线</div>
           <div className="text-xs text-[#64748b]">启动流水线后，8 个智能体的进度会在这里实时亮起。</div>
-          <Link
-            href="/desktop"
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#722ed1] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#722ed1]/80"
-          >
-            <Play className="h-3.5 w-3.5" /> 返回桌面启动流水线
-          </Link>
+          {onRun ? (
+            <button
+              type="button"
+              data-testid="workspace-run"
+              onClick={onRun}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#722ed1] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#722ed1]/80"
+            >
+              <Play className="h-3.5 w-3.5" /> 启动流水线
+            </button>
+          ) : (
+            <Link
+              href="/desktop"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#722ed1] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#722ed1]/80"
+            >
+              <Play className="h-3.5 w-3.5" /> 返回桌面启动流水线
+            </Link>
+          )}
         </div>
       )}
 
@@ -110,7 +130,13 @@ export function WorkspaceKanban({ projectId, workspaceApi }: WorkspaceKanbanProp
       {columns.length > 0 && (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="kanban-columns">
           {columns.map((c) => (
-            <AgentColumn key={c.agent} column={c} />
+            <AgentColumn
+              key={c.agent}
+              column={c}
+              activeRunId={activeRun?.runId}
+              onOpenArtifact={onOpenArtifact}
+              onOpenFailure={onOpenFailure}
+            />
           ))}
         </div>
       )}
