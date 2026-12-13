@@ -70,6 +70,12 @@ CHANNEL_MAP: dict[str, tuple[str, str]] = {
     # activity_id, not step_key).
     "test-planning.verify": ("deterministic", "internal test-plan structure checker"),
     "final-report.verify": ("deterministic", "internal final-report facts checker"),
+    # P2: SYS-layer internal deterministic verifiers (SYS.1–SYS.5).
+    "sys-requirements.verify": ("deterministic", "internal SYS requirement trace checker"),
+    "sys-architecture.verify": ("deterministic", "internal SYS architecture coverage checker"),
+    "sys-verification.verify": ("deterministic", "internal SYS verification coverage checker"),
+    "sys-integration.verify": ("deterministic", "internal SYS integration coverage checker"),
+    "sys-validation.verify": ("deterministic", "internal SYS validation coverage checker"),
 }
 
 DETERMINISTIC_REVIEW_STEPS = frozenset({
