@@ -815,10 +815,55 @@ def _cmd_spec_cp_review(project_dir: str) -> None:
     print(_json.dumps(_json.loads(_Path(out).read_text(encoding="utf-8")), indent=2, ensure_ascii=False))
 
 
-def cmd_pipeline_run(spec_path: str, mock: bool = False, from_step: int = 0):
+def cmd_pipeline_run(
+    spec_path: str,
+    mock: bool = False,
+    from_step: int = 0,
+    profile: str = None,
+    only: list[str] = None,
+    skip: list[str] = None,
+    not_applicable: list[str] = None,
+    reason: str = "",
+    approved_by: str = None,
+    dry_run: bool = False,
+):
+    if dry_run:
+        from yuleosh.pipeline.run_plan import (
+            RunPlanError,
+            create_pipeline_run_plan,
+            render_run_plan,
+        )
+
+        try:
+            plan = create_pipeline_run_plan(
+                spec_path, profile=profile, only=only, skip=skip,
+                not_applicable=not_applicable, reason=reason,
+                approved_by=approved_by, from_step=from_step,
+            )
+        except RunPlanError as exc:
+            print(f"❌ Invalid RunPlan: {exc}", file=sys.stderr)
+            sys.exit(2)
+        print(render_run_plan(plan))
+        sys.exit(0)
+
     from yuleosh.pipeline.run import run_pipeline
 
-    session = run_pipeline(spec_path, mock=mock, from_step=from_step)
+    options = {}
+    if profile is not None:
+        options["profile"] = profile
+    if only is not None:
+        options["only_steps"] = only
+    if skip is not None:
+        options["skip_steps"] = skip
+    if not_applicable is not None:
+        options["not_applicable_steps"] = not_applicable
+    if reason:
+        options["plan_reason"] = reason
+    if approved_by is not None:
+        options["plan_approved_by"] = approved_by
+    session = run_pipeline(
+        spec_path, mock=mock, from_step=from_step, **options
+    )
     sys.exit(0 if session.status == "completed" else 1)
 
 
