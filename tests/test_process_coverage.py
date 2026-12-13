@@ -23,7 +23,7 @@ def test_matrix_covers_every_registered_step_exactly_once_in_pipeline_order():
 
     step_keys = [step[0] for step in PIPELINE_STEPS]
     parents = [activity for activity in matrix if activity.parent_step_key is None]
-    assert len(matrix) == 106
+    assert len(matrix) == 111
     assert len(parents) == 104
     # Top-level steps remain unique and in PIPELINE_STEPS order.
     assert [activity.step_key for activity in parents] == step_keys
@@ -35,13 +35,19 @@ def test_matrix_covers_every_registered_step_exactly_once_in_pipeline_order():
     assert validate_coverage_matrix(matrix) == []
 
 
-def test_two_internal_verifier_children_close_the_unlinked_generation_gap():
+def test_internal_verifier_children_close_the_unlinked_generation_gap():
     matrix = build_coverage_matrix()
     by_id = {activity.activity_id: activity for activity in matrix}
 
     children = [a for a in matrix if a.parent_step_key is not None]
     assert {a.activity_id for a in children} == {
-        "test-planning.verify", "final-report.verify",
+        "test-planning.verify",
+        "final-report.verify",
+        "sys-requirements.verify",
+        "sys-architecture.verify",
+        "sys-verification.verify",
+        "sys-integration.verify",
+        "sys-validation.verify",
     }
     for child in children:
         assert child.parent_step_key == child.step_key
@@ -53,10 +59,16 @@ def test_two_internal_verifier_children_close_the_unlinked_generation_gap():
         assert child.process_ids
         assert child.required_evidence
 
-    # The two previously-unlinked generation activities now point at their
-    # internal deterministic verifier.
+    # The previously-unlinked generation activities now point at their internal
+    # deterministic verifier instead of an arbitrary neighbouring step.
     assert by_id["test-planning"].verified_by == "test-planning.verify"
     assert by_id["final-report"].verified_by == "final-report.verify"
+    for step in (
+        "sys-requirements", "sys-architecture", "sys-verification",
+        "sys-integration", "sys-validation",
+    ):
+        assert by_id[step].verified_by == f"{step}.verify"
+        assert by_id[step].verified_by != "sys-req-review"
     assert not [
         activity.activity_id
         for activity in matrix
@@ -67,13 +79,13 @@ def test_two_internal_verifier_children_close_the_unlinked_generation_gap():
 def test_validator_rejects_arbitrary_duplicate_step_coverage():
     matrix = build_coverage_matrix()
     by_id = {activity.activity_id: activity for activity in matrix}
-    parent = by_id["sys-requirements"]
+    # ``prd`` has no declared internal verifier, so an undeclared child sharing
+    # its step_key must be rejected even if it is named like a verifier.
+    parent = by_id["prd"]
 
-    # An undeclared child sharing a step_key must be rejected, even if it
-    # looks like an internal verifier by naming convention.
     fake = replace(
         parent,
-        activity_id="sys-requirements.verify",
+        activity_id="prd.verify",
         parent_step_key=parent.step_key,
         activity_type="verification",
         verification_channel="deterministic",

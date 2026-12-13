@@ -120,11 +120,13 @@ _VERIFICATION_CHANNEL_OVERRIDES = {
 }
 
 _VERIFIED_BY = {
-    "sys-requirements": "sys-req-review",
-    "sys-architecture": "sys-req-review",
-    "sys-verification": "sys-req-review",
-    "sys-integration": "sys-req-review",
-    "sys-validation": "sys-req-review",
+    # P2: SYS-layer generation is verified by its own internal deterministic
+    # checker (not the neighbouring ``sys-req-review`` step).
+    "sys-requirements": "sys-requirements.verify",
+    "sys-architecture": "sys-architecture.verify",
+    "sys-verification": "sys-verification.verify",
+    "sys-integration": "sys-integration.verify",
+    "sys-validation": "sys-validation.verify",
     "super-analysis": "prd-review",
     "prd": "prd-review",
     "architecture": "arch-review",
@@ -145,6 +147,12 @@ _NO_AUTOMATIC_VERIFIER = frozenset()
 _INTERNAL_VERIFIERS: dict[str, str] = {
     "test-planning.verify": "test-planning",
     "final-report.verify": "final-report",
+    # P2: SYS.1–SYS.5.
+    "sys-requirements.verify": "sys-requirements",
+    "sys-architecture.verify": "sys-architecture",
+    "sys-verification.verify": "sys-verification",
+    "sys-integration.verify": "sys-integration",
+    "sys-validation.verify": "sys-validation",
 }
 
 

@@ -231,7 +231,7 @@ def test_session_serializes_derived_results_without_mutating_execution_facts(tmp
     generation = next(item for item in results if item["step_key"] == GENERATION_KEY)
     verification = next(item for item in results if item["step_key"] == VERIFICATION_KEY)
 
-    assert len(results) == 106
+    assert len(results) == 111
     assert generation["status"] == "passed"
     assert verification["status"] == "passed"
     assert "generation_status" not in session.steps[0]

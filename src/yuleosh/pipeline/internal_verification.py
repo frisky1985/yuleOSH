@@ -98,14 +98,14 @@ def _heading_lines(text: str) -> list[str]:
     ]
 
 
-def _parse_traceability_table(text: str) -> tuple[list[str], list[dict[str, str]]]:
-    """Return (columns, rows) for the first table under the Traceability Matrix
-    heading.  Returns ([], []) when no table is found."""
+def _parse_table_under(text: str, heading_keyword: str) -> tuple[list[str], list[dict[str, str]]]:
+    """Return (columns, rows) for the first table under a heading that contains
+    ``heading_keyword`` (case-insensitive).  Returns ([], []) when absent."""
     lines = text.splitlines()
-    # Locate the traceability section.
+    keyword = heading_keyword.lower()
     start = None
     for i, line in enumerate(lines):
-        if re.match(r"^#{1,6}\s+", line) and "traceability matrix" in line.lower():
+        if re.match(r"^#{1,6}\s+", line) and keyword in line.lower():
             start = i + 1
             break
     if start is None:
@@ -125,6 +125,7 @@ def _parse_traceability_table(text: str) -> tuple[list[str], list[dict[str, str]
         table_lines.append(lines[i].strip())
     if len(table_lines) < 2:
         return [], []
+
     def _norm(col: str) -> str:
         return re.sub(r"[\s\-]+", "_", col.strip().lower())
 
@@ -137,6 +138,12 @@ def _parse_traceability_table(text: str) -> tuple[list[str], list[dict[str, str]
             row[col] = cells[idx] if idx < len(cells) else ""
         rows.append(row)
     return columns, rows
+
+
+def _parse_traceability_table(text: str) -> tuple[list[str], list[dict[str, str]]]:
+    """Return (columns, rows) for the first table under the Traceability Matrix
+    heading.  Returns ([], []) when no table is found."""
+    return _parse_table_under(text, "traceability matrix")
 
 
 def _check(name: str, passed: bool, detail: str = "") -> dict[str, Any]:
@@ -239,6 +246,484 @@ def _verdict(checks, req_ids, traced, count) -> dict[str, Any]:
         "traced_requirement_ids": traced,
         "test_case_count": count,
     }
+
+
+# ---------------------------------------------------------------------------
+# SYS-layer verification (P2: SYS.1–SYS.5)
+# ---------------------------------------------------------------------------
+
+_SYS_REQ_RE = re.compile(r"SYS-REQ-\d+")
+_UPSTREAM_BINDING_RE = re.compile(r"←\s*([A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+)")
+_SOURCE_MARKER_RE = re.compile(r"派生来源\s*\(机读\):\s*`([^`]+)`")
+
+
+def _read_text_file(path: str) -> tuple[bool, str]:
+    p = Path(path)
+    if not p.is_file():
+        return False, ""
+    try:
+        return True, p.read_text(encoding="utf-8")
+    except OSError:
+        return False, ""
+
+
+def _section_present(text: str, keyword: str) -> bool:
+    return any(
+        keyword.lower() in h.lower() for h in _heading_lines(text)
+    )
+
+
+def _result(checks: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    passed = all(c["passed"] for c in checks)
+    return {
+        "status": "passed" if passed else "failed",
+        "checks": checks,
+        **extra,
+    }
+
+
+def _project_doc_path(session, relative: str) -> Path:
+    return Path(getattr(session, "project_dir", ".")) / relative
+
+
+def _sys_requirement_ids(doc_path: Path) -> list[str]:
+    """SYS-REQ ids declared in a system-requirements document (document order)."""
+    ok, text = _read_text_file(str(doc_path))
+    if not ok:
+        return []
+    seen: list[str] = []
+    for rid in _SYS_REQ_RE.findall(text):
+        if rid not in seen:
+            seen.append(rid)
+    return seen
+
+
+def _upstream_requirement_ids(session, source: str) -> list[str]:
+    """Recompute the upstream requirement ids the SYS.1 document must trace to."""
+    from yuleosh.pipeline.step_handlers import sys_layer
+
+    if source == "stakeholder":
+        return [
+            sid for sid, _desc in
+            sys_layer._parse_stakeholder_requirements(
+                getattr(session, "project_dir", ".")
+            )
+        ]
+    # spec-derived: use the exact parser the handler uses.
+    return [rid for rid, _stmt in sys_layer._spec_requirements(session)]
+
+
+def verify_sys_requirements(session, doc_path: str) -> dict[str, Any]:
+    """Verify SYS.1 traces every upstream requirement and declares its source."""
+    checks: list[dict[str, Any]] = []
+    ok, text = _read_text_file(doc_path)
+    checks.append(_check("doc_readable", ok, "" if ok else f"cannot read {doc_path}"))
+    if not ok:
+        return _result(checks)
+
+    marker = _SOURCE_MARKER_RE.search(text)
+    source = marker.group(1).strip() if marker else ""
+    checks.append(_check(
+        "source_declared", source in ("stakeholder", "spec-derived"),
+        "" if source in ("stakeholder", "spec-derived")
+        else f"missing/invalid source marker: {source!r}",
+    ))
+    checks.append(_check("section:系统需求", _section_present(text, "系统需求"),
+                         "" if _section_present(text, "系统需求")
+                         else "missing 系统需求 section"))
+    checks.append(_check("section:可追溯性", _section_present(text, "可追溯性"),
+                         "" if _section_present(text, "可追溯性")
+                         else "missing 可追溯性 section"))
+
+    sys_ids = _sys_requirement_ids(Path(doc_path))
+    checks.append(_check(
+        "has_system_requirements", bool(sys_ids),
+        "" if sys_ids else "no SYS-REQ entries derived",
+    ))
+
+    aligned = "❌ 双向比对未通过" not in text
+    checks.append(_check(
+        "bidirectional_alignment", aligned,
+        "" if aligned else "SYS↔spec bidirectional alignment failed",
+    ))
+
+    upstream = _upstream_requirement_ids(session, source)
+    bound = set(_UPSTREAM_BINDING_RE.findall(text))
+    if upstream:
+        missing = sorted(set(upstream) - bound)
+        unknown = sorted(bound - set(upstream))
+        checks.append(_check(
+            "upstream_requirements_bound", not missing,
+            "" if not missing else f"unbound upstream ids: {missing}",
+        ))
+        checks.append(_check(
+            "no_unknown_upstream_bindings", not unknown,
+            "" if not unknown else f"invented upstream ids: {unknown}",
+        ))
+
+    return _result(
+        checks,
+        source=source,
+        system_requirement_count=len(sys_ids),
+        upstream_requirement_ids=upstream,
+    )
+
+
+def verify_sys_architecture(session, doc_path: str) -> dict[str, Any]:
+    """Verify SYS.2 covers every SYS-REQ with a declared element, no inventions."""
+    from yuleosh.pipeline.step_handlers import sys_layer
+
+    checks: list[dict[str, Any]] = []
+    ok, text = _read_text_file(doc_path)
+    checks.append(_check("doc_readable", ok, "" if ok else f"cannot read {doc_path}"))
+    if not ok:
+        return _result(checks)
+
+    for section in ("系统元素与边界", "需求覆盖矩阵", "接口定义"):
+        present = _section_present(text, section)
+        checks.append(_check(
+            f"section:{section}", present,
+            "" if present else f"missing section: {section}",
+        ))
+
+    upstream = _sys_requirement_ids(
+        _project_doc_path(session, sys_layer.SYS_REQUIREMENTS)
+    )
+    checks.append(_check(
+        "upstream_requirements_present", bool(upstream),
+        "" if upstream else "no upstream SYS-REQ to trace to",
+    ))
+
+    elements = sys_layer._parse_sys_architecture_elements(Path(doc_path))
+    checks.append(_check(
+        "has_system_elements", bool(elements),
+        "" if elements else "no system elements derived",
+    ))
+
+    element_pairs = {(eid, req) for eid, req, _duty in elements}
+    covered = {req for _eid, req in element_pairs}
+
+    # The coverage matrix must agree with the element table in both directions:
+    # no row may claim an undeclared element, and every declared element must
+    # be listed as covered.
+    _cols, rows = _parse_table_under(text, "需求覆盖矩阵")
+    matrix_pairs = {
+        ((row.get("系统元素") or "").strip(), (row.get("系统需求") or "").strip())
+        for row in rows
+        if (row.get("系统元素") or "").strip()
+        and (row.get("系统需求") or "").strip()
+        and "✅" in (row.get("覆盖状态") or "")
+    }
+    orphan_rows = sorted(
+        f"{req}->{eid}" for eid, req in matrix_pairs if (eid, req) not in element_pairs
+    )
+    unlisted = sorted(
+        f"{req}->{eid}" for eid, req in element_pairs if (eid, req) not in matrix_pairs
+    )
+    checks.append(_check(
+        "coverage_matrix_consistent", not orphan_rows and not unlisted,
+        "" if not orphan_rows and not unlisted
+        else f"matrix/element mismatch: orphan={orphan_rows} unlisted={unlisted}",
+    ))
+
+    missing = sorted(set(upstream) - covered)
+    unknown = sorted(covered - set(upstream))
+    checks.append(_check(
+        "all_requirements_covered", not missing,
+        "" if not missing else f"uncovered SYS-REQ: {missing}",
+    ))
+    checks.append(_check(
+        "no_unknown_requirements", not unknown,
+        "" if not unknown else f"unknown SYS-REQ: {unknown}",
+    ))
+    return _result(
+        checks,
+        element_count=len(elements),
+        covered_requirements=sorted(covered),
+    )
+
+
+def verify_sys_verification(session, doc_path: str) -> dict[str, Any]:
+    """Verify SYS.3 has a verification case for every SYS-REQ, no inventions."""
+    from yuleosh.pipeline.step_handlers import sys_layer
+
+    checks: list[dict[str, Any]] = []
+    ok, text = _read_text_file(doc_path)
+    checks.append(_check("doc_readable", ok, "" if ok else f"cannot read {doc_path}"))
+    if not ok:
+        return _result(checks)
+
+    for section in ("验证用例", "验证覆盖矩阵"):
+        present = _section_present(text, section)
+        checks.append(_check(
+            f"section:{section}", present,
+            "" if present else f"missing section: {section}",
+        ))
+
+    upstream = _sys_requirement_ids(
+        _project_doc_path(session, sys_layer.SYS_REQUIREMENTS)
+    )
+    checks.append(_check(
+        "upstream_requirements_present", bool(upstream),
+        "" if upstream else "no upstream SYS-REQ to trace to",
+    ))
+
+    _case_cols, case_rows = _parse_table_under(text, "验证用例")
+    case_ids = [
+        (row.get("验证用例") or "").strip() for row in case_rows
+    ]
+    case_ids = [cid for cid in case_ids if cid]
+    checks.append(_check(
+        "has_verification_cases", bool(case_ids),
+        "" if case_ids else "no verification cases",
+    ))
+    checks.append(_check(
+        "verification_cases_unique", len(case_ids) == len(set(case_ids)),
+        "" if len(case_ids) == len(set(case_ids)) else "duplicate verification case ids",
+    ))
+    incomplete = [
+        cid for cid, row in zip(case_ids, case_rows)
+        if not (row.get("覆盖需求") or "").strip()
+        or not (row.get("验证方法") or "").strip()
+        or not (row.get("验收准则框架") or "").strip()
+    ]
+    checks.append(_check(
+        "verification_cases_complete", not incomplete,
+        "" if not incomplete else f"incomplete verification cases: {incomplete}",
+    ))
+
+    case_pairs = {
+        ((row.get("验证用例") or "").strip(), (row.get("覆盖需求") or "").strip())
+        for row in case_rows
+        if (row.get("验证用例") or "").strip()
+        and (row.get("覆盖需求") or "").strip()
+    }
+    covered = {req for _cid, req in case_pairs}
+
+    _cov_cols, cov_rows = _parse_table_under(text, "验证覆盖矩阵")
+    matrix_pairs = {
+        ((row.get("验证用例") or "").strip(), (row.get("系统需求") or "").strip())
+        for row in cov_rows
+        if (row.get("验证用例") or "").strip()
+        and (row.get("系统需求") or "").strip()
+        and "✅" in (row.get("覆盖状态") or "")
+    }
+    orphan_rows = sorted(
+        f"{req}->{cid}" for cid, req in matrix_pairs if (cid, req) not in case_pairs
+    )
+    unlisted = sorted(
+        f"{req}->{cid}" for cid, req in case_pairs if (cid, req) not in matrix_pairs
+    )
+    checks.append(_check(
+        "coverage_matrix_consistent", not orphan_rows and not unlisted,
+        "" if not orphan_rows and not unlisted
+        else f"matrix/case mismatch: orphan={orphan_rows} unlisted={unlisted}",
+    ))
+
+    missing = sorted(set(upstream) - covered)
+    unknown = sorted(covered - set(upstream))
+    checks.append(_check(
+        "all_requirements_covered", not missing,
+        "" if not missing else f"uncovered SYS-REQ: {missing}",
+    ))
+    checks.append(_check(
+        "no_unknown_requirements", not unknown,
+        "" if not unknown else f"unknown SYS-REQ: {unknown}",
+    ))
+    return _result(
+        checks,
+        verification_case_count=len(case_ids),
+        covered_requirements=sorted(covered),
+    )
+
+
+def verify_sys_integration(session, doc_path: str) -> dict[str, Any]:
+    """Verify SYS.4 integrates every architecture element, no inventions."""
+    from yuleosh.pipeline.step_handlers import sys_layer
+
+    checks: list[dict[str, Any]] = []
+    ok, text = _read_text_file(doc_path)
+    checks.append(_check("doc_readable", ok, "" if ok else f"cannot read {doc_path}"))
+    if not ok:
+        return _result(checks)
+
+    for section in ("集成序列", "集成覆盖矩阵"):
+        present = _section_present(text, section)
+        checks.append(_check(
+            f"section:{section}", present,
+            "" if present else f"missing section: {section}",
+        ))
+
+    elements = sys_layer._parse_sys_architecture_elements(
+        _project_doc_path(session, sys_layer.SYS_ARCHITECTURE)
+    )
+    upstream = [eid for eid, _req, _duty in elements]
+    checks.append(_check(
+        "upstream_elements_present", bool(upstream),
+        "" if upstream else "no upstream system elements to trace to",
+    ))
+
+    _seq_cols, seq_rows = _parse_table_under(text, "集成序列")
+    step_ids = [(row.get("集成步骤") or "").strip() for row in seq_rows]
+    step_ids = [sid for sid in step_ids if sid]
+    checks.append(_check(
+        "has_integration_steps", bool(step_ids),
+        "" if step_ids else "no integration steps",
+    ))
+    checks.append(_check(
+        "integration_steps_unique", len(step_ids) == len(set(step_ids)),
+        "" if len(step_ids) == len(set(step_ids)) else "duplicate integration step ids",
+    ))
+
+    seq_pairs = {
+        ((row.get("系统元素") or "").strip(), (row.get("集成步骤") or "").strip())
+        for row in seq_rows
+        if (row.get("系统元素") or "").strip()
+        and (row.get("集成步骤") or "").strip()
+    }
+    covered = {eid for eid, _sid in seq_pairs}
+
+    _cov_cols, cov_rows = _parse_table_under(text, "集成覆盖矩阵")
+    matrix_pairs = {
+        ((row.get("系统元素") or "").strip(), (row.get("集成步骤") or "").strip())
+        for row in cov_rows
+        if (row.get("系统元素") or "").strip()
+        and (row.get("集成步骤") or "").strip()
+        and "✅" in (row.get("覆盖状态") or "")
+    }
+    orphan_rows = sorted(
+        f"{eid}->{sid}" for eid, sid in matrix_pairs if (eid, sid) not in seq_pairs
+    )
+    unlisted = sorted(
+        f"{eid}->{sid}" for eid, sid in seq_pairs if (eid, sid) not in matrix_pairs
+    )
+    checks.append(_check(
+        "coverage_matrix_consistent", not orphan_rows and not unlisted,
+        "" if not orphan_rows and not unlisted
+        else f"matrix/sequence mismatch: orphan={orphan_rows} unlisted={unlisted}",
+    ))
+
+    missing = sorted(set(upstream) - covered)
+    unknown = sorted(covered - set(upstream))
+    checks.append(_check(
+        "all_elements_covered", not missing,
+        "" if not missing else f"uncovered system elements: {missing}",
+    ))
+    checks.append(_check(
+        "no_unknown_elements", not unknown,
+        "" if not unknown else f"unknown system elements: {unknown}",
+    ))
+    return _result(
+        checks,
+        integration_step_count=len(step_ids),
+        covered_elements=sorted(covered),
+    )
+
+
+def verify_sys_validation(session, doc_path: str) -> dict[str, Any]:
+    """Verify SYS.5 validates every upstream item (stakeholder or SYS-REQ)."""
+    from yuleosh.pipeline.step_handlers import sys_layer
+
+    checks: list[dict[str, Any]] = []
+    ok, text = _read_text_file(doc_path)
+    checks.append(_check("doc_readable", ok, "" if ok else f"cannot read {doc_path}"))
+    if not ok:
+        return _result(checks)
+
+    for section in ("确认场景", "确认覆盖矩阵"):
+        present = _section_present(text, section)
+        checks.append(_check(
+            f"section:{section}", present,
+            "" if present else f"missing section: {section}",
+        ))
+
+    marker = _SOURCE_MARKER_RE.search(text)
+    source = marker.group(1).strip() if marker else ""
+    checks.append(_check(
+        "source_declared", source in ("stakeholder", "spec-derived"),
+        "" if source in ("stakeholder", "spec-derived")
+        else f"missing/invalid source marker: {source!r}",
+    ))
+
+    stakeholders = sys_layer._parse_stakeholder_requirements(
+        getattr(session, "project_dir", ".")
+    )
+    if stakeholders:
+        upstream = [sid for sid, _desc in stakeholders]
+    else:
+        upstream = _sys_requirement_ids(
+            _project_doc_path(session, sys_layer.SYS_REQUIREMENTS)
+        )
+    checks.append(_check(
+        "upstream_items_present", bool(upstream),
+        "" if upstream else "no upstream requirement to validate",
+    ))
+
+    _scene_cols, scene_rows = _parse_table_under(text, "确认场景")
+    scene_ids = [(row.get("确认场景") or "").strip() for row in scene_rows]
+    scene_ids = [sid for sid in scene_ids if sid]
+    checks.append(_check(
+        "has_validation_scenarios", bool(scene_ids),
+        "" if scene_ids else "no validation scenarios",
+    ))
+    checks.append(_check(
+        "validation_scenarios_unique", len(scene_ids) == len(set(scene_ids)),
+        "" if len(scene_ids) == len(set(scene_ids)) else "duplicate scenario ids",
+    ))
+
+    _cov_cols, cov_rows = _parse_table_under(text, "确认覆盖矩阵")
+    scene_pairs = {
+        ((row.get("确认场景") or "").strip(), (row.get("覆盖需求") or "").strip())
+        for row in scene_rows
+        if (row.get("确认场景") or "").strip()
+        and (row.get("覆盖需求") or "").strip()
+    }
+    covered = {req for _sid, req in scene_pairs}
+    matrix_pairs = {
+        ((row.get("确认场景") or "").strip(), (row.get("需求") or "").strip())
+        for row in cov_rows
+        if (row.get("确认场景") or "").strip()
+        and (row.get("需求") or "").strip()
+        and "✅" in (row.get("覆盖状态") or "")
+    }
+    orphan_rows = sorted(
+        f"{req}->{sid}" for sid, req in matrix_pairs if (sid, req) not in scene_pairs
+    )
+    unlisted = sorted(
+        f"{req}->{sid}" for sid, req in scene_pairs if (sid, req) not in matrix_pairs
+    )
+    checks.append(_check(
+        "coverage_matrix_consistent", not orphan_rows and not unlisted,
+        "" if not orphan_rows and not unlisted
+        else f"matrix/scenario mismatch: orphan={orphan_rows} unlisted={unlisted}",
+    ))
+
+    missing = sorted(set(upstream) - covered)
+    unknown = sorted(covered - set(upstream))
+    checks.append(_check(
+        "all_requirements_covered", not missing,
+        "" if not missing else f"uncovered requirements: {missing}",
+    ))
+    checks.append(_check(
+        "no_unknown_requirements", not unknown,
+        "" if not unknown else f"unknown requirements: {unknown}",
+    ))
+    return _result(
+        checks,
+        source=source,
+        scenario_count=len(scene_ids),
+        covered_requirements=sorted(covered),
+    )
+
+
+#: step_key -> deterministic SYS-layer verifier.
+_SYS_VERIFIERS = {
+    "sys-requirements": verify_sys_requirements,
+    "sys-architecture": verify_sys_architecture,
+    "sys-verification": verify_sys_verification,
+    "sys-integration": verify_sys_integration,
+    "sys-validation": verify_sys_validation,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -453,8 +938,13 @@ def run_internal_verification(session, step_key: str, output_path: str) -> str |
         except Exception:  # noqa: BLE001 — fail-closed: empty reqs still checked
             requirements = []
         result = verify_test_plan(output_path, requirements)
+        checker_version = "p1-v1"
     elif step_key == "final-report":
         result = verify_final_report(session, output_path)
+        checker_version = "p1-v1"
+    elif step_key in _SYS_VERIFIERS:
+        result = _SYS_VERIFIERS[step_key](session, output_path)
+        checker_version = "p2-v1"
     else:  # pragma: no cover - guarded above
         return None
 
@@ -480,7 +970,7 @@ def run_internal_verification(session, step_key: str, output_path: str) -> str |
         artifact_path=str(evidence_path),
         reason=reason,
         verifier=f"{activity_id}-checker",
-        checker_version="p1-v1",
+        checker_version=checker_version,
         input_digest=input_digest,
     )
 
