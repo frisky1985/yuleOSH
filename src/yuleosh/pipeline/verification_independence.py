@@ -61,6 +61,29 @@ CHANNEL_MAP: dict[str, tuple[str, str]] = {
     "internal-code-review": ("llm-same-model", "same model, new context"),
 }
 
+#: 确定性评审步骤（不调用 LLM，只校验产物/阈值）。
+#: 在 104 步布局中它们是真实步骤；若后续把这些评审合并进生成步，
+#: 这些 key 仍用于把评审结果按过程域回写台账。
+DETERMINISTIC_REVIEW_STEPS = (
+    "val-review", "measurement-review", "risk-review",
+    "acq4-review", "reu2-review", "pim3-review",
+    "hwe1-review", "hwe2-review", "hwe3-review", "hwe4-review",
+    "mle1-review", "mle2-review", "mle3-review", "mle4-review",
+    "sup1-review", "sup8-review", "sup9-review", "sup10-review",
+    "man1-review", "man2-review", "man3-review", "man4-review",
+    "acq1-review", "acq2-review", "acq3-review", "spl1-review",
+    "sup2-review", "sup3-review", "sup4-review",
+    "sup5-review", "sup6-review", "sup7-review",
+    "pim1-review", "pim2-review", "reu1-review", "spl2-review",
+    "sys-req-review", "review-critical-safety",
+)
+
+for _review_key in DETERMINISTIC_REVIEW_STEPS:
+    CHANNEL_MAP.setdefault(
+        _review_key,
+        ("deterministic", "deterministic review gate (artifact/threshold check)"),
+    )
+
 _ISOLATED_CHANNELS = {"deterministic", "toolchain", "external-agent"}
 
 _FUNC_DEF_RE = re.compile(r"\b[A-Za-z_]\w*\s*\([^;{}()]*\)\s*\{")
@@ -139,6 +162,8 @@ def record(session, step_key: str, step_status: str = "completed",
     verdict = classify(step_key, step_status, artifact, reason)
     if verdict is None:
         return None
+    if artifact_path:
+        verdict["evidence"] = str(artifact_path)
     ledger = getattr(session, "verification_independence", None)
     if not isinstance(ledger, dict):
         ledger = {}

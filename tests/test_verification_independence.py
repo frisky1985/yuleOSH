@@ -148,3 +148,39 @@ class TestSessionSerialisation:
         session._save()
         saved = (Path(session.session_dir) / "session.json").read_text(encoding="utf-8")
         assert "verification_independence" in saved
+
+
+class TestDeterministicReviewLedger:
+    """确定性评审步骤必须进入台账，供按过程域枚举审查证据。"""
+
+    def test_all_deterministic_reviews_are_real_steps(self):
+        from yuleosh.pipeline.step_handlers import PIPELINE_STEPS
+        from yuleosh.pipeline.verification_independence import (
+            DETERMINISTIC_REVIEW_STEPS,
+        )
+
+        step_keys = {k for k, _, _, _ in PIPELINE_STEPS}
+        assert len(DETERMINISTIC_REVIEW_STEPS) == 38
+        assert set(DETERMINISTIC_REVIEW_STEPS) - step_keys == set()
+
+    def test_all_deterministic_reviews_have_channel(self):
+        from yuleosh.pipeline.verification_independence import (
+            DETERMINISTIC_REVIEW_STEPS,
+        )
+
+        for key in DETERMINISTIC_REVIEW_STEPS:
+            entry = channel_for(key)
+            assert entry is not None, key
+            assert entry[0] == "deterministic"
+
+    def test_generation_step_is_not_registered_as_review(self):
+        assert channel_for("sup4-joint-review") is None
+
+    def test_record_includes_evidence_path(self, tmp_path):
+        session = SimpleNamespace(verification_independence={})
+        marker = tmp_path / "val-review.json"
+        marker.write_text('{"status": "completed"}', encoding="utf-8")
+
+        verdict = record(session, "val-review", "completed", marker)
+        assert verdict["level"] == LEVEL_ISOLATED
+        assert verdict["evidence"] == str(marker)
