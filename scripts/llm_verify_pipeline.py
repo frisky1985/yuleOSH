@@ -10,7 +10,7 @@ yuleOSH · 真实 LLM 流水线验证（DeepSeek 云端 / Ollama 本地通用）
   4. 编排器并行组、检查点、会话记录工作正常
 
 默认只跑核心链路（--core-only）：spec-check → super-analysis → prd →
-prd-review → architecture → arch-review → development，避免 102 个子步骤的
+prd-review → architecture → arch-review → development，避免 104 个子步骤的
 完整流水线（真实 LLM 下成本与时间不可控）。要跑全部步骤加 --full。
 
 用法：
@@ -218,7 +218,7 @@ def main() -> int:
     ap.add_argument("--spec", default=None, help="使用既有工程规格（不重建工作目录）")
     ap.add_argument("--steps", default=None, help="逗号分隔的步骤名，覆盖默认核心链路")
     ap.add_argument("--codegen", action="store_true", help="development 步骤真实生成代码")
-    ap.add_argument("--full", action="store_true", help="跑完整 102 步（默认仅核心链路）")
+    ap.add_argument("--full", action="store_true", help="跑完整 104 步（默认仅核心链路）")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
 

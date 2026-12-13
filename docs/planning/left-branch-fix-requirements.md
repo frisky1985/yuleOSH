@@ -68,7 +68,7 @@ SYS 生成的 architecture / verification / validation 文档须包含结构性�
 - **验证方式**：实跑 + 断言 `.osh/evidence/traceability-matrix.json` 存在且覆盖率达标。
 
 ### SYS-REQ-006（追溯 STAKE-05）对外文档与实现一致
-`docs/product/yuleOSH-product-blueprint.md` 中的流水线步数描述须与 `PIPELINE_STEPS` 实际长度一致（当前 30）。
+`docs/product/yuleOSH-product-blueprint.md` 中的流水线步数描述须与 `PIPELINE_STEPS` 实际长度一致（当前 104 步、25 Gate）。
 
 - **验收**：文档不再出现与实际不符的步数宣称（或改为从代码自动派生/注明实测值）。
 - **验证方式**：grep 断言一致性。
