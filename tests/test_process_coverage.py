@@ -23,7 +23,7 @@ def test_matrix_covers_every_registered_step_exactly_once_in_pipeline_order():
 
     step_keys = [step[0] for step in PIPELINE_STEPS]
     parents = [activity for activity in matrix if activity.parent_step_key is None]
-    assert len(matrix) == 111
+    assert len(matrix) == 114
     assert len(parents) == 104
     # Top-level steps remain unique and in PIPELINE_STEPS order.
     assert [activity.step_key for activity in parents] == step_keys
@@ -48,6 +48,9 @@ def test_internal_verifier_children_close_the_unlinked_generation_gap():
         "sys-verification.verify",
         "sys-integration.verify",
         "sys-validation.verify",
+        "super-analysis.verify",
+        "prd.verify",
+        "architecture.verify",
     }
     for child in children:
         assert child.parent_step_key == child.step_key
@@ -79,13 +82,13 @@ def test_internal_verifier_children_close_the_unlinked_generation_gap():
 def test_validator_rejects_arbitrary_duplicate_step_coverage():
     matrix = build_coverage_matrix()
     by_id = {activity.activity_id: activity for activity in matrix}
-    # ``prd`` has no declared internal verifier, so an undeclared child sharing
-    # its step_key must be rejected even if it is named like a verifier.
-    parent = by_id["prd"]
+    # ``development`` has no declared internal verifier, so an undeclared child
+    # sharing its step_key must be rejected even if it is named like a verifier.
+    parent = by_id["development"]
 
     fake = replace(
         parent,
-        activity_id="prd.verify",
+        activity_id="development.verify",
         parent_step_key=parent.step_key,
         activity_type="verification",
         verification_channel="deterministic",

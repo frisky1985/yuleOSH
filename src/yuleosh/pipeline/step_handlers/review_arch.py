@@ -167,9 +167,9 @@ def step_review_arch(session: PipelineSession) -> str:
 
         # AUD-ASPICE-001 NC-02: SSOT 拓扑闭环校验（悬空引用/孤儿需求/缺设计单元）
         try:
-            from yuleosh.spec.ssot import build_model, validate_topology
+            from yuleosh.spec.ssot import build_normalized_model, validate_topology
 
-            _model = build_model(spec_content, architecture_content)
+            _model = build_normalized_model(spec_content, architecture_content)
             topology_findings = [i.as_finding()
                                  for i in validate_topology(_model)]
         except Exception as e:  # pragma: no cover - 防御

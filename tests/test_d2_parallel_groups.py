@@ -3,7 +3,7 @@
 覆盖 (2026-08-19, 老板拍板方案 A):
   - 并行组内步骤真正并发执行（线程交错可观测: 慢步骤与快步骤墙钟重叠）
   - 组内任一 failed → 整组等待结束后 pipeline 中断（合并语义）
-  - 组内任一 block gate verdict → 中断
+  - 组内 warn gate verdict failed → 记录错误并继续（P0 终态规则独立）
   - 并行组与串行步骤共存（非组成员不受影响）
   - 断点续跑 (from_step) 在并行组内正确跳过
   - thread-local step_key 隔离（并行 worker 的 _call_llm 用各自 step_key）
@@ -102,6 +102,34 @@ def _write_valid_test_plan(output_path, requirements=("REQ-001",)):
     return str(output_path)
 
 
+def _write_valid_prd_arch_artifact(session, step_key, output_path):
+    """Write the structural artifact required by the P2 internal verifier.
+
+    These tests exercise parallel orchestration rather than document generation;
+    reusing the standard mock document builders keeps their custom handlers on
+    exactly the same fail-closed contract as real and mock pipeline handlers.
+    """
+    from yuleosh.pipeline.orchestrator import (
+        _mock_architecture,
+        _mock_prd,
+        _mock_super_analysis,
+    )
+
+    spec_content = Path(session.spec_path).read_text(encoding="utf-8")
+    builders = {
+        "super-analysis": _mock_super_analysis,
+        "prd": _mock_prd,
+        "architecture": _mock_architecture,
+    }
+    content = builders[step_key](spec_content)
+    if step_key == "super-analysis":
+        content = f"> Source spec: {session.spec_path}\n\n{content}"
+    elif step_key == "prd":
+        content = f"> Generated from spec: {session.spec_path}\n\n{content}"
+    Path(output_path).write_text(content, encoding="utf-8")
+    return str(output_path)
+
+
 def _run(spec_path, *, name="d2-test", steps=None, from_step=0,
          mock_mode=False):
     if steps is None:
@@ -176,26 +204,28 @@ def test_parallel_group_runs_concurrently(osh_home, tmp_path):
     """组内步骤真正并发: 慢步骤(0.6s) + 快步骤(0.1s) 墙钟 < 串行和(0.7s)。"""
     spec = _make_spec(tmp_path)
 
+    def _super(session):
+        return _write_valid_prd_arch_artifact(
+            session, "super-analysis", tmp_path / "super.md"
+        )
+
     def _slow(session):
         time.sleep(0.6)
-        p = tmp_path / "prd.md"
-        p.write_text("# PRD\nstatus: passed", encoding="utf-8")
-        return str(p)
+        return _write_valid_prd_arch_artifact(
+            session, "prd", tmp_path / "prd.md"
+        )
 
     def _fast(session):
         time.sleep(0.1)
-        p = tmp_path / "arch.md"
-        p.write_text("# ARCH\nstatus: passed", encoding="utf-8")
-        return str(p)
+        return _write_valid_prd_arch_artifact(
+            session, "architecture", tmp_path / "arch.md"
+        )
 
     steps = [
-        ("super-analysis", "小明", "S.U.P.E.R", _ok_handler(tmp_path / "super.md")),
+        ("super-analysis", "小明", "S.U.P.E.R", _super),
         ("prd", "Hermes", "PRD", _slow),
         ("architecture", "Claude", "架构", _fast),
     ]
-    # 预置 super-analysis 产物（prd 依赖）
-    super_f = tmp_path / "super.md"
-    super_f.write_text("# SUPER", encoding="utf-8")
 
     t0 = time.monotonic()
     session = _run(spec, steps=steps)
@@ -223,9 +253,9 @@ def test_parallel_group_member_failure_stops_pipeline(osh_home, tmp_path):
 
     def _ok(session):
         time.sleep(0.15)
-        p = tmp_path / "ok.md"
-        p.write_text("# OK\nstatus: passed", encoding="utf-8")
-        return str(p)
+        return _write_valid_prd_arch_artifact(
+            session, "architecture", tmp_path / "ok.md"
+        )
 
     steps = [
         ("prd", "Hermes", "PRD", _boom),
@@ -242,32 +272,37 @@ def test_parallel_group_member_failure_stops_pipeline(osh_home, tmp_path):
     assert statuses["test-planning"] == "pending"
 
 
-def test_parallel_group_block_gate_stops_pipeline(osh_home, tmp_path):
-    """组内 block gate verdict failed → 整组后中断。"""
+def test_parallel_group_warn_gate_failure_does_not_stop_pipeline(osh_home, tmp_path):
+    """组内 warn gate verdict failed → 记录错误，但整组后继续执行。"""
     spec = _make_spec(tmp_path)
 
     def _blocking(session):
-        p = tmp_path / "arch.json"
+        p = tmp_path / "claude-review.json"
         p.write_text(json.dumps({"status": "failed"}), encoding="utf-8")
         return str(p)
 
-    def _ok(session):
-        time.sleep(0.1)
-        p = tmp_path / "prd.md"
-        p.write_text("# PRD\nstatus: passed", encoding="utf-8")
-        return str(p)
+    def _ok(output_name):
+        def _handler(session):
+            time.sleep(0.1)
+            p = tmp_path / output_name
+            p.write_text(json.dumps({"status": "completed"}), encoding="utf-8")
+            return str(p)
+        return _handler
+
+    def _test_plan(session):
+        return _write_valid_test_plan(tmp_path / "tp.md")
 
     steps = [
-        ("super-analysis", "小明", "S.U.P.E.R", _ok_handler(tmp_path / "super.md")),
-        ("prd", "Hermes", "PRD", _ok),
-        ("architecture", "Claude", "架构", _blocking),
-        ("test-planning", "Claude", "测试规划", _ok_handler(tmp_path / "tp.md")),
+        ("development-review", "小马", "开发审查", _ok("development-review.json")),
+        ("codegen-deploy", "Claude", "代码部署", _ok("codegen-deploy.json")),
+        ("claude-review", "Claude", "方案评审", _blocking),
+        ("test-planning", "Claude", "测试规划", _test_plan),
     ]
-    # architecture 是 warn gate（默认矩阵未列为 block）→ verdict failed 只记 errors 不断链。
-    # 验证: pipeline completed 但 errors 含 architecture verdict failed。
+    # claude-review 是 warn gate 且不属于 P0 步骤 → verdict failed 记 errors，
+    # 但不会让后续串行步骤或最终 run 状态被独立 P0 规则判失败。
     session = _run(spec, steps=steps)
     assert session.status == "completed"
-    assert any("architecture" in e for e in session.errors), session.errors
+    assert any("claude-review" in e for e in session.errors), session.errors
 
 
 # ---------------------------------------------------------------------------
@@ -286,6 +321,13 @@ def test_serial_steps_not_in_group_run_individually(osh_home, tmp_path):
             p = tmp_path / f"{tag}.md"
             if tag == "tp":
                 _write_valid_test_plan(p)
+            elif tag in {"super", "prd", "arch"}:
+                step_key = {
+                    "super": "super-analysis",
+                    "prd": "prd",
+                    "arch": "architecture",
+                }[tag]
+                _write_valid_prd_arch_artifact(session, step_key, p)
             else:
                 p.write_text(f"# {tag}", encoding="utf-8")
             return str(p)
@@ -320,6 +362,13 @@ def test_parallel_group_from_step_skip(osh_home, tmp_path):
             p = tmp_path / f"{tag}.md"
             if tag == "tp":
                 _write_valid_test_plan(p)
+            elif tag in {"super", "prd", "arch"}:
+                step_key = {
+                    "super": "super-analysis",
+                    "prd": "prd",
+                    "arch": "architecture",
+                }[tag]
+                _write_valid_prd_arch_artifact(session, step_key, p)
             else:
                 p.write_text(f"# {tag}", encoding="utf-8")
             return str(p)
@@ -376,8 +425,8 @@ def test_parallel_worker_step_key_isolation(osh_home, tmp_path):
 
             _call_llm(session, "sys", "user")
             p = tmp_path / out_name
-            p.write_text(f"# {tag}\nstatus: passed", encoding="utf-8")
-            return str(p)
+            step_key = {"prd": "prd", "arch": "architecture"}[tag]
+            return _write_valid_prd_arch_artifact(session, step_key, p)
 
         return _h
 

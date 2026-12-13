@@ -1,0 +1,261 @@
+"""P2 internal verifiers for S.U.P.E.R analysis, PRD and architecture.
+
+The three LLM generation steps no longer lean only on neighbouring review
+steps.  Their deterministic child verifiers re-read the source spec and fail
+closed on missing coverage, invented traceability, incomplete documents or
+architecture drift.  Mock mode uses the same contract; it is not exempt.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from yuleosh.pipeline import internal_verification as iv
+from yuleosh.pipeline.orchestrator import _mock_llm_client
+from yuleosh.pipeline.process_coverage import (
+    build_coverage_matrix,
+    validate_coverage_matrix,
+)
+from yuleosh.pipeline.session import PipelineSession, PipelineStepError
+from yuleosh.pipeline.step_handlers.analysis import (
+    step_hermes_prd,
+    step_super_analysis,
+)
+from yuleosh.pipeline.step_handlers.execution import step_claude_arch
+
+PRD_ARCH_STEPS = ("super-analysis", "prd", "architecture")
+_HANDLERS = {
+    "super-analysis": step_super_analysis,
+    "prd": step_hermes_prd,
+    "architecture": step_claude_arch,
+}
+
+SPEC = """# Window anti-pinch
+
+## 需求
+
+### SR-001: Obstacle detection
+- The system SHALL detect an obstacle in the window path.
+
+### SR-002: Reversal
+- The system SHALL reverse the motor when an obstacle is detected.
+
+### Scenario: pinch reversal
+GIVEN an obstacle is detected
+WHEN the window is closing
+THEN the motor reverses
+"""
+
+
+@pytest.fixture()
+def session(tmp_path, monkeypatch):
+    monkeypatch.setenv("OSH_HOME", str(tmp_path))
+    monkeypatch.setenv("OSH_SESSIONS_DIR", str(tmp_path / "sessions"))
+    spec = tmp_path / "spec.md"
+    spec.write_text(SPEC, encoding="utf-8")
+    s = PipelineSession(
+        "p2-prd-arch", str(spec), llm_client=_mock_llm_client()
+    )
+    s.project_dir = str(tmp_path)
+    s.mock_mode = True
+    return s
+
+
+def _generate(session, steps=PRD_ARCH_STEPS) -> dict[str, str]:
+    paths: dict[str, str] = {}
+    for key in steps:
+        path = _HANDLERS[key](session)
+        session.artifacts[key] = path
+        paths[key] = path
+    return paths
+
+
+def _replace(path: str, old: str, new: str, *, all_occurrences: bool = False) -> None:
+    p = Path(path)
+    text = p.read_text(encoding="utf-8")
+    assert old in text, f"expected {old!r} in {path}"
+    count = -1 if all_occurrences else 1
+    p.write_text(text.replace(old, new, count), encoding="utf-8")
+
+
+def _remove_lines(path: str, needle: str) -> None:
+    p = Path(path)
+    lines = p.read_text(encoding="utf-8").splitlines()
+    kept = [line for line in lines if needle not in line]
+    assert kept != lines, f"expected a line containing {needle!r} in {path}"
+    p.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
+def test_matrix_declares_prd_and_architecture_internal_verifiers():
+    matrix = build_coverage_matrix()
+    parents = [a for a in matrix if a.parent_step_key is None]
+    children = [a for a in matrix if a.parent_step_key is not None]
+
+    assert len(parents) == 104
+    assert len(matrix) == 114
+    assert {a.activity_id for a in children} == {
+        "test-planning.verify",
+        "final-report.verify",
+        "sys-requirements.verify",
+        "sys-architecture.verify",
+        "sys-verification.verify",
+        "sys-integration.verify",
+        "sys-validation.verify",
+        "super-analysis.verify",
+        "prd.verify",
+        "architecture.verify",
+    }
+    assert validate_coverage_matrix(matrix) == []
+
+    by_id = {a.activity_id: a for a in matrix}
+    for step in PRD_ARCH_STEPS:
+        parent = by_id[step]
+        child = by_id[f"{step}.verify"]
+        assert parent.verified_by == f"{step}.verify"
+        assert child.parent_step_key == step
+        assert child.step_key == step
+        assert child.activity_type == "verification"
+        assert child.verification_channel == "deterministic"
+        assert child.gate_id == parent.gate_id
+        assert child.process_ids == parent.process_ids
+        assert child.required_evidence
+
+
+@pytest.mark.parametrize("step_key", PRD_ARCH_STEPS)
+def test_prd_arch_verifier_passes_on_real_mock_handler_output(session, step_key):
+    paths = _generate(session)
+
+    evidence = iv.run_internal_verification(session, step_key, paths[step_key])
+
+    assert evidence is not None
+    payload = json.loads(Path(evidence).read_text(encoding="utf-8"))
+    assert payload["status"] == "passed"
+    child = session.verification_independence[f"{step_key}.verify"]
+    assert child["level"] == "isolated"
+    assert child["channel"] == "deterministic"
+    assert child["step_status"] == "completed"
+    assert child["verifier"] == f"{step_key}.verify-checker"
+    assert child["checker_version"] == "p2-v1"
+    expected = "sha256:" + hashlib.sha256(
+        Path(paths[step_key]).read_bytes()).hexdigest()
+    assert child["input_digest"] == expected
+
+
+def test_super_analysis_rejects_missing_requirement_trace(session):
+    paths = _generate(session)
+    _remove_lines(paths["super-analysis"], "- SR-002 —")
+
+    with pytest.raises(PipelineStepError):
+        iv.run_internal_verification(
+            session, "super-analysis", paths["super-analysis"]
+        )
+
+
+def test_super_analysis_rejects_invented_requirement_trace(session):
+    paths = _generate(session)
+    with Path(paths["super-analysis"]).open("a", encoding="utf-8") as stream:
+        stream.write("\n- SR-999 — invented requirement\n")
+
+    with pytest.raises(PipelineStepError):
+        iv.run_internal_verification(
+            session, "super-analysis", paths["super-analysis"]
+        )
+
+
+def test_super_analysis_rejects_tampered_source_metadata(session):
+    paths = _generate(session)
+    _replace(paths["super-analysis"], "> Source spec:", "> Source:")
+
+    with pytest.raises(PipelineStepError):
+        iv.run_internal_verification(
+            session, "super-analysis", paths["super-analysis"]
+        )
+
+
+def test_prd_rejects_missing_spec_section(session):
+    paths = _generate(session)
+    _replace(paths["prd"], "SR-002", "SR-999", all_occurrences=True)
+
+    with pytest.raises(PipelineStepError):
+        iv.run_internal_verification(session, "prd", paths["prd"])
+
+
+def test_prd_rejects_uncovered_shall_even_when_section_id_remains(session):
+    paths = _generate(session)
+    # Keep the (SR-002) heading but remove its only functional requirement row.
+    _remove_lines(paths["prd"], "| FR-002 |")
+
+    with pytest.raises(PipelineStepError):
+        iv.run_internal_verification(session, "prd", paths["prd"])
+
+
+def test_prd_rejects_missing_out_of_scope_section(session):
+    paths = _generate(session)
+    _replace(paths["prd"], "## Out of Scope", "## Scope Notes")
+
+    with pytest.raises(PipelineStepError):
+        iv.run_internal_verification(session, "prd", paths["prd"])
+
+
+def test_architecture_rejects_orphan_requirement(session):
+    paths = _generate(session)
+    _remove_lines(paths["architecture"], "| DES-002 |")
+
+    with pytest.raises(PipelineStepError):
+        iv.run_internal_verification(session, "architecture", paths["architecture"])
+
+
+def test_architecture_rejects_dangling_requirement_reference(session):
+    paths = _generate(session)
+    _replace(paths["architecture"], "| SR-002 |", "| SR-999 |")
+
+    with pytest.raises(PipelineStepError):
+        iv.run_internal_verification(session, "architecture", paths["architecture"])
+
+
+def test_architecture_rejects_scope_drift(session):
+    paths = _generate(session)
+    with Path(paths["architecture"]).open("a", encoding="utf-8") as stream:
+        stream.write("\nThe design introduces Rte_Write and SchM components.\n")
+
+    with pytest.raises(PipelineStepError):
+        iv.run_internal_verification(session, "architecture", paths["architecture"])
+
+
+def test_architecture_rejects_missing_design_units_section(session):
+    paths = _generate(session)
+    _replace(paths["architecture"], "## Design Units", "## Units")
+
+    with pytest.raises(PipelineStepError):
+        iv.run_internal_verification(session, "architecture", paths["architecture"])
+
+
+def test_provider_unavailable_skip_is_inherited_not_failed(session, tmp_path):
+    paths = _generate(session)
+    skipped = tmp_path / "prd.json"
+    skipped.write_text(json.dumps({
+        "status": "skipped",
+        "category": "llm_provider_unavailable",
+        "reason": "provider unavailable",
+    }), encoding="utf-8")
+
+    evidence = iv.run_internal_verification(session, "prd", str(skipped))
+
+    assert evidence is not None
+    child = session.verification_independence["prd.verify"]
+    assert child["step_status"] == "skipped"
+    assert child["level"] == "none"
+    assert "provider unavailable" in child["reason"]
+
+
+def test_prd_arch_verifier_remains_noop_for_unmapped_step(session):
+    paths = _generate(session)
+    result = iv.run_internal_verification(
+        session, "development", paths["architecture"]
+    )
+    assert result is None
+    assert "development.verify" not in session.verification_independence

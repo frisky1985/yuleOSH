@@ -127,9 +127,12 @@ _VERIFIED_BY = {
     "sys-verification": "sys-verification.verify",
     "sys-integration": "sys-integration.verify",
     "sys-validation": "sys-validation.verify",
-    "super-analysis": "prd-review",
-    "prd": "prd-review",
-    "architecture": "arch-review",
+    # P2: PRD-layer and architecture generation is checked immediately by an
+    # internal deterministic verifier; the neighbouring LLM reviews remain
+    # independent review steps but are no longer the sole generation gate.
+    "super-analysis": "super-analysis.verify",
+    "prd": "prd.verify",
+    "architecture": "architecture.verify",
     "development": "development-review",
     "codegen-deploy": "internal-code-review",
     "test-case-gen": "verify-loop",
@@ -153,6 +156,10 @@ _INTERNAL_VERIFIERS: dict[str, str] = {
     "sys-verification.verify": "sys-verification",
     "sys-integration.verify": "sys-integration",
     "sys-validation.verify": "sys-validation",
+    # P2: PRD layer and architecture.
+    "super-analysis.verify": "super-analysis",
+    "prd.verify": "prd",
+    "architecture.verify": "architecture",
 }
 
 

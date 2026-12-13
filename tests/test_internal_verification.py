@@ -112,9 +112,9 @@ def test_run_internal_verification_fails_closed_on_bad_plan(session):
 
 def test_run_internal_verification_is_noop_for_unrelated_steps(session):
     plan_path = _write_plan(session, VALID_PLAN)
-    result = iv.run_internal_verification(session, "architecture", plan_path)
+    result = iv.run_internal_verification(session, "development", plan_path)
     assert result is None
-    assert "architecture.verify" not in session.verification_independence
+    assert "development.verify" not in session.verification_independence
 
 
 def test_run_internal_verification_passes_final_report_with_facts(session):

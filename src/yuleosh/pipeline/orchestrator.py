@@ -283,8 +283,17 @@ def _mock_llm_client() -> Callable:
         ``verify_test_plan`` checker can pass — no verification exemption.
         """
         lowered = user_prompt.lower()
+        system_lowered = system_prompt.lower()
         if "traceability matrix" in lowered and "test plan" in lowered:
             content = _mock_test_plan(user_prompt)
+        elif "perform a s.u.p.e.r. analysis" in system_lowered:
+            content = _mock_super_analysis(user_prompt)
+        elif "product requirements document (prd)" in system_lowered:
+            content = _mock_prd(user_prompt)
+        elif "produce a comprehensive architecture" in system_lowered:
+            content = _mock_architecture(user_prompt)
+        elif "produce a detailed development plan in markdown" in system_lowered:
+            content = _mock_development()
         else:
             content = (
                 f"# Mock Response — yuleOSH --mock mode\n\n"
@@ -354,6 +363,162 @@ def _mock_test_plan(user_prompt: str) -> str:
         "- Unit: 80%\n- Integration: 100%\n- E2E: 100%\n\n"
         "## Test Environment\n"
         "Host toolchain and QEMU mock.\n"
+    )
+
+
+def _mock_requirement_sections(user_prompt: str) -> list[tuple[str, list[str]]]:
+    """Extract requirement IDs and their SHALL/SHOULD lines from a prompt's spec."""
+    import re as _re
+
+    section_re = _re.compile(
+        r"^#{2,4}\s+([A-Za-z]{2,4}(?:-[A-Za-z]{2,4})?-\d+(?:\.\d+)?)\b[^\n]*\n(.*?)(?=^#{2,4}\s+|\Z)",
+        _re.MULTILINE | _re.DOTALL,
+    )
+    sections: list[tuple[str, list[str]]] = []
+    seen: set[str] = set()
+    for match in section_re.finditer(user_prompt):
+        rid = match.group(1).upper()
+        if rid in seen:
+            continue
+        seen.add(rid)
+        shalls = [
+            line.strip()
+            for line in match.group(2).splitlines()
+            if "SHALL" in line.upper() or "SHOULD" in line.upper()
+        ]
+        sections.append((rid, shalls))
+    return sections
+
+
+def _mock_super_analysis(user_prompt: str) -> str:
+    sections = _mock_requirement_sections(user_prompt)
+    traces = [
+        f"- {rid} — {shalls[0] if shalls else 'Requirement intent preserved from spec.'}"
+        for rid, shalls in sections
+    ] or ["- No requirement IDs declared in the source spec."]
+    return (
+        "# S.U.P.E.R. Analysis: mock-mode\n\n"
+        "## S — Situation\n"
+        "The product must preserve the source specification without scope drift.\n\n"
+        "## U — Understanding\n" + "\n".join(traces) + "\n\n"
+        "## P — Problem\n"
+        "Deliver every traced requirement with verifiable behavior.\n\n"
+        "## E — Execution\n"
+        "Implement and verify each requirement through the deterministic pipeline.\n\n"
+        "## R — Resources\n"
+        "Use the repository toolchain, tests and audit evidence.\n\n"
+        "## P — Priority\n"
+        "Contractual SHALL requirements are P0; SHOULD requirements are P1.\n"
+    )
+
+
+def _mock_prd(user_prompt: str) -> str:
+    import re as _re
+
+    sections = _mock_requirement_sections(user_prompt)
+    rows: list[str] = []
+    for index, (rid, shalls) in enumerate(sections, 1):
+        description = " ".join(shalls) or f"{rid} requirement from the source spec."
+        rows.extend([
+            f"### Requirement {rid} ({rid})",
+            f"| FR-{index:03d} | {description} | P0 | Implement {rid} exactly as specified. |",
+            "",
+        ])
+    if not rows:
+        rows = [
+            "### General Requirements",
+            "| FR-001 | The implementation SHALL preserve the source specification behavior. "
+            "| P0 | No additional scope is introduced. |",
+            "",
+        ]
+    scenario_match = _re.search(r"Scenarios found:\s*(\d+)", user_prompt)
+    scenario_count = int(scenario_match.group(1)) if scenario_match else 0
+    ac_count = max(1, scenario_count)
+    acceptance = [
+        f"- AC-{index:03d}: GIVEN the requirement setup WHEN the specified behavior "
+        "executes THEN the observable result matches the spec."
+        for index in range(1, ac_count + 1)
+    ]
+    return (
+        "# PRD: mock-mode\n\n"
+        "## Product Overview\n"
+        "A requirements-complete product increment derived only from the source spec.\n\n"
+        "## Goals & Success Metrics\n"
+        "Every functional requirement has a concrete passing acceptance check.\n\n"
+        "## User Stories\n"
+        "- GIVEN a system user WHEN a specified scenario occurs THEN the required behavior is observable.\n\n"
+        "## Functional Requirements\n"
+        "| FR-ID | Description | Priority | Implementation Notes |\n"
+        "|---|---|---|---|\n"
+        + "\n".join(rows)
+        + "## Non-Functional Requirements\n"
+        "| NFR-001 | Behavior remains deterministic and auditable. | P1 | Preserve execution evidence. |\n\n"
+        "## Acceptance Criteria\n" + "\n".join(acceptance) + "\n\n"
+        "## Out of Scope\n"
+        "Only exclusions explicitly stated by the source specification are excluded.\n"
+    )
+
+
+def _mock_development() -> str:
+    """Build a development plan that satisfies the real downstream reviewer."""
+    sections = (
+        "Project Overview",
+        "Directory Structure",
+        "Bounded Contexts",
+        "Architecture Decision Records",
+        "Key Design Considerations",
+        "Design Units",
+    )
+    tasks = []
+    for index, section in enumerate(sections, 1):
+        dependency = "none" if index == 1 else f"Task 1.{index - 1}"
+        tasks.append(
+            f"- [ ] Task 1.{index}: {section} implementation and test case (1d)\n"
+            f"  - Acceptance Criteria: expected result PASS when {section} is verified.\n"
+            f"  - Depends on: {dependency}."
+        )
+    return (
+        "# Development Plan: mock-mode\n\n"
+        "## Task Breakdown\n" + "\n".join(tasks) + "\n\n"
+        "## Implementation Order\n"
+        "The required sequence is Task 1.1 through Task 1.6; each task requires "
+        "its predecessor and ends with a passing verification checklist.\n\n"
+        "## Tech Debt Identification\n"
+        "No unrequested refactoring is introduced by this planning fixture.\n\n"
+        "## Risk Assessment\n"
+        "Each task has an explicit owner, estimate, dependency and acceptance gate.\n"
+    )
+
+
+def _mock_architecture(user_prompt: str) -> str:
+    sections = _mock_requirement_sections(user_prompt)
+    rows = [
+        f"| DES-{index:03d} | requirement-module-{index} | {rid} | IF-{index:03d} |"
+        for index, (rid, _shalls) in enumerate(sections, 1)
+    ]
+    design_table = (
+        "| DES-ID | Module | Satisfies | Interfaces |\n"
+        "|---|---|---|---|\n" + ("\n".join(rows) + "\n" if rows else "")
+    )
+    return (
+        "# Architecture Design: mock-mode\n\n"
+        "## Project Overview\n"
+        "A modular host-simulation architecture with a HAL seam and deterministic evidence.\n\n"
+        "## Directory Structure\n"
+        "- `src/`: requirement modules\n- `tests/`: executable acceptance checks\n\n"
+        "## Bounded Contexts\n"
+        "Requirement behavior, platform abstraction and verification evidence remain separated.\n\n"
+        "## Architecture Decision Records\n"
+        "### ADR-001 — Requirement alignment\n"
+        "Context: traced behavior. Decision: one design unit per requirement. Consequences: complete topology.\n"
+        "### ADR-002 — Platform boundary\n"
+        "Context: host simulation. Decision: isolate HAL. Consequences: portable tests.\n"
+        "### ADR-003 — Evidence\n"
+        "Context: auditability. Decision: deterministic checks. Consequences: reproducible verdicts.\n\n"
+        "## Key Design Considerations\n"
+        "No unrequested platform framework or scope expansion is introduced.\n\n"
+        "## Design Units\n"
+        + design_table
     )
 
 
