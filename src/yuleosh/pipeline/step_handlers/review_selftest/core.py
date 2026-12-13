@@ -1109,7 +1109,7 @@ def step_review_selftest(session: PipelineSession) -> str:
       - CI env vars for build_id/commit_sha (P0-6)
     """
     try:
-        print("  🔍 [小克] 自测结果审查开始...")
+        print("  🔍 [Codex] 自测结果审查开始...")
         # ── Mock mode: skip real review ──────────────────────────
         from yuleosh.pipeline.step_handlers.mock_skip import is_mock, write_mock_skip
         if is_mock(session):
@@ -1121,9 +1121,9 @@ def step_review_selftest(session: PipelineSession) -> str:
 
         # ── 审查锚定 (2026-08-12): 本次 run 无代码部署 → honest skip ──
         from yuleosh.pipeline.deploy_state import maybe_skip_code_review
-        _deploy_skip = maybe_skip_code_review(session, 'self-test-review', reviewer="小克")
+        _deploy_skip = maybe_skip_code_review(session, 'self-test-review', reviewer="Codex")
         if _deploy_skip:
-            print(f"  ⏭️  [小克] 自测结果审查跳过 — 本次 run 无代码部署")
+            print(f"  ⏭️  [Codex] 自测结果审查跳过 — 本次 run 无代码部署")
             return _deploy_skip
 
         log.info("Running self-test review (enhanced)")
@@ -1470,7 +1470,7 @@ def step_review_selftest(session: PipelineSession) -> str:
         findings_count = len(review.get("findings", []))
         uncovered_count = len(review.get("shall_uncovered", []))
         status_icon = {"passed": "✅", "failed": "❌", "retry": "🔄"}
-        print(f"  {status_icon.get(review['status'], '❓')} [小克] 自测审查完成 "
+        print(f"  {status_icon.get(review['status'], '❓')} [Codex] 自测审查完成 "
               f"({findings_count} findings, "
               f"{review.get('shall_covered', 0)}/{review.get('shall_total', 0)} SHALLs covered, "
               f"{uncovered_count} uncovered)")

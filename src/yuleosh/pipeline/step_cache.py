@@ -101,8 +101,7 @@ FAILED_STATUSES = frozenset({
 # LLM 主调用步骤: 永不缓存 (B2 opt-in 接口预留)。
 # 2026-08-19 (八轮决策, 24 步重构): verify-loop / code-review 为合并步骤
 # （内部含外部 agent codex-verify / claude-review + LLM 审查）→ 不可缓存；
-# 旧 key (self-test / self-test-review / review-linker 等) 已不再出现在
-# PIPELINE_STEPS, 从集合移除（保留 claude-review / test-planning）。
+# 2026-12-13: self-test-review 拆为独立 LLM 审查步骤，同样不可缓存。
 LLM_STEPS = frozenset({
     "super-analysis",
     "prd",
@@ -115,6 +114,7 @@ LLM_STEPS = frozenset({
     "claude-review",
     "test-planning",
     "verify-loop",
+    "self-test-review",
     "code-review",
     "final-report",
 })

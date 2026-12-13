@@ -344,9 +344,11 @@ _STEP_ROWS = [
      step_test_codegen),
 
     # ── G6 SWE.4 Unit Testing ──────────────────────────────
-    # verify-loop = 合并 self-test + codex-verify + self-test-review
-    # （内部顺序调用旧 handler, 任一 failed → failed）
-    ("verify-loop", "小克", "自测 + Codex 验证 + 自测审查 (合并)", step_verify_loop),
+    # verify-loop = 合并 self-test + codex-verify（内部顺序调用, 任一 failed → failed）
+    # 2026-12-13 评审独立性: self-test-review 拆为独立步骤，归 verifier(Codex)，
+    # 不再由生产者小克自审。
+    ("verify-loop", "小克", "自测 + Codex 验证 (合并)", step_verify_loop),
+    ("self-test-review", "Codex", "自测结果独立审查", step_review_selftest),
     ("c-unit-test", "小克", "C 单元测试 (Unity)", step_c_unit_test),
 
     # ── G7 SWE.5 Integration Testing ───────────────────────

@@ -60,7 +60,7 @@ BUILTIN_PROFILES = {
             "architecture", "arch-review",
             "development", "development-review",
             "internal-code-review", "claude-review", "test-planning",
-            "verify-loop",
+            "verify-loop", "self-test-review",
             "code-review", "final-report",
         ],
     },
@@ -69,7 +69,7 @@ BUILTIN_PROFILES = {
         "include_steps": None,
         "exclude_steps": [
             "super-analysis", "architecture", "arch-review",
-            "verify-loop", "final-report",
+            "verify-loop", "self-test-review", "final-report",
         ],
     },
     "testing": {
@@ -80,7 +80,7 @@ BUILTIN_PROFILES = {
             "architecture", "arch-review",
             "development", "development-review",
             "internal-code-review", "claude-review", "test-planning",
-            "verify-loop",
+            "verify-loop", "self-test-review",
             "code-review", "misra-review", "coverage-review",
             "test-qualification", "final-report",
         ],

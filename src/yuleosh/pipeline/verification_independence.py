@@ -45,6 +45,7 @@ CHANNEL_MAP: dict[str, tuple[str, str]] = {
     # 编译 / 执行器子进程
     "c-unit-test": ("toolchain", "compiler + ctest subprocess"),
     "test-c-unit": ("toolchain", "compiler + ctest subprocess"),
+    "verify-loop": ("toolchain", "self-test runner + codex CLI verification"),
     "integration-test": ("toolchain", "integration runner subprocess"),
     "qemu-run": ("toolchain", "qemu subprocess"),
     "c-coverage-gate": ("toolchain", "ctest + gcovr subprocess"),
@@ -54,11 +55,11 @@ CHANNEL_MAP: dict[str, tuple[str, str]] = {
     "claude-review": ("external-agent", "claude CLI (separate process)"),
     "codex-verify": ("external-agent", "codex CLI (separate process)"),
     # 同模型新上下文的自评审 —— 只能算 degraded
-    "verify-loop": ("llm-same-model",
-                    "self-test runner + LLM self-test review"),
     "prd-review": ("llm-same-model", "same model, new context"),
     "code-review": ("llm-same-model",
                     "LLM review + deterministic build checks"),
+    "self-test-review": ("llm-same-model",
+                         "same model, new context (independent role)"),
     "internal-review": ("llm-same-model", "same model, new context"),
     "arch-review": ("llm-same-model", "same model, new context"),
     "development-review": ("llm-same-model", "same model, new context"),

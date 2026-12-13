@@ -107,7 +107,7 @@ SWE.1 需求 ──▶ SWE.2 架构 ──▶ SWE.3 编码 ──▶ SWE.4 单�
 | 10 | `internal-code-review` | 小克 | 代码实现预审 | G3 | SWE.3 |
 | 11 | `claude-review` | Claude | 方案评审（外部 agent，先挑战 spec 假设）| G4 | SWE.3 |
 | 12 | `test-planning` | Claude | 测试规划（注入 claude-review blockers/suggestions）| G5 | SWE.3 |
-| 13 | `verify-loop` | 小克 | 自测循环（self-test → codex-verify → self-test-review 合并）| G6 | SWE.4 |
+| 13 | `verify-loop` + `self-test-review` | 小克 / Codex | 自测循环（self-test → codex-verify）与独立审查 | G6 | SWE.4 |
 | 14 | `c-unit-test` | 小克 | C 单元测试（Unity/Ceedling）| G6 | SWE.4 |
 | 15 | `code-review` | 小克 | 集成审查超集（code + 嵌入式 12 专项合并）| G7 | SWE.5 |
 | 16 | `misra-review` | 小马 | MISRA 合规审查（前置到单元测试后）| G7 | SWE.5 |

@@ -130,8 +130,9 @@ class TestResumeRestoresOnlyPriorArtifacts:
     def test_resume_from_step_11_excludes_later_artifacts(self, spec_file, osh_home):
         """from_step=11 时旧 session 的 codex-verify/self-test-review 等后续产物全部排除。
 
-        r22 适配: codex-verify/self-test-review 已合并进 verify-loop, 不再是独立
-        step key — 恢复逻辑对不在 PIPELINE_STEPS 的旧 key 一律跳过。
+        r22 适配: codex-verify 已并入 verify-loop（不在 PIPELINE_STEPS）；
+        2026-12-13: self-test-review 重新成为独立步骤，但序号 >= from_step，
+        恢复逻辑按步骤序号过滤，旧产物同样不得混入。
         """
         from yuleosh.pipeline.orchestrator import run_pipeline
 
@@ -144,13 +145,16 @@ class TestResumeRestoresOnlyPriorArtifacts:
         session = run_pipeline(str(spec_file), from_step=11, mock=True)
         artifacts = session.artifacts or {}
         assert "prd" in artifacts
-        # 旧 key（合并进 verify-loop 前独立步骤）不得恢复 — 不在 PIPELINE_STEPS
-        for stale_key in ("codex-verify", "self-test-review"):
-            assert stale_key not in artifacts, (
-                f"{stale_key} 已合并进 verify-loop, 旧 session 产物不得恢复"
-            )
+        old_root = Path(project_dir) / ".osh" / "sessions" / "prev-session"
+        # codex-verify 不在 PIPELINE_STEPS — 旧 key 完全不得出现
+        assert "codex-verify" not in artifacts
+        # self-test-review 本轮会重新生成（当前 session_dir），但旧路径不得混入
+        old_self_test_review = str(old_root / "self-test-review.md")
+        assert old_self_test_review not in artifacts.values(), (
+            "旧 session 的 self-test-review 不得混入新 session 证据链"
+        )
         # 旧 session 的 self-test 路径不得混入
-        old_self_test = str(Path(project_dir) / ".osh" / "sessions" / "prev-session" / "self-test.md")
+        old_self_test = str(old_root / "self-test.md")
         assert old_self_test not in artifacts.values(), (
             "旧 session 的 self-test 不得混入新 session 证据链"
         )

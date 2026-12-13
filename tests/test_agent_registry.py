@@ -112,17 +112,17 @@ class TestReviewRoleIndependence:
     def test_code_and_arch_reviews_are_role_independent(self):
         for key in ("arch-review", "development-review",
                     "internal-code-review", "code-review", "prd-review",
-                    "misra-review", "coverage-review", "sys-req-review"):
+                    "misra-review", "coverage-review", "sys-req-review",
+                    "self-test-review"):
             verdict = review_role_independence(key)
             assert verdict is not None, key
             assert verdict["role_independent"] is True, key
             assert verdict["reviewer_role"] not in verdict["producer_roles"], key
 
     def test_known_self_reviews_are_reported(self):
-        """合并步骤 verify-loop 与咨询性 claude-review 如实标记为自评审。"""
-        for key in ("verify-loop", "claude-review"):
-            verdict = review_role_independence(key)
-            assert verdict["role_independent"] is False, key
+        """咨询性 claude-review 仍是 Claude 自评审，如实标记。"""
+        verdict = review_role_independence("claude-review")
+        assert verdict["role_independent"] is False
 
     def test_non_review_step_has_no_verdict(self):
         assert review_role_independence("development") is None

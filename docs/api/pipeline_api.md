@@ -498,7 +498,7 @@
 | `_run_system_tests` | `(test_files: list[Path], project_dir: Path, timeout_s: int)` | Execute system-level test files and collect results. | `pipeline/step_handlers/test_qualification.py:428` |
 | `_build_qualification_report` | `(spec_path: str, project_dir: Path, scenarios: list[Scenario], coverage: dict, test_results: dict)` | Build the full qualification test report. | `pipeline/step_handlers/test_qualification.py:603` |
 | `step_test_qualification` | `(session: PipelineSession)` | Step: 小明 — 合格性测试 (SWE.6). | `pipeline/step_handlers/test_qualification.py:669` |
-| `step_verify_loop` | `(session: PipelineSession)` | Step: verify-loop — 自测 + Codex 外部验证 + 自测结果审查（合并）。 | `pipeline/step_handlers/verify_loop.py:39` |
+| `step_verify_loop` | `(session: PipelineSession)` | Step: verify-loop — 自测 + Codex 外部验证（合并）。 | `pipeline/step_handlers/verify_loop.py:41` |
 | `_synthesize_unity_test_cases` | `(test_source_files: list[Path])` | Synthesize test_case_results from C test source function names. | `pipeline/step_handlers/review_selftest/core.py:40` |
 | `_load_prev_selftest_review` | `(session_dir: str | Path)` | Load the previous selftest-review.json for trend comparison. | `pipeline/step_handlers/review_selftest/core.py:116` |
 | `_compute_selftest_regression` | `(current_review: dict, prev_review: dict | None)` | Compute regression analysis between current and previous build (R3-P0-5). | `pipeline/step_handlers/review_selftest/core.py:132` |

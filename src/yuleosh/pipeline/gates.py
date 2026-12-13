@@ -105,7 +105,7 @@ GATES: list[dict] = [
         "gate": "G6",
         "name": "SWE.4 单元验证 Gate",
         "step_keys": ["test-case-gen", "test-codegen", "verify-loop",
-                      "c-unit-test"],
+                      "self-test-review", "c-unit-test"],
     },
     {
         "gate": "G7",

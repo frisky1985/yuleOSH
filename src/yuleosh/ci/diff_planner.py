@@ -46,9 +46,10 @@ ENV_ENABLE = "OSH_DIFF_SKIP"
 
 # 跨切面步骤（G3）: 全局影响 / 无有意义文件 glob，强制保留
 # 与 gate_policy 的 block 集有重叠但语义不同 —— 这里是无 glob 硬编码保留。
-# 2026-08-19 (24 步重构): 旧 key (self-test/self-test-review/qemu-run/
-# c-coverage-gate/review-*) 已合并进 verify-loop/code-review/qemu-verify —
+# 2026-08-19 (24 步重构): 旧 key (self-test/qemu-run/c-coverage-gate/
+# review-*) 已合并进 verify-loop/code-review/qemu-verify —
 # 合并步骤跨切面，永不按 diff 裁剪。
+# 2026-12-13: self-test-review 拆为独立审查步骤，仍属跨切面。
 CROSS_CUTTING_STEPS = {
     "spec-check",
     "super-analysis",
@@ -62,6 +63,7 @@ CROSS_CUTTING_STEPS = {
     "claude-review",
     "test-planning",
     "verify-loop",
+    "self-test-review",
     "code-review",
     "integration-test",
     "misra-review",

@@ -80,8 +80,10 @@ class TestAgentRegistry:
         assert AGENT_ROLES["Claude"] == "architect"
 
     def test_step_agent_map_codex_verify(self):
-        # r22 重构: codex-verify 并入 verify-loop；Codex 角色仍注册可反查。
+        # r22: codex-verify 并入 verify-loop；2026-12-13: self-test-review 拆为
+        # 独立步骤并由 verifier(Codex) 承担。
         assert resolve_agent_for_step("verify-loop") == "小克"
+        assert resolve_agent_for_step("self-test-review") == "Codex"
         assert resolve_agent_role("Codex") == "verifier"
 
     def test_step_agent_map_claude_review(self):

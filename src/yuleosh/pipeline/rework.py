@@ -48,8 +48,8 @@ REVIEW_PRODUCERS: dict[str, tuple[str, ...]] = {
     "claude-review": ("architecture", "development"),
     "sys-req-review": ("sys-requirements", "sys-architecture"),
     "review-critical-safety": ("development",),
-    # 合并步骤：自测与自测审查同为 小克，属已知自评审（见 verify_loop 注释）
-    "verify-loop": ("test-codegen",),
+    # 自测结果审查由 verifier(Codex) 承担，被审查的是小克的测试产物
+    "self-test-review": ("verify-loop",),
 }
 
 

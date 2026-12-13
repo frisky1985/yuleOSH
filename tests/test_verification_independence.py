@@ -38,12 +38,19 @@ class TestChannelMapping:
         assert verdict["level"] == LEVEL_DEGRADED
         assert "independent review channel absent" in verdict["reason"]
 
-    def test_verify_loop_is_not_pure_deterministic(self):
-        """verify-loop 内含 LLM 自测审查，不得再记为 isolated。"""
+    def test_verify_loop_is_isolated_after_split(self):
+        """verify-loop 拆分后只含自测与 Codex 外部验证 → isolated。"""
         verdict = classify("verify-loop", "completed")
+        assert verdict["level"] == LEVEL_ISOLATED
+        assert verdict["channel"] == "toolchain"
+        assert "role_independent" not in verdict
+
+    def test_self_test_review_is_role_independent(self):
+        """自测审查已独立成步并归 verifier：通道 degraded，但角色独立。"""
+        verdict = classify("self-test-review", "completed")
         assert verdict["level"] == LEVEL_DEGRADED
-        assert verdict["channel"] == "llm-same-model"
-        assert verdict["role_independent"] is False
+        assert verdict["reviewer_role"] == "verifier"
+        assert verdict["role_independent"] is True
 
     def test_review_role_independence_recorded(self):
         """评审者角色与生产者角色不同 → role_independent=True。"""

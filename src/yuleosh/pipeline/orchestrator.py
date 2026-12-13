@@ -710,7 +710,7 @@ def run_pipeline(spec_path: str, name: Optional[str] = None, llm_client: Optiona
                 _step_order = {k: i + 1 for i, (k, *_rest) in enumerate(PIPELINE_STEPS)}
                 for _key, _path in (_prev_data.get("artifacts") or {}).items():
                     _step_no = _step_order.get(_key)
-                    # 旧 key（不在当前 PIPELINE_STEPS，如 codex-verify/self-test-review
+                    # 旧 key（不在当前 PIPELINE_STEPS，如 codex-verify）
                     # 已合并进 verify-loop）一律跳过 — r22 后无对应步骤，不得混入。
                     if _step_no is None:
                         log.info("Resume: skip stale artifact %s (no step in PIPELINE_STEPS)", _key)
