@@ -315,6 +315,17 @@ class PipelineSession:
             project_dir = str(Path(self.session_dir).resolve().parent.parent.parent)
         except (OSError, ValueError):
             project_dir = None
+        from yuleosh.pipeline.activity_results import build_activity_results
+
+        activity_results = [
+            result.to_dict()
+            for result in build_activity_results(
+                self.steps,
+                getattr(self, "verification_independence", {}),
+                self.artifacts,
+                diff_skip_decisions=getattr(self, "diff_skip_decisions", []),
+            )
+        ]
         return {
             "name": self.name,
             "run_id": self.run_id,
@@ -346,6 +357,8 @@ class PipelineSession:
             "verification_independence": getattr(
                 self, "verification_independence", {}
             ),
+            # Derived ASPICE activity view; execution facts remain in steps/ledger.
+            "activity_results": activity_results,
         }
 
 
