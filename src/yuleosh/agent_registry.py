@@ -109,6 +109,39 @@ def resolve_agent_role(agent_label: str | None) -> str | None:
     return AGENT_ROLES.get(agent_label)
 
 
+def review_role_independence(step_key: str | None) -> dict | None:
+    """评审步骤的角色独立性：评审者角色是否不同于被评审的生产者角色。
+
+    只解决「角色层面」的独立性；物理通道隔离（确定性/工具链/外部 CLI）
+    由 ``verification_independence`` 单独分级，不在此处替代。
+
+    Returns ``None`` when the step is not a registered review step.
+    """
+    if not step_key:
+        return None
+    from yuleosh.pipeline.rework import REVIEW_PRODUCERS
+
+    producers = REVIEW_PRODUCERS.get(step_key)
+    if producers is None:
+        return None
+
+    reviewer = resolve_agent_for_step(step_key)
+    reviewer_role = resolve_agent_role(reviewer)
+    producer_agents = [resolve_agent_for_step(k) for k in producers]
+    producer_roles = sorted({
+        role for role in (resolve_agent_role(a) for a in producer_agents) if role
+    })
+    return {
+        "reviewer": reviewer,
+        "reviewer_role": reviewer_role,
+        "producers": list(producers),
+        "producer_roles": producer_roles,
+        "role_independent": bool(
+            reviewer_role and reviewer_role not in producer_roles
+        ),
+    }
+
+
 # ── Per-role constraint loading ──────────────────────────────────────
 
 def _match_agent_label(stem: str) -> str | None:

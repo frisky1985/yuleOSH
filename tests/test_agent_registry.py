@@ -24,6 +24,7 @@ from yuleosh.agent_registry import (
     load_agent_constraints_by_role,
     resolve_agent_for_step,
     resolve_agent_role,
+    review_role_independence,
 )
 from yuleosh.pipeline.stages.llm import (
     _build_effective_system_prompt,
@@ -59,7 +60,9 @@ class TestStepAgentMap:
         assert STEP_AGENT_MAP["spec-check"] == "小明"
         assert STEP_AGENT_MAP["prd"] == "Hermes"
         assert STEP_AGENT_MAP["architecture"] == "Claude"
-        assert STEP_AGENT_MAP["arch-review"] == "小克"
+        # 2026-12-13 评审独立性：developer 不再承担 *-review，改由 verifier（Codex）
+        assert STEP_AGENT_MAP["arch-review"] == "Codex"
+        assert STEP_AGENT_MAP["sys-req-review"] == "Codex"
         assert STEP_AGENT_MAP["misra-review"] == "小马"
         assert STEP_AGENT_MAP["qemu-verify"] == "小克"  # r22: qemu-run → qemu-verify (QEMU 仿真 + 覆盖率门禁合并)
         assert STEP_AGENT_MAP["merge-gate"] == "小仓"
@@ -73,7 +76,7 @@ class TestStepAgentMap:
 
     def test_resolve_agent_for_step_known(self):
         assert resolve_agent_for_step("spec-check") == "小明"
-        assert resolve_agent_for_step("arch-review") == "小克"
+        assert resolve_agent_for_step("arch-review") == "Codex"
 
     def test_resolve_agent_for_step_unknown(self):
         assert resolve_agent_for_step("no-such-step") is None
@@ -89,6 +92,41 @@ class TestStepAgentMap:
     def test_resolve_agent_role_unknown(self):
         assert resolve_agent_role("不存在") is None
         assert resolve_agent_role(None) is None
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 评审角色独立性（developer 不得评审自己生产的内容）
+# ═══════════════════════════════════════════════════════════════════
+
+class TestReviewRoleIndependence:
+    def test_no_developer_owned_review_steps(self):
+        """小克（developer）名下不再有任何 *-review 步骤。"""
+        from yuleosh.pipeline.step_handlers import PIPELINE_STEPS
+
+        offenders = [
+            key for key, agent, _, _ in PIPELINE_STEPS
+            if agent == "小克" and key.endswith("-review")
+        ]
+        assert offenders == []
+
+    def test_code_and_arch_reviews_are_role_independent(self):
+        for key in ("arch-review", "development-review",
+                    "internal-code-review", "code-review", "prd-review",
+                    "misra-review", "coverage-review", "sys-req-review"):
+            verdict = review_role_independence(key)
+            assert verdict is not None, key
+            assert verdict["role_independent"] is True, key
+            assert verdict["reviewer_role"] not in verdict["producer_roles"], key
+
+    def test_known_self_reviews_are_reported(self):
+        """合并步骤 verify-loop 与咨询性 claude-review 如实标记为自评审。"""
+        for key in ("verify-loop", "claude-review"):
+            verdict = review_role_independence(key)
+            assert verdict["role_independent"] is False, key
+
+    def test_non_review_step_has_no_verdict(self):
+        assert review_role_independence("development") is None
+        assert review_role_independence("") is None
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -169,9 +207,9 @@ def _role_session(step_key, by_role, baseline="SHARED-BASELINE"):
 
 class TestRoleIsolationPrompt:
     def test_xiaoke_step_only_gets_developer_constraints(self):
-        """小克步骤（arch-review）只含 developer 约束 + 基线，不含小明/pm。"""
+        """小克步骤（test-codegen）只含 developer 约束 + 基线，不含小明/pm。"""
         session = _role_session(
-            "arch-review",
+            "test-codegen",
             {"pm": "PM-RULES", "developer": "DEV-RULES"},
         )
         result = _build_effective_system_prompt(session, "You are a reviewer.")
@@ -274,7 +312,7 @@ class TestCallLlmRoleIsolation:
         session.mock_mode = True  # 跳过知识注入，保持确定性
         session.agent_constraints_by_role = {"pm": "PM-RULES", "developer": "DEV-RULES"}
         session.agent_shared_baseline = "SHARED-BASELINE"
-        session.pipeline_knowledge_step_key = "arch-review"  # 小克 -> developer
+        session.pipeline_knowledge_step_key = "test-codegen"  # 小克 -> developer
 
         _call_llm(session, "Be a reviewer.", "Review the code.")
 

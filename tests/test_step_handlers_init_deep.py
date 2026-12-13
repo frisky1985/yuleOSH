@@ -140,8 +140,9 @@ class TestPipelineStepsStructure:
         from yuleosh.pipeline.step_handlers import PIPELINE_STEPS
         agents = {e[1] for e in PIPELINE_STEPS}
         # r22 重构: codex-verify 并入 verify-loop(小克)、qemu-run 并入 qemu-verify(小克)、
-        # merge-gate 归小仓(CM)；Codex/QEMU 仍注册在 AGENT_ROLES 供子 handler 使用。
-        assert agents == {"小明", "Claude", "Hermes", "小克", "小马", "小仓"}
+        # merge-gate 归小仓(CM)。2026-12-13 评审独立性: developer 名下的 *-review
+        # 改由 verifier(Codex) 承担，因此 Codex 重新出现在执行步骤中。
+        assert agents == {"小明", "Claude", "Hermes", "小克", "小马", "小仓", "Codex"}
 
     def test_internal_review_is_unresolved_fn(self):
         """step_internal_review and step_claude_test are plain functions."""

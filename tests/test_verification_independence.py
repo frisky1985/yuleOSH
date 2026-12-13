@@ -38,6 +38,27 @@ class TestChannelMapping:
         assert verdict["level"] == LEVEL_DEGRADED
         assert "independent review channel absent" in verdict["reason"]
 
+    def test_verify_loop_is_not_pure_deterministic(self):
+        """verify-loop 内含 LLM 自测审查，不得再记为 isolated。"""
+        verdict = classify("verify-loop", "completed")
+        assert verdict["level"] == LEVEL_DEGRADED
+        assert verdict["channel"] == "llm-same-model"
+        assert verdict["role_independent"] is False
+
+    def test_review_role_independence_recorded(self):
+        """评审者角色与生产者角色不同 → role_independent=True。"""
+        for key in ("arch-review", "development-review",
+                    "internal-code-review", "code-review"):
+            verdict = classify(key, "completed")
+            assert verdict["role_independent"] is True, key
+            assert verdict["reviewer_role"] == "verifier", key
+
+    def test_external_channel_self_review_is_still_flagged(self):
+        """claude-review 通道隔离，但 Claude 评审 Claude → 角色自评审。"""
+        verdict = classify("claude-review", "completed")
+        assert verdict["level"] == LEVEL_ISOLATED
+        assert verdict["role_independent"] is False
+
 
 class TestClassifyOutcomes:
     def test_skipped_step_is_none(self):

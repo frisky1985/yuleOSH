@@ -294,7 +294,7 @@ qemu_run = QemuTestHandler()
 #
 # 编排层 22 Gate 视图见 yuleosh.pipeline.gates.GATES（对外稳定契约）。
 # ═══════════════════════════════════════════════════════════════
-PIPELINE_STEPS = [
+_STEP_ROWS = [
     # ── G0 系统层 (SYS.1~SYS.5, V 模型左半) — M1 / Phase A ──
     # 确定性生成 + 确定性评审（非 LLM 判绿）；产物 docs/system-*.md 与
     # aspice_sys_v3.1.yaml evidence 路径对齐。sys-req-review 为确定性门禁。
@@ -481,6 +481,26 @@ PIPELINE_STEPS = [
     ("spl2-release", "小仓", "产品发布清单 (SPL.2)", step_spl2_release),
     ("spl2-review", "小克", "发布评审 (确定性门禁)", step_review_spl2),
     ("final-report", "小明", "最终报告", step_final_report),
+]
+
+# ── 评审独立性：developer 不得承担评审 ───────────────────────────────
+# 2026-12-13：修复「小克（developer）既生产又评审」的角色冲突。小克 名下的
+# ``*-review`` 步骤统一改由 verifier（Codex）承担。这里只改**角色归属**，
+# 不改执行通道：确定性解析 / 工具链子进程 / LLM 自评审仍由
+# ``verification_independence.CHANNEL_MAP`` 如实分级，两者不互相替代。
+_REVIEWER_AGENT = "Codex"
+_DEVELOPER_AGENT = "小克"
+
+PIPELINE_STEPS = [
+    (
+        key,
+        _REVIEWER_AGENT
+        if agent == _DEVELOPER_AGENT and key.endswith("-review")
+        else agent,
+        name,
+        handler,
+    )
+    for key, agent, name, handler in _STEP_ROWS
 ]
 
 

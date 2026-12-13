@@ -35,7 +35,7 @@ def session(tmp_path, monkeypatch):
     spec = tmp_path / "spec.md"
     spec.write_text("# Spec\n")
     s = PipelineSession("gateway-test", str(spec))
-    s.pipeline_knowledge_step_key = "arch-review"  # 小克 → developer
+    s.pipeline_knowledge_step_key = "arch-review"  # Codex → verifier（评审独立）
     s.agent_shared_baseline = "共享安全基线"
     return s
 
@@ -74,11 +74,11 @@ class TestCallStepLlm:
 
     @patch("yuleosh.pipeline.llm_gateway.LLMClient.call_sync")
     def test_task_type_resolved_from_step_role(self, mock_call_sync, session):
-        """arch-review 步骤 → 小克 → developer 角色 → task_type='developer'."""
+        """arch-review 步骤 → Codex → verifier 角色 → task_type='verifier'."""
         mock_call_sync.return_value = _fake_call_sync_return()
         call_step_llm(session, "sys", "usr")
         _, kwargs = mock_call_sync.call_args
-        assert kwargs["task_type"] == "developer"
+        assert kwargs["task_type"] == "verifier"
 
     @patch("yuleosh.pipeline.llm_gateway.LLMClient.call_sync")
     def test_task_type_explicit_override(self, mock_call_sync, session):
@@ -172,7 +172,7 @@ class TestRoleScopedConstraints:
     @patch("yuleosh.pipeline.llm_gateway.LLMClient.call_sync")
     def test_only_current_role_constraints_injected(self, mock_call_sync, session):
         session.agent_constraints_by_role = {
-            "developer": "小克专属：必须写单元测试",
+            "verifier": "Codex专属：只做独立验证，不改实现",
             "pm": "小明专属：必须写 PRD",
             "qa": "小马专属：必须跑回归",
         }
@@ -180,8 +180,8 @@ class TestRoleScopedConstraints:
         call_step_llm(session, "sys", "usr")
         _, kwargs = mock_call_sync.call_args
         sys_prompt = kwargs["system_prompt"]
-        # 当前步骤 arch-review → 小克 → developer：只注入小克约束 + 共享基线
-        assert "小克专属：必须写单元测试" in sys_prompt
+        # 当前步骤 arch-review → Codex → verifier：只注入 verifier 约束 + 共享基线
+        assert "Codex专属：只做独立验证，不改实现" in sys_prompt
         assert "共享安全基线" in sys_prompt
         assert "小明专属" not in sys_prompt
         assert "小马专属" not in sys_prompt

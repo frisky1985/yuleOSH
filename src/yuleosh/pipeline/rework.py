@@ -37,6 +37,22 @@ REWORK_ROUTES: dict[str, str | tuple[str, ...]] = {
     "internal-code-review": ("development", "codegen-deploy"),
 }
 
+#: 评审步骤 → 被评审的生产者（用于角色独立性审计，不触发返工）。
+#: 与 ``REWORK_ROUTES`` 分开：返工需要可执行的重跑链，独立性审计只需要
+#: 声明「谁产出、谁评审」。
+REVIEW_PRODUCERS: dict[str, tuple[str, ...]] = {
+    **{k: (v,) if isinstance(v, str) else tuple(v)
+       for k, v in REWORK_ROUTES.items()},
+    "code-review": ("development", "codegen-deploy"),
+    "coverage-review": ("verify-loop",),
+    "claude-review": ("architecture", "development"),
+    "sys-req-review": ("sys-requirements", "sys-architecture"),
+    "review-critical-safety": ("development",),
+    # 合并步骤：自测与自测审查同为 小克，属已知自评审（见 verify_loop 注释）
+    "verify-loop": ("test-codegen",),
+}
+
+
 #: 单个评审最多返工轮数（超过则升级人工）
 MAX_REWORK_ROUNDS = 2
 

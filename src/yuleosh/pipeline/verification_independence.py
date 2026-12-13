@@ -28,6 +28,8 @@ import logging
 import re
 from pathlib import Path
 
+from yuleosh.agent_registry import review_role_independence
+
 log = logging.getLogger("pipeline.verification_independence")
 
 LEVEL_ISOLATED = "isolated"
@@ -39,7 +41,6 @@ LEVEL_NONE = "none"
 CHANNEL_MAP: dict[str, tuple[str, str]] = {
     # 确定性解析 / 纯计算
     "test-case-gen": ("deterministic", "spec-only deterministic parser"),
-    "verify-loop": ("deterministic", "test runner loop (no LLM)"),
     "traceability": ("deterministic", "artifact traceability scan"),
     # 编译 / 执行器子进程
     "c-unit-test": ("toolchain", "compiler + ctest subprocess"),
@@ -53,7 +54,11 @@ CHANNEL_MAP: dict[str, tuple[str, str]] = {
     "claude-review": ("external-agent", "claude CLI (separate process)"),
     "codex-verify": ("external-agent", "codex CLI (separate process)"),
     # 同模型新上下文的自评审 —— 只能算 degraded
+    "verify-loop": ("llm-same-model",
+                    "self-test runner + LLM self-test review"),
     "prd-review": ("llm-same-model", "same model, new context"),
+    "code-review": ("llm-same-model",
+                    "LLM review + deterministic build checks"),
     "internal-review": ("llm-same-model", "same model, new context"),
     "arch-review": ("llm-same-model", "same model, new context"),
     "development-review": ("llm-same-model", "same model, new context"),
@@ -115,6 +120,17 @@ def classify(step_key: str, step_status: str = "completed",
         "step_status": step_status,
     }
 
+    # 角色独立性是通道独立性的补充维度：两者都通过才算真正独立。
+    # 尚未登记生产者映射的步骤不臆造结论（字段缺省）。
+    role = review_role_independence(step_key)
+    if role is not None:
+        detail.update({
+            "reviewer": role["reviewer"],
+            "reviewer_role": role["reviewer_role"],
+            "producer_roles": role["producer_roles"],
+            "role_independent": role["role_independent"],
+        })
+
     if step_status in ("failed", "skipped", "blocked"):
         return {**detail, "level": LEVEL_NONE,
                 "reason": reason or f"step {step_status}"}
@@ -163,6 +179,10 @@ def summarize(session) -> dict:
                            if v.get("level") == LEVEL_DEGRADED),
         "not_verified": sorted(k for k, v in ledger.items()
                                if v.get("level") == LEVEL_NONE),
+        # 评审者与被评审生产者同角色 —— 与通道等级互为补充的审计事实。
+        "role_self_reviews": sorted(
+            k for k, v in ledger.items() if v.get("role_independent") is False
+        ),
     }
 
 
