@@ -3,14 +3,15 @@
 // 多智能体协同工作空间路由页（b1）：/desktop/workspace/?projectId=xxx
 // 用 query 传 projectId（桌面 project 是字符串 uuid，且 output:export 不支持
 // 未在 generateStaticParams 列出的动态路径段）。整页 CSR，包在 Suspense 里。
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, LayoutGrid, Activity } from "lucide-react";
 
 import { useWorkspace } from "@/lib/use-workspace";
 import { useWorkspaceMemory } from "@/lib/use-workspace-memory";
 import { WorkspaceKanban } from "@/components/workspace/workspace-kanban";
+import { CollabTimeline } from "@/components/workspace/collab-timeline";
 import { WorkspaceOverview } from "@/components/workspace/workspace-overview";
 import { ProjectManager } from "@/components/workspace/project-manager";
 import { MemoryPanel } from "@/components/workspace/memory-panel";
@@ -22,6 +23,8 @@ function WorkspaceContent() {
   const ws = useWorkspace(projectId);
   const memory = useWorkspaceMemory(ws.state.workspace?.id, ws.state.activeProjectId);
   const { state, selectProject, addProject, removeProject } = ws;
+  // 双视图共用同一 useWorkspace 实例（ADR-003 P0）：默认看板不变。
+  const [view, setView] = useState<"kanban" | "timeline">("kanban");
 
   return (
     <div className="flex flex-col gap-4">
@@ -30,8 +33,36 @@ function WorkspaceContent() {
         activeProjectId={state.activeProjectId}
         onSelect={(pid) => void selectProject(pid)}
       />
+      <div className="flex items-center gap-1 self-start rounded-md border border-[#1e293b] bg-[#0a0e17]/80 p-1">
+        <button
+          type="button"
+          data-testid="view-kanban"
+          aria-pressed={view === "kanban"}
+          onClick={() => setView("kanban")}
+          className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs ${
+            view === "kanban" ? "bg-[#722ed1] text-white" : "text-[#94a3b8] hover:text-white"
+          }`}
+        >
+          <LayoutGrid className="h-3.5 w-3.5" /> 看板
+        </button>
+        <button
+          type="button"
+          data-testid="view-timeline"
+          aria-pressed={view === "timeline"}
+          onClick={() => setView("timeline")}
+          className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs ${
+            view === "timeline" ? "bg-[#722ed1] text-white" : "text-[#94a3b8] hover:text-white"
+          }`}
+        >
+          <Activity className="h-3.5 w-3.5" /> 时间线
+        </button>
+      </div>
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-        <WorkspaceKanban projectId={projectId} workspaceApi={ws} />
+        {view === "kanban" ? (
+          <WorkspaceKanban projectId={projectId} workspaceApi={ws} />
+        ) : (
+          <CollabTimeline state={state} />
+        )}
         <ProjectManager
           projects={state.projects}
           activeProjectId={state.activeProjectId}
