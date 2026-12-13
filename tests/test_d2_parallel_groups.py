@@ -63,6 +63,45 @@ def _ok_handler(output_path):
     return _handler
 
 
+def _write_valid_test_plan(output_path, requirements=("REQ-001",)):
+    """Write a Markdown test plan that passes ``verify_test_plan``.
+
+    P1 fail-closed: a bare test-planning artifact no longer turns the step
+    green — the internal ``test-planning.verify`` checker must pass.  d2 tests
+    that drive the pipeline through test-planning use this so the step goes
+    green without weakening any assertion."""
+    header = (
+        "| Requirement ID | Test Case ID | Level | Status | Preconditions | "
+        "Expected Result | Acceptance Criteria |"
+    )
+    sep = "|---|---|---|---|---|---|---|"
+    rows = []
+    for rid in requirements:
+        rows.append(
+            f"| {rid} | TC-{rid}-1 | Unit | passed | "
+            f"system powered on | behavior executes | requirement satisfied |"
+        )
+    if not rows:
+        rows.append(
+            "| N/A | TC-SUP-001 | Unit | passed | "
+            "test harness available | supplementary check runs | harness responds |"
+        )
+    table = "\n".join([header, sep] + rows)
+    Path(output_path).write_text(
+        "# Test Plan\n\n"
+        "## Test Strategy\n"
+        "Allocation across Unit, Integration, and E2E levels with mock harness.\n\n"
+        "## Traceability Matrix\n\n"
+        f"{table}\n\n"
+        "## Coverage Targets\n"
+        "- Unit: 80%\n- Integration: 100%\n- E2E: 100%\n\n"
+        "## Test Environment\n"
+        "Host toolchain and QEMU mock.\n",
+        encoding="utf-8",
+    )
+    return str(output_path)
+
+
 def _run(spec_path, *, name="d2-test", steps=None, from_step=0,
          mock_mode=False):
     if steps is None:
@@ -245,7 +284,10 @@ def test_serial_steps_not_in_group_run_individually(osh_home, tmp_path):
         def _h(session):
             order.append(tag)
             p = tmp_path / f"{tag}.md"
-            p.write_text(f"# {tag}", encoding="utf-8")
+            if tag == "tp":
+                _write_valid_test_plan(p)
+            else:
+                p.write_text(f"# {tag}", encoding="utf-8")
             return str(p)
 
         return _h
@@ -276,7 +318,10 @@ def test_parallel_group_from_step_skip(osh_home, tmp_path):
         def _h(session):
             called.append(tag)
             p = tmp_path / f"{tag}.md"
-            p.write_text(f"# {tag}", encoding="utf-8")
+            if tag == "tp":
+                _write_valid_test_plan(p)
+            else:
+                p.write_text(f"# {tag}", encoding="utf-8")
             return str(p)
 
         return _h

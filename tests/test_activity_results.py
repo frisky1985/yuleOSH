@@ -231,8 +231,132 @@ def test_session_serializes_derived_results_without_mutating_execution_facts(tmp
     generation = next(item for item in results if item["step_key"] == GENERATION_KEY)
     verification = next(item for item in results if item["step_key"] == VERIFICATION_KEY)
 
-    assert len(results) == 104
+    assert len(results) == 106
     assert generation["status"] == "passed"
     assert verification["status"] == "passed"
     assert "generation_status" not in session.steps[0]
     assert "verification_status" not in session.steps[0]
+
+
+# ---------------------------------------------------------------------------
+# P1: internal deterministic verifier sub-activities (test-planning.verify,
+# final-report.verify) share their parent's step_key.  Their ledger is keyed
+# by activity_id (not step_key) and the gate must take the worst status across
+# all logical activities of the same physical step.
+# ---------------------------------------------------------------------------
+
+INTERNAL_PAIR = tuple(
+    activity
+    for activity in build_coverage_matrix()
+    if activity.step_key == "test-planning"
+)
+
+
+def _internal_step(status="completed", output_path=None, cached=False):
+    return _step(
+        "test-planning", status=status, output_path=output_path, cached=cached
+    )
+
+
+def test_internal_verifier_passes_when_child_ledger_keyed_by_activity_id(tmp_path):
+    plan_path = _evidence(tmp_path, "test-plan.md")  # non-JSON: verdict blank
+    verify_path = _evidence(tmp_path, "test-planning-verification.json")
+    steps = [_internal_step(output_path=str(plan_path))]
+    ledger = {
+        "test-planning.verify": {
+            "level": "isolated",
+            "channel": "deterministic",
+            "step_status": "completed",
+            "evidence": verify_path,
+            "verifier": "test-planning.verify-checker",
+            "input_digest": "sha256:deadbeef",
+            "checker_version": "p1-v1",
+        }
+    }
+
+    results = build_activity_results(steps, ledger, activities=INTERNAL_PAIR)
+    by_id = {r.activity_id: r for r in results}
+    parent = by_id["test-planning"]
+    child = by_id["test-planning.verify"]
+
+    assert parent.generation_status == "completed"
+    assert parent.verification_status == "passed"
+    assert parent.status == "passed"
+    assert parent.verifier == "test-planning.verify-checker"
+    assert child.verification_status == "passed"
+    assert child.status == "passed"
+    assert child.input_digest == "sha256:deadbeef"
+    assert child.checker_version == "p1-v1"
+
+
+def test_internal_verifier_failure_fails_parent_and_gate(tmp_path):
+    plan_path = tmp_path / "test-plan.md"
+    plan_path.write_text("# plan", encoding="utf-8")
+    verify_path = _evidence(tmp_path, "test-planning-verification.json")
+    steps = [_internal_step(output_path=str(plan_path))]
+    ledger = {
+        "test-planning.verify": {
+            "level": "none",
+            "channel": "deterministic",
+            "step_status": "failed",
+            "reason": "traceability matrix missing required columns",
+            "evidence": verify_path,
+        }
+    }
+
+    results = build_activity_results(steps, ledger, activities=INTERNAL_PAIR)
+    by_id = {r.activity_id: r for r in results}
+
+    assert by_id["test-planning.verify"].status == "failed"
+    assert by_id["test-planning"].status == "failed"
+    gate = aggregate_activity_gate_status(results, activities=INTERNAL_PAIR)
+    assert any(s == "failed" for s in gate.values())
+
+
+def test_internal_verifier_without_ledger_is_unverified_not_green(tmp_path):
+    plan_path = _evidence(tmp_path, "test-plan.md")
+    steps = [_internal_step(output_path=str(plan_path))]
+
+    results = build_activity_results(steps, {}, activities=INTERNAL_PAIR)
+    by_id = {r.activity_id: r for r in results}
+
+    assert by_id["test-planning.verify"].verification_status == "unverified"
+    assert by_id["test-planning"].status != "passed"
+    gate = aggregate_activity_gate_status(results, activities=INTERNAL_PAIR)
+    assert "passed" not in gate.values()
+
+
+def test_passed_child_cannot_green_gate_when_parent_result_is_missing(tmp_path):
+    # Simulate the parent generation activity having no result row (e.g. its
+    # evidence was never produced) while the child verifier passed.  The gate
+    # must take the worst status, not let the child overwrite the missing row.
+    plan_path = _evidence(tmp_path, "test-plan.md")
+    verify_path = _evidence(tmp_path, "test-planning-verification.json")
+    steps = [_internal_step(output_path=str(plan_path))]
+    ledger = {
+        "test-planning.verify": {
+            "level": "isolated",
+            "channel": "deterministic",
+            "step_status": "completed",
+            "evidence": verify_path,
+        }
+    }
+    full = build_activity_results(steps, ledger, activities=INTERNAL_PAIR)
+    child_only = [r for r in full if r.activity_id == "test-planning.verify"]
+
+    gate = aggregate_activity_gate_status(child_only, activities=INTERNAL_PAIR)
+    assert "passed" not in gate.values()
+
+
+def test_cached_generation_without_fresh_internal_verdict_is_not_green(tmp_path):
+    # Parent artifact is cached (reused) but there is no fresh child
+    # verification record for this run → must not report green.
+    plan_path = _evidence(tmp_path, "test-plan.md")
+    steps = [_internal_step(output_path=str(plan_path), cached=True)]
+
+    results = build_activity_results(steps, {}, activities=INTERNAL_PAIR)
+    parent = next(r for r in results if r.activity_id == "test-planning")
+    assert parent.cached is True
+    assert parent.status != "passed"
+    gate = aggregate_activity_gate_status(results, activities=INTERNAL_PAIR)
+    assert "passed" not in gate.values()

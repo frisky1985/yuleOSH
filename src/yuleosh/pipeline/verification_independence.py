@@ -66,6 +66,10 @@ CHANNEL_MAP: dict[str, tuple[str, str]] = {
     "fault-injection": ("toolchain", "fault injection runner"),
     "merge-gate": ("deterministic", "configuration and merge checks"),
     "test-qualification": ("mixed", "qualification test and scenario checks"),
+    # P1: internal deterministic verifier sub-activities (ledger keyed by
+    # activity_id, not step_key).
+    "test-planning.verify": ("deterministic", "internal test-plan structure checker"),
+    "final-report.verify": ("deterministic", "internal final-report facts checker"),
 }
 
 DETERMINISTIC_REVIEW_STEPS = frozenset({
@@ -160,8 +164,15 @@ def classify(step_key: str, step_status: str = "completed",
 
 
 def record(session, step_key: str, step_status: str = "completed",
-           artifact_path=None, reason: str = "") -> dict | None:
-    """分级并写入 ``session.verification_independence``。"""
+           artifact_path=None, reason: str = "", verifier: str | None = None,
+           checker_version: str | None = None,
+           input_digest: str | None = None) -> dict | None:
+    """分级并写入 ``session.verification_independence``。
+
+    P1: ``verifier`` / ``checker_version`` / ``input_digest`` let internal
+    deterministic sub-activities record the checker identity and the digest of
+    the artifact they verified, so the result model can surface them.
+    """
     artifact = _read_artifact(artifact_path)
     verdict = classify(step_key, step_status, artifact, reason)
     if verdict is None:
@@ -175,6 +186,12 @@ def record(session, step_key: str, step_status: str = "completed",
             return verdict
     if artifact_path:
         verdict["evidence"] = str(artifact_path)
+    if verifier is not None:
+        verdict["verifier"] = verifier
+    if checker_version is not None:
+        verdict["checker_version"] = checker_version
+    if input_digest is not None:
+        verdict["input_digest"] = input_digest
     ledger[step_key] = verdict
     return verdict
 
