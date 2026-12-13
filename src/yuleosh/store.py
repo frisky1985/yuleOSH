@@ -125,7 +125,7 @@ class Store(AbstractStore):
             del self._local.conn
 
     # Current migration version — bump to trigger new table creation
-    _MIGRATION_VERSION = 15  # v0.15: projects 加 org_id 并按 org_projects.name 回填
+    _MIGRATION_VERSION = 16  # v0.16: collab_messages（ADR-003 P1 协作问答审计）
 
     def _migrate(self):
         # Create or update meta table for tracking migration version
@@ -389,6 +389,8 @@ class Store(AbstractStore):
             self._run_migration_v14()
         if version < 15:
             self._run_migration_v15()
+        if version < 16:
+            self._run_migration_v16()
 
         # reviews.task_name 是 save_review 的冲突键（INSERT OR REPLACE），必须
         # 有唯一索引；历史库缺这条索引会让"替换"退化成"追加"。若已有重复行，
@@ -606,10 +608,38 @@ class Store(AbstractStore):
         )
         self.conn.commit()
 
+    def _run_migration_v16(self):
+        """Migration v16: ``collab_messages``（ADR-003 P1 协作问答审计表）。
+
+        只存"结构化意图 + 带引用的回答"，不存自由闲聊：``kind`` 是受控枚举
+        （question/answer/interrupt/reject/approve/conflict），``text`` 必须由
+        事件/工件字段确定性生成。P0 的时间线不需要本表（可由 run 快照重放），
+        所以这里只是新增，不改动既有表。CREATE IF NOT EXISTS 保证幂等。
+        """
+        self.conn.executescript("""
+            CREATE TABLE IF NOT EXISTS collab_messages (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                workspace_id  INTEGER NOT NULL,
+                project_id    TEXT,
+                run_id        TEXT,
+                seq           INTEGER NOT NULL,
+                actor         TEXT NOT NULL,
+                role          TEXT,
+                kind          TEXT NOT NULL,
+                status        TEXT,
+                artifact_ref  TEXT,
+                evidence_id   TEXT,
+                text          TEXT NOT NULL,
+                created_at    TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_collab_ws_run
+                ON collab_messages (workspace_id, run_id, seq);
+        """)
+        self.conn.commit()
+
     # ------------------------------------------------------------------
     # Usage Statistics
     # ------------------------------------------------------------------
-
     def record_activity(self, project_name: str):
         """Increment pipeline_run_count and update last_active_at for a project."""
         now = datetime.now().isoformat()
@@ -1008,6 +1038,56 @@ class Store(AbstractStore):
             (status, datetime.now().isoformat(), workspace_id),
         )
         self.conn.commit()
+
+    # ── collab_messages（ADR-003 P1）─────────────────────────────────
+
+    def add_collab_message(self, workspace_id: int, kind: str, text: str,
+                           actor: str, role: str | None = None,
+                           run_id: str | None = None, project_id: str | None = None,
+                           status: str | None = None, artifact_ref: str | None = None,
+                           evidence_id: str | None = None) -> dict:
+        """追加一条协作消息；``seq`` 按 (workspace, run) 单调递增。"""
+        row = self.conn.execute(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM collab_messages "
+            "WHERE workspace_id = ? AND run_id IS ?",
+            (workspace_id, run_id),
+        ).fetchone()
+        seq = int(row[0]) if row else 1
+        now = datetime.now().isoformat()
+        cur = self.conn.execute(
+            "INSERT INTO collab_messages (workspace_id, project_id, run_id, seq, actor,"
+            " role, kind, status, artifact_ref, evidence_id, text, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (workspace_id, project_id, run_id, seq, actor, role, kind, status,
+             artifact_ref, evidence_id, text, now),
+        )
+        self.conn.commit()
+        return self.get_collab_message(cur.lastrowid)
+
+    def get_collab_message(self, message_id: int) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM collab_messages WHERE id = ?", (int(message_id),)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def list_collab_messages(self, workspace_id: int, run_id: str | None = None,
+                             project_id: str | None = None, kind: str | None = None,
+                             limit: int = 200) -> list[dict]:
+        sql = "SELECT * FROM collab_messages WHERE workspace_id = ?"
+        args: list = [workspace_id]
+        if run_id is not None:
+            sql += " AND run_id IS ?"
+            args.append(run_id)
+        if project_id is not None:
+            sql += " AND project_id = ?"
+            args.append(str(project_id))
+        if kind is not None:
+            sql += " AND kind = ?"
+            args.append(kind)
+        sql += " ORDER BY seq ASC, id ASC LIMIT ?"
+        args.append(int(limit))
+        rows = self.conn.execute(sql, args).fetchall()
+        return [dict(r) for r in rows]
 
     def get_latest_pipeline_run_for_project(self, project_id: str | int) -> dict | None:
         """取该 project 最新一次 run（project_id IS NULL 的历史 run 不命中）。"""

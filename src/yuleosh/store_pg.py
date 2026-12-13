@@ -85,7 +85,7 @@ class PostgresStore(AbstractStore):
     # Schema & Migration
     # ------------------------------------------------------------------
 
-    _MIGRATION_VERSION = 15  # v0.15: projects 加 org_id 并按 org_projects.name 回填；PG 幂等建表 + 版本门控回填
+    _MIGRATION_VERSION = 16  # v0.16: collab_messages（ADR-003 P1 协作问答审计）
 
     def _ensure_schema(self):
         """Create all tables if they don't exist."""
@@ -274,6 +274,25 @@ class PostgresStore(AbstractStore):
                 ALTER TABLE evidence ADD COLUMN IF NOT EXISTS org_id INTEGER;
                 -- v15: projects 租户归属（可空，历史/CLI 写入为 NULL，视为非 demo）
                 ALTER TABLE projects ADD COLUMN IF NOT EXISTS org_id INTEGER;
+
+                -- v16: 协作问答审计（ADR-003 P1）；与 SQLite 迁移 v16 等价
+                CREATE TABLE IF NOT EXISTS collab_messages (
+                    id            SERIAL PRIMARY KEY,
+                    workspace_id  INTEGER NOT NULL,
+                    project_id    TEXT,
+                    run_id        TEXT,
+                    seq           INTEGER NOT NULL,
+                    actor         TEXT NOT NULL,
+                    role          TEXT,
+                    kind          TEXT NOT NULL,
+                    status        TEXT,
+                    artifact_ref  TEXT,
+                    evidence_id   TEXT,
+                    text          TEXT NOT NULL,
+                    created_at    TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_collab_ws_run
+                    ON collab_messages (workspace_id, run_id, seq);
             """)
             # reviews.task_name 是 save_review 的 ON CONFLICT 目标，必须有唯一
             # 索引，否则 PG 直接报 42P10（no unique or exclusion constraint
@@ -1220,6 +1239,55 @@ class PostgresStore(AbstractStore):
                 (status, now, workspace_id),
             )
         self.conn.commit()
+
+    # ── collab_messages（ADR-003 P1）─────────────────────────────────
+
+    def add_collab_message(self, workspace_id: int, kind: str, text: str,
+                           actor: str, role: str | None = None,
+                           run_id: str | None = None, project_id: str | None = None,
+                           status: str | None = None, artifact_ref: str | None = None,
+                           evidence_id: str | None = None) -> dict:
+        """追加一条协作消息；``seq`` 按 (workspace, run) 单调递增（与 SQLite 对齐）。"""
+        now = datetime.now().isoformat()
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO collab_messages (workspace_id, project_id, run_id, seq, actor,"
+                " role, kind, status, artifact_ref, evidence_id, text, created_at)"
+                " VALUES (%s, %s, %s, (SELECT COALESCE(MAX(seq), 0) + 1 FROM collab_messages"
+                " WHERE workspace_id = %s AND run_id IS NOT DISTINCT FROM %s),"
+                " %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (workspace_id, project_id, run_id, workspace_id, run_id, actor, role,
+                 kind, status, artifact_ref, evidence_id, text, now),
+            )
+            message_id = cur.fetchone()[0]
+        self.conn.commit()
+        return self.get_collab_message(message_id)
+
+    def get_collab_message(self, message_id: int) -> dict | None:
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT * FROM collab_messages WHERE id = %s", (int(message_id),))
+            row = cur.fetchone()
+            return self._row_to_dict(cur, row) if row else None
+
+    def list_collab_messages(self, workspace_id: int, run_id: str | None = None,
+                             project_id: str | None = None, kind: str | None = None,
+                             limit: int = 200) -> list[dict]:
+        sql = "SELECT * FROM collab_messages WHERE workspace_id = %s"
+        args: list = [workspace_id]
+        if run_id is not None:
+            sql += " AND run_id IS NOT DISTINCT FROM %s"
+            args.append(run_id)
+        if project_id is not None:
+            sql += " AND project_id = %s"
+            args.append(str(project_id))
+        if kind is not None:
+            sql += " AND kind = %s"
+            args.append(kind)
+        sql += " ORDER BY seq ASC, id ASC LIMIT %s"
+        args.append(int(limit))
+        with self.conn.cursor() as cur:
+            cur.execute(sql, args)
+            return [self._row_to_dict(cur, r) for r in cur.fetchall()]
 
     def get_latest_pipeline_run_for_project(self, project_id: str | int) -> Optional[dict]:
         with self.conn.cursor() as cur:

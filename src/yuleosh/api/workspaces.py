@@ -12,6 +12,8 @@
   POST   /api/v1/workspaces/{wid}/memory                  写一条记忆（project/shared）
   POST   /api/v1/workspaces/{wid}/memory/share            把项目记忆共享到 workspace
   DELETE /api/v1/workspaces/{wid}/memory/{fid}?project_id={pid}  归档一条记忆（v4）
+  POST   /api/v1/workspaces/{wid}/questions               定向问答（ADR-003 P1，只读）
+  GET    /api/v1/workspaces/{wid}/questions               问答审计回放（ADR-003 P1）
 
 实时增量复用现有 SSE ``GET /api/v1/events/stream?topics=pipeline``，不新建通道。
 """
@@ -105,6 +107,14 @@ def handle_workspaces(method, path_tail, body, query, handler):
             return _archive_memory(wid, parts[2], query)
         return json_error("Method not allowed", 405)
 
+    # GET/POST /workspaces/{wid}/questions（ADR-003 P1 定向问答）
+    if len(parts) == 2 and parts[1] == "questions":
+        if method == "POST":
+            return _ask_question(wid, body, handler)
+        if method == "GET":
+            return _list_questions(wid, query)
+        return json_error("Method not allowed", 405)
+
     return json_error("Not found", 404)
 
 
@@ -173,3 +183,64 @@ def _archive_memory(wid, fact_id, query):
     except (TypeError, ValueError):
         return json_error("Invalid fact_id", 400)
     return _wrap(lambda: get_workspace_manager().archive_memory(wid, pid, fid))
+
+
+# ── ADR-003 P1：定向单 agent 问答 ────────────────────────────────────
+#
+# 只允许结构化意图：一次问一个角色，回答必须带工件引用；不提供任何
+# "直接改代码 / 直接要代码" 的通道（写代码只有 codegen-deploy 一条路）。
+
+
+def _acting_user(handler):
+    """解析调用者身份；本地免登录模式返回 None（不视为匿名云调用）。"""
+    if handler is None:
+        return None
+    from yuleosh.ui.auth import AUTH_ENABLED
+    if not AUTH_ENABLED:
+        return None
+    from yuleosh.api.desktop import _desktop_user
+    return _desktop_user(handler)
+
+
+def _ask_question(wid, body, handler):
+    from yuleosh.ui.auth import AUTH_ENABLED
+
+    b = body or {}
+    agent = b.get("agent")
+    question = b.get("question")
+    if not agent:
+        return json_error("Missing agent", 400)
+    if not question:
+        return json_error("Missing question", 400)
+
+    mgr = get_workspace_manager()
+    user = _acting_user(handler)
+    # handler=None 是受信宿主进程内的调用（CLI/测试/桌面本地）；只有真实 HTTP
+    # 请求在开启认证时才要求可归责身份（fail closed）。
+    if handler is not None and AUTH_ENABLED and not user:
+        return json_error("需要登录身份才能发起协作问答", 401)
+    if user and user.get("org_id") is not None:
+        from yuleosh.demo_cloud_sync import is_demo_org
+        if is_demo_org(mgr.store, user.get("org_id")):
+            return json_error(
+                {"error": "demo_readonly", "message": "演示租户为只读，不能发起协作问答"},
+                403,
+            )
+    return _wrap(lambda: mgr.ask_question(
+        wid, agent, question, project_id=b.get("project_id"), user=user))
+
+
+def _list_questions(wid, query):
+    q = query or {}
+
+    def _first(key):
+        return (q.get(key) or [None])[0]
+
+    limit = _first("limit")
+    try:
+        limit = int(limit) if limit else 200
+    except (TypeError, ValueError):
+        return json_error("Invalid limit", 400)
+    return _wrap(lambda: get_workspace_manager().list_collab_messages(
+        wid, run_id=_first("run_id"), project_id=_first("project_id"),
+        kind=_first("kind"), limit=max(1, min(limit, 500))))

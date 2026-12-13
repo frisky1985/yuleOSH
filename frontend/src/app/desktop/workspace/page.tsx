@@ -12,6 +12,7 @@ import { useWorkspace } from "@/lib/use-workspace";
 import { useWorkspaceMemory } from "@/lib/use-workspace-memory";
 import { WorkspaceKanban } from "@/components/workspace/workspace-kanban";
 import { CollabTimeline } from "@/components/workspace/collab-timeline";
+import { CollabQuestions } from "@/components/workspace/collab-questions";
 import { WorkspaceOverview } from "@/components/workspace/workspace-overview";
 import { ProjectManager } from "@/components/workspace/project-manager";
 import { MemoryPanel } from "@/components/workspace/memory-panel";
@@ -61,7 +62,14 @@ function WorkspaceContent() {
         {view === "kanban" ? (
           <WorkspaceKanban projectId={projectId} workspaceApi={ws} />
         ) : (
-          <CollabTimeline state={state} />
+          <div className="flex flex-col gap-4">
+            <CollabTimeline state={state} />
+            <CollabQuestions
+              workspaceId={state.workspace?.id ?? null}
+              projectId={state.activeProjectId ?? projectId}
+              runId={state.activeRun?.runId ?? null}
+            />
+          </div>
         )}
         <ProjectManager
           projects={state.projects}
