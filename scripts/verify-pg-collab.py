@@ -24,6 +24,8 @@ Checks
   8. ``detect_conflicts`` is idempotent and ``resolve_conflict`` records the
      arbiter
   9. ``list_collab_messages`` filters by ``run_id`` / ``kind``
+ 10. the real route layer (``handle_workspaces``) writes POST/GET questions
+     through manager into PG; rows are re-read over an independent connection
 
 Usage::
 
@@ -352,6 +354,54 @@ def main() -> int:
                 return "run_id / kind filters"
 
             rep.run("list_collab_messages filters", _filters)
+
+            def _api_route() -> str:
+                """真实路由层：handle_workspaces → manager → PG，独立连接读回。"""
+                import yuleosh.api.workspaces as wsapi
+
+                pid2 = "api-e2e"
+                wid2 = store.ensure_workspace_for_project(pid2)["id"]
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO pipeline_runs (run_id, pipeline_name, op, status,"
+                        " started_at, snapshot, project_id)"
+                        " VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                        ("api-run", "full", "run", "completed", "2026-12-13T10:00:00",
+                         json.dumps({"steps": [_step("qa", "小马", "failed",
+                                                     "/p/qa-report.md")]}), pid2),
+                    )
+                original = wsapi.get_workspace_manager
+                wsapi.get_workspace_manager = lambda: mgr
+                try:
+                    posted, status = wsapi.handle_workspaces(
+                        "POST", f"{wid2}/questions",
+                        {"agent": "小马", "question": "这一步为什么判失败？",
+                         "project_id": pid2},
+                        {}, None)
+                    assert status == 200, (status, posted)
+                    assert posted["data"]["grounded"] is True, posted
+                    replay, st2 = wsapi.handle_workspaces(
+                        "GET", f"{wid2}/questions", {}, {"run_id": ["api-run"]}, None)
+                    assert st2 == 200, (st2, replay)
+                    payload = replay["data"]
+                    msgs = payload.get("messages", []) if isinstance(payload, dict) else payload
+                    kinds = [m["kind"] for m in msgs]
+                    assert kinds == ["question", "answer"], kinds
+                finally:
+                    wsapi.get_workspace_manager = original
+
+                schema = "public" if args.no_isolate else args.schema
+                with raw.cursor() as cur:
+                    cur.execute(
+                        f'SELECT count(*) FROM "{schema}".collab_messages'
+                        " WHERE workspace_id = %s",
+                        (wid2,),
+                    )
+                    rows = cur.fetchone()[0]
+                assert rows == 2, rows
+                return f"POST/GET 200, {rows} rows 回读自 PG"
+
+            rep.run("API 路由 → PG 落库", _api_route)
 
             memory.close()
 
