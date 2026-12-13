@@ -136,12 +136,8 @@ yuleosh
 - `test_integration.py` — 集成测试
 - `test_qualification.py` — 资质测试
 
-**九章视图与步位预算** (`chapters.py`, 2026-12-13):
-执行层 69 步按「九九归一」归入九章（立基 / 明需 / 谋测 / 集成 / 守门 /
-拓域 / 治事 / 供方 / 归一），九章共 81 个步位，余 12 位分散在各章内作为
-能力预留。九章只做导航与预算约束，不改变执行顺序与 Gate 契约；
-`validate_chapters` 在章数、连续性、单章 9 步上限或总预算被突破时报错。
-详见 [nine-chapters.md](nine-chapters.md)。
+**过程域视图**：执行层 69 步由 25 Gate 覆盖 47 个 ASPICE 过程域，
+映射见 [system-architecture.md](system-architecture.md#二完整-pipeline-流程69-步25-gateaspice-过程域映射)。
 
 ### 2.3 CI Layer — `src/yuleosh/ci/`
 

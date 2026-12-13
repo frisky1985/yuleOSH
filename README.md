@@ -200,7 +200,6 @@ Test Planning → Code Review → CI Run → Evidence Pack → Deployment
 <summary><strong>2. Agent Pipeline</strong> — 25-gate orchestration (G0-G24) over 69 execution steps (ASPICE V-model)</summary>
 
 - 25-gate orchestration (G0-G24) over 69 execution steps: spec → SDD → DDD → code → test → review → release
-- Nine-chapter navigation (立基/明需/谋测/集成/守门/拓域/治事/供方/归一) with an 81-slot budget
 - Full ASPICE process coverage — 47 process areas: SWE.1~6, SYS.1~5, HWE.1~4, MLE.1~4, SUP.1~10, MAN.1~6, ACQ.1~4, SPL.1~2, PIM.1~3, REU.1~2, VAL.1
 - Every process area has a deterministic generation step with an embedded deterministic review gate (no auto-green without evidence)
 - LLM-agnostic client (OpenAI-compatible API)

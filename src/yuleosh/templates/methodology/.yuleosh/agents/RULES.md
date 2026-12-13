@@ -430,7 +430,7 @@ The loop chain covers, but is not limited to:
 
 ## 14. 编排层/执行层分层原则 + 角色矩阵 (2026-08-19 老板拍板)
 
-> 背景：pipeline 为「69 步执行层 + 25 Gate 编排层（G0–G24）+ 九章导航」。
+> 背景：pipeline 为「69 步执行层 + 25 Gate 编排层（G0–G24）」，覆盖 47 个 ASPICE 过程域。
 > 编排层 25 Gate 是对外稳定契约（对齐 ASPICE 过程域），一旦约定不再变动；
 > 所有修正/调整/规则变更/handler 增删都发生在执行层（69 步内部）。
 > 其中 36 个「生成 + 确定性门禁」已合并为单步，门禁仍执行，只是不再单列节点。
@@ -466,7 +466,7 @@ The loop chain covers, but is not limited to:
 | 验证 | Codex | `arch-review`、`development-review`、`internal-code-review`、`code-review`、`self-test-review`、`sys-req-review` |
 | 质量 | 小马 | `prd-review`、`misra-review`、`coverage-review` |
 | 合规 | 小明 + 小马 | P0 安全门禁 + MISRA 合规 |
-| 仓库管理 | 小仓 | `merge-gate` CM Gate + 第五至九章过程证据 |
+| 仓库管理 | 小仓 | `merge-gate` CM Gate + G11–G24 过程证据 |
 
 **SHALL**：
 - merge-gate 步骤角色 SHALL 是「小仓」（CM），负责 4 项确定性 CM 检查。
