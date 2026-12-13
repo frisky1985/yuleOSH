@@ -59,7 +59,34 @@ CHANNEL_MAP: dict[str, tuple[str, str]] = {
     "development-review": ("llm-same-model", "same model, new context"),
     "test-planning": ("llm-same-model", "same model, new context"),
     "internal-code-review": ("llm-same-model", "same model, new context"),
+    "spec-check": ("toolchain", "spec validator subprocess"),
+    "code-review": ("mixed", "combined deterministic and LLM review"),
+    "qemu-verify": ("toolchain", "qemu + coverage subprocesses"),
+    "coverage-review": ("deterministic", "coverage and CI result parser"),
+    "fault-injection": ("toolchain", "fault injection runner"),
+    "merge-gate": ("deterministic", "configuration and merge checks"),
+    "test-qualification": ("mixed", "qualification test and scenario checks"),
 }
+
+DETERMINISTIC_REVIEW_STEPS = frozenset({
+    "sys-req-review",
+    "review-critical-safety",
+    "val-review", "measurement-review", "risk-review",
+    "acq4-review", "reu2-review", "pim3-review",
+    "hwe1-review", "hwe2-review", "hwe3-review", "hwe4-review",
+    "mle1-review", "mle2-review", "mle3-review", "mle4-review",
+    "sup1-review", "sup8-review", "sup9-review", "sup10-review",
+    "man1-review", "man2-review", "man3-review", "man4-review",
+    "acq1-review", "acq2-review", "acq3-review", "spl1-review",
+    "sup2-review", "sup3-review", "sup4-review", "sup5-review",
+    "sup6-review", "sup7-review",
+    "pim1-review", "pim2-review", "reu1-review", "spl2-review",
+})
+for _review_step in DETERMINISTIC_REVIEW_STEPS:
+    CHANNEL_MAP.setdefault(
+        _review_step, ("deterministic", "deterministic artifact and record checks")
+    )
+
 
 _ISOLATED_CHANNELS = {"deterministic", "toolchain", "external-agent"}
 
@@ -146,6 +173,8 @@ def record(session, step_key: str, step_status: str = "completed",
             session.verification_independence = ledger
         except Exception:  # pragma: no cover - 只读 session 兜底
             return verdict
+    if artifact_path:
+        verdict["evidence"] = str(artifact_path)
     ledger[step_key] = verdict
     return verdict
 
