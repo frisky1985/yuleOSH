@@ -53,8 +53,8 @@ def _table_exists(store, table):
 
 # ── A1: 迁移 v12 ──────────────────────────────────────────────────────
 
-def test_migration_version_is_16(store):
-    assert store.get_migration_version() == 16
+def test_migration_version_is_17(store):
+    assert store.get_migration_version() == 17
 
 
 def test_pipeline_runs_has_project_id_column(store):
@@ -65,7 +65,7 @@ def test_migration_v12_is_idempotent(store):
     # Re-running migrate must not raise (ALTER ADD COLUMN guarded).
     store._migrate()
     store._migrate()
-    assert store.get_migration_version() == 16
+    assert store.get_migration_version() == 17
     assert "project_id" in _table_cols(store, "pipeline_runs")
 
 

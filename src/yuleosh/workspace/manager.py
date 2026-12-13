@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 
 from yuleosh.store import Store
 from yuleosh.agent_registry import AGENT_ROLES, resolve_agent_for_step
@@ -43,6 +44,63 @@ _CODE_QUESTION_HINTS = ("代码", "生成", "codegen", "护栏", "哪条需求",
 _CODE_ARTIFACT_HINTS = ("generated-code", "codegen-report")
 _CITE_LIMIT = {"normal": 8, "reference": 4, "over_limit": 1}
 _MAX_QUESTION_LEN = 2000
+
+# ── P2 冲突（ADR-003）：评审结论互斥 → 人工裁决 ────────────────────────
+_PASS_VERDICTS = {"passed", "completed", "done"}
+_FAIL_VERDICTS = {"failed"}
+_REVIEW_STEP_HINT = "review"
+_CONFLICT_DECISIONS = ("accept_pass", "accept_fail", "override")
+
+
+def _review_claims(run: dict | None) -> list[dict]:
+    """收集当前 run 里 review 类步骤的结论（只认 pass / fail 两种终态）。"""
+    claims: list[dict] = []
+    for step in (run or {}).get("steps", []) or []:
+        step_id = str(step.get("step_id") or "")
+        if _REVIEW_STEP_HINT not in step_id.lower():
+            continue
+        status = step.get("status")
+        if status in _PASS_VERDICTS:
+            verdict = "pass"
+        elif status in _FAIL_VERDICTS:
+            verdict = "fail"
+        else:
+            continue
+        claims.append({
+            "agent": step.get("agent"),
+            "step_id": step_id,
+            "verdict": verdict,
+            "artifact": step.get("output_path"),
+        })
+    return claims
+
+
+def _claims_signature(claims: list[dict]) -> str:
+    return "|".join(sorted(f"{c['step_id']}:{c['verdict']}" for c in claims))
+
+
+def _conflict_text(claims: list[dict]) -> str:
+    def _fmt(verdict: str, label: str) -> str:
+        items = [f"{c['agent']}「{c['step_id']}」{label}" for c in claims
+                 if c["verdict"] == verdict]
+        return "、".join(items)
+
+    return (f"评审结论冲突：{_fmt('pass', '通过')}；{_fmt('fail', '失败')}。"
+            "需要人工裁决后才能签批。")
+
+
+def _load_payload(raw) -> dict:
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _payload_field(row: dict, key: str):
+    return _load_payload(row.get("payload")).get(key)
 
 
 class WorkspaceManager:
@@ -583,6 +641,90 @@ class WorkspaceManager:
             )
         }
 
+    # ── P2: 冲突裁决（ADR-003）───────────────────────────────────────
+    #
+    # 规则（确定性、可审计）：同一 run 内 review 类步骤出现「通过」与「失败」
+    # 并存 = 评审结论互斥，必须人工裁决；不让 agent 互吵，裁决记录才是工件。
+    # 未裁决（status=open）的冲突会阻断基线签批。
+
+    def detect_conflicts(self, workspace_id: int, project_id=None) -> dict:
+        """扫描当前 run 并幂等落一条 conflict 事件；返回全部冲突记录。"""
+        ws = self.store.get_workspace(workspace_id)
+        if ws is None:
+            raise WorkspaceError("workspace_not_found", status=404)
+        pid = str(project_id) if project_id else ws.get("active_project_id")
+        if pid is None:
+            return {"run_id": None, "conflicts": []}
+        self._require_member(workspace_id, pid)
+
+        snap = self.get_snapshot(workspace_id, project_id=pid) or {}
+        run = snap.get("active_run")
+        run_id = (run or {}).get("run_id")
+        existing = (self.store.list_collab_messages(
+            workspace_id, run_id=run_id, kind="conflict") if run_id else [])
+
+        claims = _review_claims(run)
+        if {"pass", "fail"} <= {c["verdict"] for c in claims}:
+            signature = _claims_signature(claims)
+            if not any(_payload_field(m, "signature") == signature for m in existing):
+                self.store.add_collab_message(
+                    workspace_id, kind="conflict", actor="system", role="system",
+                    run_id=run_id, project_id=pid, status="open",
+                    artifact_ref=next(
+                        (c["artifact"] for c in claims
+                         if c["verdict"] == "fail" and c["artifact"]), None),
+                    text=_conflict_text(claims),
+                    payload=json.dumps(
+                        {"claims": claims, "signature": signature, "resolution": None},
+                        ensure_ascii=False),
+                )
+                existing = self.store.list_collab_messages(
+                    workspace_id, run_id=run_id, kind="conflict")
+        return {
+            "run_id": run_id,
+            "conflicts": [self._conflict_view(m) for m in existing],
+        }
+
+    def resolve_conflict(self, workspace_id: int, message_id: int, decision: str,
+                         rationale: str = "", user: dict | None = None) -> dict:
+        """人工裁决：decision ∈ accept_pass / accept_fail / override，必须写理由。"""
+        if self.store.get_workspace(workspace_id) is None:
+            raise WorkspaceError("workspace_not_found", status=404)
+        row = self.store.get_collab_message(int(message_id))
+        if row is None or row.get("workspace_id") != workspace_id \
+                or row.get("kind") != "conflict":
+            raise WorkspaceError("conflict_not_found", status=404)
+        if row.get("status") == "resolved":
+            raise WorkspaceError("conflict_already_resolved", status=409)
+        decision = (decision or "").strip()
+        if decision not in _CONFLICT_DECISIONS:
+            raise WorkspaceError("invalid_decision", status=400,
+                                 details={"allowed": list(_CONFLICT_DECISIONS)})
+        rationale = (rationale or "").strip()
+        if not rationale:
+            raise WorkspaceError("rationale_required", status=400)
+
+        payload = _load_payload(row.get("payload"))
+        payload["resolution"] = {
+            "by": (user or {}).get("email") or (user or {}).get("user_id") or "user",
+            "decision": decision,
+            "rationale": rationale,
+            "ts": datetime.now().isoformat(),
+        }
+        updated = self.store.update_collab_message(
+            int(message_id), status="resolved",
+            payload=json.dumps(payload, ensure_ascii=False))
+        return {"conflict": self._conflict_view(updated)}
+
+    @staticmethod
+    def _conflict_view(row: dict) -> dict:
+        payload = _load_payload(row.get("payload"))
+        return {
+            **row,
+            "claims": payload.get("claims", []),
+            "resolution": payload.get("resolution"),
+        }
+
 
 # ── 单例入口 ──────────────────────────────────────────────────────────
 
@@ -594,3 +736,16 @@ def get_workspace_manager() -> WorkspaceManager:
     if _manager is None:
         _manager = WorkspaceManager()
     return _manager
+
+
+def open_conflicts_for_project(project_id: str) -> list[dict]:
+    """签批前检查：该项目是否还有未裁决的结论冲突。
+
+    没有 workspace（CLI/历史项目）时不产生冲突，保持既有签批行为不变。
+    """
+    mgr = get_workspace_manager()
+    ws = mgr.store.get_workspace_by_project(str(project_id))
+    if ws is None:
+        return []
+    data = mgr.detect_conflicts(ws["id"], project_id=str(project_id))
+    return [c for c in data.get("conflicts", []) if c.get("status") == "open"]

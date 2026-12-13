@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,8 @@ from ._deps import (
     desktop_user as _desktop_user,
     review_actor as _review_actor,
 )
+
+log = logging.getLogger("yuleosh.api.signoffs")
 
 # 基线放行必须由具名责任人电子签批（evidence/signoff.py），agent 只有否决权。
 # 桌面端复用同一签批实现：验签结果 / 签批历史 / agent 预审建议在此暴露。
@@ -116,6 +119,21 @@ def _dispatch_signoffs(project_id: str, method: str, parts: list, body: Any,
         denied = _authorize_review_action(user, action, "基线签批")
         if denied:
             return denied
+
+        # ADR-003 P2：存在未裁决的评审结论冲突时阻断放行（驳回不受阻）。
+        if action == "approve":
+            try:
+                from yuleosh.workspace.manager import open_conflicts_for_project
+                conflicts = open_conflicts_for_project(project_id)
+            except Exception as e:  # noqa: BLE001 — 冲突检查失败不应让签批 500
+                log.warning("conflict check failed (non-fatal): %s", e)
+                conflicts = []
+            if conflicts:
+                return _json({
+                    "ok": False,
+                    "error": "open_conflicts",
+                    "conflicts": conflicts,
+                }, 409)
 
         artifact = str(data.get("artifact") or "").strip()
         if not artifact:
