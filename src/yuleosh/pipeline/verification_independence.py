@@ -29,6 +29,7 @@ import re
 from pathlib import Path
 
 from yuleosh.agent_registry import review_role_independence
+from yuleosh.pipeline.gates import DETERMINISTIC_GATE_PAIRS
 
 log = logging.getLogger("pipeline.verification_independence")
 
@@ -66,6 +67,15 @@ CHANNEL_MAP: dict[str, tuple[str, str]] = {
     "test-planning": ("llm-same-model", "same model, new context"),
     "internal-code-review": ("llm-same-model", "same model, new context"),
 }
+
+# 合并步（生成 + 确定性门禁）的评审 key 不再是独立步骤，但仍按原
+# step_key 进入台账，保证「按过程域枚举审查证据」不因合并而缺失。
+for _generator_key, _review_key in DETERMINISTIC_GATE_PAIRS.items():
+    CHANNEL_MAP.setdefault(
+        _review_key,
+        ("deterministic",
+         f"deterministic review gate merged into {_generator_key}"),
+    )
 
 _ISOLATED_CHANNELS = {"deterministic", "toolchain", "external-agent"}
 
@@ -156,6 +166,8 @@ def record(session, step_key: str, step_status: str = "completed",
     verdict = classify(step_key, step_status, artifact, reason)
     if verdict is None:
         return None
+    if artifact_path:
+        verdict["evidence"] = str(artifact_path)
     ledger = getattr(session, "verification_independence", None)
     if not isinstance(ledger, dict):
         ledger = {}

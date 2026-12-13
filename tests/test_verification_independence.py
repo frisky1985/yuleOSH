@@ -176,3 +176,65 @@ class TestSessionSerialisation:
         session._save()
         saved = (Path(session.session_dir) / "session.json").read_text(encoding="utf-8")
         assert "verification_independence" in saved
+
+
+class TestMergedReviewBackfill:
+    """36 个「生成 + 确定性门禁」合并步的评审记录回写台账。"""
+
+    def test_all_merged_pairs_have_deterministic_channel(self):
+        from yuleosh.pipeline.gates import DETERMINISTIC_GATE_PAIRS
+
+        assert len(DETERMINISTIC_GATE_PAIRS) == 36
+        assert len(set(DETERMINISTIC_GATE_PAIRS.values())) == 36
+        for generator, review in DETERMINISTIC_GATE_PAIRS.items():
+            entry = channel_for(review)
+            assert entry is not None, review
+            assert entry[0] == "deterministic"
+            assert generator in entry[1]
+
+    def test_merged_review_records_isolated_with_evidence(self, tmp_path):
+        session = SimpleNamespace(verification_independence={})
+        marker = tmp_path / "sup1-review.json"
+        marker.write_text('{"status": "completed"}', encoding="utf-8")
+
+        verdict = record(session, "sup1-review", "completed", marker)
+        assert verdict["level"] == LEVEL_ISOLATED
+        assert verdict["evidence"] == str(marker)
+        assert session.verification_independence["sup1-review"]["level"] == LEVEL_ISOLATED
+
+    def test_orchestrator_backfills_review_key(self, tmp_path):
+        from yuleosh.pipeline.orchestrator import _record_merged_review_independence
+
+        session = SimpleNamespace(
+            verification_independence={}, session_dir=str(tmp_path)
+        )
+        (tmp_path / "hwe1-review.json").write_text(
+            '{"status": "completed"}', encoding="utf-8"
+        )
+
+        _record_merged_review_independence(session, "hwe1-requirements", "completed")
+        entry = session.verification_independence["hwe1-review"]
+        assert entry["level"] == LEVEL_ISOLATED
+        assert entry["evidence"].endswith("hwe1-review.json")
+
+    def test_orchestrator_records_failed_merged_review_as_none(self, tmp_path):
+        from yuleosh.pipeline.orchestrator import _record_merged_review_independence
+
+        session = SimpleNamespace(
+            verification_independence={}, session_dir=str(tmp_path)
+        )
+        _record_merged_review_independence(
+            session, "acq1-preparation", "failed", reason="gate RED"
+        )
+        entry = session.verification_independence["acq1-review"]
+        assert entry["level"] == LEVEL_NONE
+        assert entry["reason"] == "gate RED"
+
+    def test_non_merged_step_is_noop(self, tmp_path):
+        from yuleosh.pipeline.orchestrator import _record_merged_review_independence
+
+        session = SimpleNamespace(
+            verification_independence={}, session_dir=str(tmp_path)
+        )
+        _record_merged_review_independence(session, "development", "completed")
+        assert session.verification_independence == {}

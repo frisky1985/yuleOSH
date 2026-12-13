@@ -1396,6 +1396,30 @@ def _record_independence(session, step_key: str, step_status: str,
         log.debug("independence record skipped for %s: %s", step_key, _e)
 
 
+def _record_merged_review_independence(session, step_key: str, step_status: str,
+                                       reason: str = "") -> None:
+    """合并步完成/缓存/失败/跳过时，把其确定性评审按原 review_key 回写台账。
+
+    36 个「生成 + 确定性门禁」合并后，review_key 不再是独立步骤，
+    orchestrator 不会为它调用 ``_record_independence``。这里补记，
+    使 ``verification_independence`` 仍可按过程域枚举审查证据。
+    """
+    try:
+        from yuleosh.pipeline.gates import DETERMINISTIC_GATE_PAIRS
+
+        review_key = DETERMINISTIC_GATE_PAIRS.get(step_key)
+        if not review_key:
+            return
+        marker = Path(session.session_dir) / f"{review_key}.json"
+        _record_independence(
+            session, review_key, step_status,
+            str(marker) if marker.is_file() else None, reason,
+        )
+    except Exception as _e:  # noqa: BLE001 — 台账记录不得中断流水线
+        log.debug("merged review independence record skipped for %s: %s",
+                  step_key, _e)
+
+
 def _execute_step(
     session: "PipelineSession",
     step_idx: int,
@@ -1430,6 +1454,9 @@ def _execute_step(
         # AUD-ASPICE-001 NC-03: 断点续跑跳过的验证步骤独立级别记为 none
         _record_independence(session, step_key, "skipped",
                              reason="resume: before --from-step")
+        _record_merged_review_independence(
+            session, step_key, "skipped", reason="resume: before --from-step"
+        )
         # 注意: 函数名是 _emit_realtime_stage_skipped (Stage-6 修正拼写,
         # 之前写成 _emit_realtime_skipped —— 断点续跑时会 NameError 中断)。
         _emit_realtime_stage_skipped(
@@ -1468,6 +1495,9 @@ def _execute_step(
                     f"cached (指纹 {_fp[:10]})"
                 )
                 _record_independence(session, step_key, "completed", _restored)
+                _record_merged_review_independence(
+                    session, step_key, "completed"
+                )
                 print(f"  ♻️  [{agent}] {step_name} — cached "
                       f"(指纹 {_fp[:10]}), 复用产物")
                 _propagate_step_verdict(
@@ -1550,6 +1580,7 @@ def _execute_step(
         session.set_artifact(step_key, str(output_path))
         # AUD-ASPICE-001 NC-03: 验证独立性分级（isolated / degraded / none）
         _record_independence(session, step_key, "completed", str(output_path))
+        _record_merged_review_independence(session, step_key, "completed")
         # Realtime: 成功完成推 stage_end + file_produced (给前端「文件即时显示」)
         _rt_finished_at = datetime.now()
         _emit_realtime_stage_end(
@@ -1577,6 +1608,9 @@ def _execute_step(
         session.fail_step(step_idx, str(e))
         # AUD-ASPICE-001 NC-03: 失败步骤没有任何验证证据 → 记为 none
         _record_independence(session, step_key, "failed", reason=str(e))
+        _record_merged_review_independence(
+            session, step_key, "failed", reason=f"merged step failed: {e}"
+        )
         # Realtime: 失败也推 stage_end, 看板需要红点提示用户
         _rt_failed_at = datetime.now()
         _emit_realtime_stage_end(
