@@ -13,6 +13,7 @@ import { useWorkspaceMemory } from "@/lib/use-workspace-memory";
 import { WorkspaceKanban } from "@/components/workspace/workspace-kanban";
 import { CollabTimeline } from "@/components/workspace/collab-timeline";
 import { CollabQuestions } from "@/components/workspace/collab-questions";
+import { CollabConflicts } from "@/components/workspace/collab-conflicts";
 import { WorkspaceOverview } from "@/components/workspace/workspace-overview";
 import { ProjectManager } from "@/components/workspace/project-manager";
 import { MemoryPanel } from "@/components/workspace/memory-panel";
@@ -64,6 +65,10 @@ function WorkspaceContent() {
         ) : (
           <div className="flex flex-col gap-4">
             <CollabTimeline state={state} />
+            <CollabConflicts
+              workspaceId={state.workspace?.id ?? null}
+              projectId={state.activeProjectId ?? projectId}
+            />
             <CollabQuestions
               workspaceId={state.workspace?.id ?? null}
               projectId={state.activeProjectId ?? projectId}

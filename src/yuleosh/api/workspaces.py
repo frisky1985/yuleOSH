@@ -14,6 +14,8 @@
   DELETE /api/v1/workspaces/{wid}/memory/{fid}?project_id={pid}  归档一条记忆（v4）
   POST   /api/v1/workspaces/{wid}/questions               定向问答（ADR-003 P1，只读）
   GET    /api/v1/workspaces/{wid}/questions               问答审计回放（ADR-003 P1）
+  GET    /api/v1/workspaces/{wid}/conflicts               冲突扫描/列表（ADR-003 P2）
+  POST   /api/v1/workspaces/{wid}/conflicts/{cid}/resolve 人工裁决（ADR-003 P2）
 
 实时增量复用现有 SSE ``GET /api/v1/events/stream?topics=pipeline``，不新建通道。
 """
@@ -115,6 +117,18 @@ def handle_workspaces(method, path_tail, body, query, handler):
             return _list_questions(wid, query)
         return json_error("Method not allowed", 405)
 
+    # GET /workspaces/{wid}/conflicts（ADR-003 P2 冲突扫描/列表）
+    if len(parts) == 2 and parts[1] == "conflicts":
+        if method == "GET":
+            return _list_conflicts(wid, query)
+        return json_error("Method not allowed", 405)
+
+    # POST /workspaces/{wid}/conflicts/{cid}/resolve（人工裁决）
+    if len(parts) == 4 and parts[1] == "conflicts" and parts[3] == "resolve":
+        if method == "POST":
+            return _resolve_conflict(wid, parts[2], body, handler)
+        return json_error("Method not allowed", 405)
+
     return json_error("Not found", 404)
 
 
@@ -202,9 +216,26 @@ def _acting_user(handler):
     return _desktop_user(handler)
 
 
-def _ask_question(wid, body, handler):
+def _write_gate(handler, mgr, what: str):
+    """写操作门禁：返回 ``(user, error_response)``。
+
+    handler=None 是受信宿主进程内的调用（CLI/测试/桌面本地）；只有真实 HTTP
+    请求在开启认证时才要求可归责身份（fail closed）。demo 租户一律只读。
+    """
     from yuleosh.ui.auth import AUTH_ENABLED
 
+    user = _acting_user(handler)
+    if handler is not None and AUTH_ENABLED and not user:
+        return None, json_error(f"需要登录身份才能{what}", 401)
+    if user and user.get("org_id") is not None:
+        from yuleosh.demo_cloud_sync import is_demo_org
+        if is_demo_org(mgr.store, user.get("org_id")):
+            return None, json_error(
+                {"error": "demo_readonly", "message": f"演示租户为只读，不能{what}"}, 403)
+    return user, None
+
+
+def _ask_question(wid, body, handler):
     b = body or {}
     agent = b.get("agent")
     question = b.get("question")
@@ -214,18 +245,9 @@ def _ask_question(wid, body, handler):
         return json_error("Missing question", 400)
 
     mgr = get_workspace_manager()
-    user = _acting_user(handler)
-    # handler=None 是受信宿主进程内的调用（CLI/测试/桌面本地）；只有真实 HTTP
-    # 请求在开启认证时才要求可归责身份（fail closed）。
-    if handler is not None and AUTH_ENABLED and not user:
-        return json_error("需要登录身份才能发起协作问答", 401)
-    if user and user.get("org_id") is not None:
-        from yuleosh.demo_cloud_sync import is_demo_org
-        if is_demo_org(mgr.store, user.get("org_id")):
-            return json_error(
-                {"error": "demo_readonly", "message": "演示租户为只读，不能发起协作问答"},
-                403,
-            )
+    user, denied = _write_gate(handler, mgr, "发起协作问答")
+    if denied:
+        return denied
     return _wrap(lambda: mgr.ask_question(
         wid, agent, question, project_id=b.get("project_id"), user=user))
 
@@ -244,3 +266,28 @@ def _list_questions(wid, query):
     return _wrap(lambda: get_workspace_manager().list_collab_messages(
         wid, run_id=_first("run_id"), project_id=_first("project_id"),
         kind=_first("kind"), limit=max(1, min(limit, 500))))
+
+
+# ── ADR-003 P2：冲突裁决 ─────────────────────────────────────────────
+
+
+def _list_conflicts(wid, query):
+    pid = (query or {}).get("project_id", [None])[0]
+    return _wrap(lambda: get_workspace_manager().detect_conflicts(wid, project_id=pid))
+
+
+def _resolve_conflict(wid, conflict_id, body, handler):
+    try:
+        cid = int(conflict_id)
+    except (TypeError, ValueError):
+        return json_error("Invalid conflict_id", 400)
+    b = body or {}
+    if not b.get("decision"):
+        return json_error("Missing decision", 400)
+
+    mgr = get_workspace_manager()
+    user, denied = _write_gate(handler, mgr, "裁决冲突")
+    if denied:
+        return denied
+    return _wrap(lambda: mgr.resolve_conflict(
+        wid, cid, b.get("decision"), b.get("rationale", ""), user=user))

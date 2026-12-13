@@ -125,7 +125,7 @@ class Store(AbstractStore):
             del self._local.conn
 
     # Current migration version — bump to trigger new table creation
-    _MIGRATION_VERSION = 16  # v0.16: collab_messages（ADR-003 P1 协作问答审计）
+    _MIGRATION_VERSION = 17  # v0.17: collab_messages.payload（ADR-003 P2 冲突 claims/裁决）
 
     def _migrate(self):
         # Create or update meta table for tracking migration version
@@ -391,6 +391,8 @@ class Store(AbstractStore):
             self._run_migration_v15()
         if version < 16:
             self._run_migration_v16()
+        if version < 17:
+            self._run_migration_v17()
 
         # reviews.task_name 是 save_review 的冲突键（INSERT OR REPLACE），必须
         # 有唯一索引；历史库缺这条索引会让"替换"退化成"追加"。若已有重复行，
@@ -635,6 +637,20 @@ class Store(AbstractStore):
             CREATE INDEX IF NOT EXISTS idx_collab_ws_run
                 ON collab_messages (workspace_id, run_id, seq);
         """)
+        self.conn.commit()
+
+    def _run_migration_v17(self):
+        """Migration v17: ``collab_messages.payload``（ADR-003 P2）。
+
+        冲突事件需要结构化的 claims 与人工裁决 ``resolution``。列用 TEXT 存
+        JSON（不引入 JSON 类型，保持 SQLite/PG 一致）。OperationalError 守卫
+        保证重复执行幂等。
+        """
+        from sqlite3 import OperationalError
+        try:
+            self.conn.execute("ALTER TABLE collab_messages ADD COLUMN payload TEXT")
+        except OperationalError:
+            pass
         self.conn.commit()
 
     # ------------------------------------------------------------------
@@ -1045,7 +1061,8 @@ class Store(AbstractStore):
                            actor: str, role: str | None = None,
                            run_id: str | None = None, project_id: str | None = None,
                            status: str | None = None, artifact_ref: str | None = None,
-                           evidence_id: str | None = None) -> dict:
+                           evidence_id: str | None = None,
+                           payload: str | None = None) -> dict:
         """追加一条协作消息；``seq`` 按 (workspace, run) 单调递增。"""
         row = self.conn.execute(
             "SELECT COALESCE(MAX(seq), 0) + 1 FROM collab_messages "
@@ -1056,13 +1073,32 @@ class Store(AbstractStore):
         now = datetime.now().isoformat()
         cur = self.conn.execute(
             "INSERT INTO collab_messages (workspace_id, project_id, run_id, seq, actor,"
-            " role, kind, status, artifact_ref, evidence_id, text, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " role, kind, status, artifact_ref, evidence_id, text, created_at, payload)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (workspace_id, project_id, run_id, seq, actor, role, kind, status,
-             artifact_ref, evidence_id, text, now),
+             artifact_ref, evidence_id, text, now, payload),
         )
         self.conn.commit()
         return self.get_collab_message(cur.lastrowid)
+
+    def update_collab_message(self, message_id: int, status: str | None = None,
+                              payload: str | None = None) -> dict | None:
+        """更新消息的 status / payload（P2 裁决用；权限在 manager 层校验）。"""
+        sets, args = [], []
+        if status is not None:
+            sets.append("status = ?")
+            args.append(status)
+        if payload is not None:
+            sets.append("payload = ?")
+            args.append(payload)
+        if not sets:
+            return self.get_collab_message(message_id)
+        args.append(int(message_id))
+        self.conn.execute(
+            f"UPDATE collab_messages SET {', '.join(sets)} WHERE id = ?", args
+        )
+        self.conn.commit()
+        return self.get_collab_message(message_id)
 
     def get_collab_message(self, message_id: int) -> dict | None:
         row = self.conn.execute(

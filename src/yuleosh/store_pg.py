@@ -85,7 +85,7 @@ class PostgresStore(AbstractStore):
     # Schema & Migration
     # ------------------------------------------------------------------
 
-    _MIGRATION_VERSION = 16  # v0.16: collab_messages（ADR-003 P1 协作问答审计）
+    _MIGRATION_VERSION = 17  # v0.17: collab_messages.payload（ADR-003 P2 冲突 claims/裁决）
 
     def _ensure_schema(self):
         """Create all tables if they don't exist."""
@@ -293,6 +293,8 @@ class PostgresStore(AbstractStore):
                 );
                 CREATE INDEX IF NOT EXISTS idx_collab_ws_run
                     ON collab_messages (workspace_id, run_id, seq);
+                -- v17: 冲突 claims / 裁决 resolution（JSON 文本，可回放）
+                ALTER TABLE collab_messages ADD COLUMN IF NOT EXISTS payload TEXT;
             """)
             # reviews.task_name 是 save_review 的 ON CONFLICT 目标，必须有唯一
             # 索引，否则 PG 直接报 42P10（no unique or exclusion constraint
@@ -1246,20 +1248,41 @@ class PostgresStore(AbstractStore):
                            actor: str, role: str | None = None,
                            run_id: str | None = None, project_id: str | None = None,
                            status: str | None = None, artifact_ref: str | None = None,
-                           evidence_id: str | None = None) -> dict:
+                           evidence_id: str | None = None,
+                           payload: str | None = None) -> dict:
         """追加一条协作消息；``seq`` 按 (workspace, run) 单调递增（与 SQLite 对齐）。"""
         now = datetime.now().isoformat()
         with self.conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO collab_messages (workspace_id, project_id, run_id, seq, actor,"
-                " role, kind, status, artifact_ref, evidence_id, text, created_at)"
+                " role, kind, status, artifact_ref, evidence_id, text, created_at, payload)"
                 " VALUES (%s, %s, %s, (SELECT COALESCE(MAX(seq), 0) + 1 FROM collab_messages"
                 " WHERE workspace_id = %s AND run_id IS NOT DISTINCT FROM %s),"
-                " %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                " %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                 (workspace_id, project_id, run_id, workspace_id, run_id, actor, role,
-                 kind, status, artifact_ref, evidence_id, text, now),
+                 kind, status, artifact_ref, evidence_id, text, now, payload),
             )
             message_id = cur.fetchone()[0]
+        self.conn.commit()
+        return self.get_collab_message(message_id)
+
+    def update_collab_message(self, message_id: int, status: str | None = None,
+                              payload: str | None = None) -> Optional[dict]:
+        """更新消息的 status / payload（P2 裁决用；权限在 manager 层校验）。"""
+        sets, args = [], []
+        if status is not None:
+            sets.append("status = %s")
+            args.append(status)
+        if payload is not None:
+            sets.append("payload = %s")
+            args.append(payload)
+        if not sets:
+            return self.get_collab_message(message_id)
+        args.append(int(message_id))
+        with self.conn.cursor() as cur:
+            cur.execute(
+                f"UPDATE collab_messages SET {', '.join(sets)} WHERE id = %s", args
+            )
         self.conn.commit()
         return self.get_collab_message(message_id)
 
