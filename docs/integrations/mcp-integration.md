@@ -42,7 +42,7 @@
   pipeline 编排器 → session 产物（session.json / gate-summary.json / 四份契约报告）
 ```
 
-MCP server 本身**不跑 pipeline**，它只是把请求转给已经运行的 `yuleosh ui`。长任务（104 步）在 API 侧后台执行，MCP 立即返回 `run_id`。
+MCP server 本身**不跑 pipeline**，它只是把请求转给已经运行的 `yuleosh ui`。长任务（69 步）在 API 侧后台执行，MCP 立即返回 `run_id`。
 
 ---
 

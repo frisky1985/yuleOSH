@@ -87,53 +87,53 @@ class TestPipelineStepsStructure:
             "review-critical-safety", "fault-injection",
             "merge-gate", "test-qualification",
             # ── G11 VAL.1 产品确认 ──
-            "val-validation", "val-review",
+            "val-validation",
             # ── G12 MAN.6 测量 ──
-            "measurement", "measurement-review",
+            "measurement",
             # ── G13 MAN.5 风险管理 ──
-            "risk-assessment", "risk-review",
+            "risk-assessment",
             # ── G14 ACQ.4 / G15 REU.2 / G16 PIM.3 ──
-            "acq4-monitoring", "acq4-review",
-            "reu2-reuse", "reu2-review",
-            "pim3-improvement", "pim3-review",
+            "acq4-monitoring",
+            "reu2-reuse",
+            "pim3-improvement",
             # ── G17 HWE.1~HWE.4 硬件工程 ──
-            "hwe1-requirements", "hwe1-review",
-            "hwe2-design", "hwe2-review",
-            "hwe3-implementation", "hwe3-review",
-            "hwe4-verification", "hwe4-review",
+            "hwe1-requirements",
+            "hwe2-design",
+            "hwe3-implementation",
+            "hwe4-verification",
             # ── G18 MLE.1~MLE.4 机器学习工程 ──
-            "mle1-requirements", "mle1-review",
-            "mle2-approach", "mle2-review",
-            "mle3-training", "mle3-review",
-            "mle4-evaluation", "mle4-review",
+            "mle1-requirements",
+            "mle2-approach",
+            "mle3-training",
+            "mle4-evaluation",
             # ── G19 SUP.1/8/9/10 支持过程 ──
-            "sup1-quality", "sup1-review",
-            "sup8-config", "sup8-review",
-            "sup9-problem", "sup9-review",
-            "sup10-change", "sup10-review",
+            "sup1-quality",
+            "sup8-config",
+            "sup9-problem",
+            "sup10-change",
             # ── G20 MAN 管理过程 ──
-            "man1-charter", "man1-review",
-            "man2-requirements", "man2-review",
-            "man3-project", "man3-review",
-            "man4-quality", "man4-review",
+            "man1-charter",
+            "man2-requirements",
+            "man3-project",
+            "man4-quality",
             # ── G21 ACQ/SPL 采购与供应 ──
-            "acq1-preparation", "acq1-review",
-            "acq2-selection", "acq2-review",
-            "acq3-contract", "acq3-review",
-            "spl1-tendering", "spl1-review",
+            "acq1-preparation",
+            "acq2-selection",
+            "acq3-contract",
+            "spl1-tendering",
             # ── G22 SUP 扩展支持过程 ──
-            "sup2-verification", "sup2-review",
-            "sup3-validation", "sup3-review",
-            "sup4-joint-review", "sup4-review",
-            "sup5-audit", "sup5-review",
-            "sup6-evaluation", "sup6-review",
-            "sup7-documentation", "sup7-review",
+            "sup2-verification",
+            "sup3-validation",
+            "sup4-joint-review",
+            "sup5-audit",
+            "sup6-evaluation",
+            "sup7-documentation",
             # ── G23 PIM/REU 组织过程 ──
-            "pim1-establishment", "pim1-review",
-            "pim2-assessment", "pim2-review",
-            "reu1-assets", "reu1-review",
+            "pim1-establishment",
+            "pim2-assessment",
+            "reu1-assets",
             # ── G24 SPL.2 产品发布 ──
-            "spl2-release", "spl2-review", "final-report",
+            "spl2-release", "final-report",
         ]
         assert keys == expected
 
@@ -173,6 +173,49 @@ class TestPipelineStepsStructure:
                 assert handler is step_super_analysis
             if key == "architecture":
                 assert handler is step_claude_arch
+
+
+class TestMergedDeterministicGates:
+    """36 对「生成 + 确定性门禁」合并为单步（2026-12-13）。"""
+
+    def test_merged_review_steps_are_not_pipeline_nodes(self):
+        from yuleosh.pipeline.gates import DETERMINISTIC_GATE_PAIRS
+        from yuleosh.pipeline.step_handlers import PIPELINE_STEPS
+
+        keys = [s[0] for s in PIPELINE_STEPS]
+        for review_key in DETERMINISTIC_GATE_PAIRS.values():
+            assert review_key not in keys
+        for gen_key in DETERMINISTIC_GATE_PAIRS:
+            assert gen_key in keys
+
+    def test_merged_handler_runs_generation_then_gate(self):
+        from yuleosh.pipeline.step_handlers import _generation_then_gate
+
+        events = []
+
+        def _gen(_session):
+            events.append("generate")
+            return "artifact.md"
+
+        def _gate(_session):
+            events.append("gate")
+
+        merged = _generation_then_gate(_gen, _gate)
+        assert merged(object()) == "artifact.md"
+        assert events == ["generate", "gate"]
+
+    def test_gate_failure_fails_merged_step(self):
+        from yuleosh.pipeline.step_handlers import _generation_then_gate
+
+        def _gen(_session):
+            return "artifact.md"
+
+        def _gate(_session):
+            raise ValueError("gate RED")
+
+        merged = _generation_then_gate(_gen, _gate)
+        with pytest.raises(ValueError, match="gate RED"):
+            merged(object())
 
 
 class TestGatesContract:

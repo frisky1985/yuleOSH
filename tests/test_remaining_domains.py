@@ -7,7 +7,7 @@
 覆盖:
 - aspice_remaining_v3.1 profile：13 域 × 4 BP，证据路径与 handler 对齐
 - 26 个生成/评审步骤：无记录时如实记录、终态证据门禁
-- G21~G24 注册、102 步 / 25 Gate 契约
+- G21~G24 注册、69 步 / 25 Gate 契约
 - 合规检查：生成后 52 BP 全绿；伪造终态记录 → 检查转红
 """
 
@@ -207,24 +207,17 @@ class TestCompliance:
 
 class TestRegistration:
     def test_step_and_gate_counts(self):
-        assert len(PIPELINE_STEPS) == 104
+        assert len(PIPELINE_STEPS) == 69
         assert len(GATES) == 25
         assert validate_gates_contract([s[0] for s in PIPELINE_STEPS]) == []
 
     @pytest.mark.parametrize("gate,steps", [
-        ("G21", ["acq1-preparation", "acq1-review",
-                 "acq2-selection", "acq2-review",
-                 "acq3-contract", "acq3-review",
-                 "spl1-tendering", "spl1-review"]),
-        ("G22", ["sup2-verification", "sup2-review",
-                 "sup3-validation", "sup3-review",
-                 "sup4-joint-review", "sup4-review",
-                 "sup5-audit", "sup5-review",
-                 "sup6-evaluation", "sup6-review",
-                 "sup7-documentation", "sup7-review"]),
-        ("G23", ["pim1-establishment", "pim1-review",
-                 "pim2-assessment", "pim2-review",
-                 "reu1-assets", "reu1-review"]),
+        ("G21", ["acq1-preparation", "acq2-selection",
+                 "acq3-contract", "spl1-tendering"]),
+        ("G22", ["sup2-verification", "sup3-validation",
+                 "sup4-joint-review", "sup5-audit",
+                 "sup6-evaluation", "sup7-documentation"]),
+        ("G23", ["pim1-establishment", "pim2-assessment", "reu1-assets"]),
     ])
     def test_gates_registered(self, gate, steps):
         registered = next(g for g in GATES if g["gate"] == gate)

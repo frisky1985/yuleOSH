@@ -14,12 +14,13 @@ Import paths preserved:
   from yuleosh.pipeline.step_handlers import PIPELINE_STEPS    (works)
   from yuleosh.pipeline.step_handlers import _check_llm_key    (works)
 
-102 子步骤执行层（含 SYS 系统层 6 步、ACQ.4/REU.2/PIM.3/SPL.2 8 步、HWE/MLE 16 步、
+69 子步骤执行层（2026-12-13 精简：36 对「生成 + 确定性门禁」已合并为单步，
+门禁证据照常产出；含 SYS 系统层 6 步、ACQ.4/REU.2/PIM.3/SPL.2 8 步、HWE/MLE 16 步、
 SUP.1/8/9/10 8 步、MAN.1/2/3/4 8 步及 ACQ.1~3/SPL.1/SUP.2~7/PIM.1~2/REU.1 26 步）
 + 25 Gate 编排层
 （2026-08-19 老板八轮拍板 checkpoint v9；M1 增补 SYS 层 G0；后续补齐 MAN.5/MAN.6/VAL.1、管理支撑组、
 HWE.1~4/MLE.1~4 与 SUP.1/8/9/10/MAN.3，最后补齐剩余 13 域）:
-  - 执行层 PIPELINE_STEPS = 104 个子步骤（合并后，含 SYS.1~SYS.5 系统层 6 步与
+  - 执行层 PIPELINE_STEPS = 69 个子步骤（含 SYS.1~SYS.5 系统层 6 步与
     test-case-gen / test-codegen；后者补 SWE.4 测试生成能力）; checkpoint/resume /
     step_cache / --from-step 全按实际步骤数
   - 编排层 GATES（yuleosh.pipeline.gates）: 25 Gate 对外稳定契约,
@@ -194,7 +195,13 @@ from yuleosh.knowledge_graph.merge_gate import step_merge_gate
 from yuleosh.pipeline.stages import _check_llm_key
 
 # 编排层 22 Gate（方案 B, 2026-08-19）
-from yuleosh.pipeline.gates import GATES, write_gate_summary, validate_gates_contract
+from yuleosh.pipeline.gates import (
+    DETERMINISTIC_GATE_PAIRS,
+    GATES,
+    MERGED_REVIEW_KEYS,
+    validate_gates_contract,
+    write_gate_summary,
+)
 
 
 # Lazy import for step class registry
@@ -493,7 +500,7 @@ _STEP_ROWS = [
 _REVIEWER_AGENT = "Codex"
 _DEVELOPER_AGENT = "小克"
 
-PIPELINE_STEPS = [
+_OWNED_ROWS = [
     (
         key,
         _REVIEWER_AGENT
@@ -504,6 +511,36 @@ PIPELINE_STEPS = [
     )
     for key, agent, name, handler in _STEP_ROWS
 ]
+
+# ── 合并：确定性「生成 + 门禁」对（2026-12-13 精简）─────────────────
+# 36 对步骤同进程、同输入、同 Gate，门禁只对产物做结构化校验（不调 LLM）。
+# 拆成两个节点只增加 checkpoint 与中间态，不增加判断力，故合并为一步。
+# 门禁照常执行并写独立证据文件；任一半失败 → 整步失败（原 Gate 的 AND 语义）。
+_ROW_BY_KEY = {row[0]: row for row in _OWNED_ROWS}
+
+
+def _generation_then_gate(generator, gate):
+    """把生成步骤与其确定性门禁合并为单个 handler。"""
+
+    def _merged(session):
+        output = generator(session)
+        gate(session)
+        return output
+
+    _merged.__name__ = getattr(generator, "__name__", "merged_step")
+    _merged.__doc__ = getattr(generator, "__doc__", None)
+    return _merged
+
+
+PIPELINE_STEPS = []
+for _key, _agent, _name, _handler in _OWNED_ROWS:
+    if _key in MERGED_REVIEW_KEYS:
+        continue
+    _gate_key = DETERMINISTIC_GATE_PAIRS.get(_key)
+    if _gate_key is not None:
+        _handler = _generation_then_gate(_handler, _ROW_BY_KEY[_gate_key][3])
+        _name = f"{_name}（生成+门禁）"
+    PIPELINE_STEPS.append((_key, _agent, _name, _handler))
 
 
 def _step_keys() -> list[str]:

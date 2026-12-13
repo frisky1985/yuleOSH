@@ -86,8 +86,8 @@ def test_manifest_contains_every_registered_step(tmp_path):
     manifest = build_replay_manifest(session_dir, project="gpio-led-chaser")
 
     assert manifest["schema"] == SCHEMA
-    assert len(manifest["steps"]) == len(PIPELINE_STEPS) == 104
-    assert [s["index"] for s in manifest["steps"]] == list(range(1, 105))
+    assert len(manifest["steps"]) == len(PIPELINE_STEPS) == 69
+    assert [s["index"] for s in manifest["steps"]] == list(range(1, 70))
     assert manifest["steps"][0]["key"] == KEYS[0]
     # Steps the run never reached must be honest about it.
     assert manifest["steps"][2]["status"] == "not-run"

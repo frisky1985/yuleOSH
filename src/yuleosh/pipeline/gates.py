@@ -9,7 +9,7 @@ Pipeline 编排层 — 25 Gate 视图 (方案 B, 2026-08-19 老板第五轮拍�
 后续补齐 VAL.1 / MAN.6 / MAN.5 / 管理支撑组 ACQ.4 / REU.2 / PIM.3 / SPL.2、
 HWE.1~4 / MLE.1~4、SUP.1/8/9/10、MAN.1/2/4 及剩余 13 域).
 
-执行层保持 102 子步骤（外部 agent 独立超时 / P0 门禁 / --from-step /
+执行层保持 69 子步骤（外部 agent 独立超时 / P0 门禁 / --from-step /
 step_cache 全保留；M1 头部插入 SYS 系统层 6 步）；编排层新增 GATES 视图，
 对外稳定契约（对齐 ASPICE 过程域，含 SYS 系统层 G0），一旦约定不再变动
 （分层原则 R1-R4，见 RULES.md §12）。
@@ -25,7 +25,7 @@ REUSABLE_STEPS (spec-check / codegen-deploy) 复用是设计允许的, 豁免此
 
 GATES ↔ PIPELINE_STEPS 契约（R3 守护，由 tests/test_step_handlers_init_deep.py
 的 GATES 契约测试断言）:
-  - 全覆盖: 每个 24 子步骤恰好属于一个 gate
+  - 全覆盖: 每个子步骤恰好属于一个 gate
   - 无重复: gate 内 step_keys 无重复
   - 无悬挂: gate 内 step_key 必须存在于 PIPELINE_STEPS
   - 顺序一致: gate 边界不跨越 PIPELINE_STEPS 顺序（子步骤按 pipeline 顺序）
@@ -43,8 +43,10 @@ from pathlib import Path
 log = logging.getLogger("pipeline.gates")
 
 __all__ = [
+    "DETERMINISTIC_GATE_PAIRS",
     "GATES",
     "GATE_STATUS_ORDER",
+    "MERGED_REVIEW_KEYS",
     "aggregate_gate_status",
     "artifact_index",
     "classify_run_outcome",
@@ -266,6 +268,58 @@ GATES: list[dict] = [
     },
 ]
 
+# ── 合并：确定性「生成 + 门禁」对（2026-12-13）────────────────────────
+# 下列 36 个评审步骤只读取其生产者产物做结构化校验（不调 LLM），因此不再
+# 单独占用流水线节点；执行层把「生成 → 门禁」合并为一步，任一半失败即整步
+# 失败（保持原 Gate 的 AND 语义）。审查证据文件（如 hwe1-review.json）照常
+# 产出，Gate 视图只保留生产者 step_key。
+DETERMINISTIC_GATE_PAIRS: dict[str, str] = {
+    "val-validation": "val-review",
+    "measurement": "measurement-review",
+    "risk-assessment": "risk-review",
+    "acq4-monitoring": "acq4-review",
+    "reu2-reuse": "reu2-review",
+    "pim3-improvement": "pim3-review",
+    "hwe1-requirements": "hwe1-review",
+    "hwe2-design": "hwe2-review",
+    "hwe3-implementation": "hwe3-review",
+    "hwe4-verification": "hwe4-review",
+    "mle1-requirements": "mle1-review",
+    "mle2-approach": "mle2-review",
+    "mle3-training": "mle3-review",
+    "mle4-evaluation": "mle4-review",
+    "sup1-quality": "sup1-review",
+    "sup8-config": "sup8-review",
+    "sup9-problem": "sup9-review",
+    "sup10-change": "sup10-review",
+    "man1-charter": "man1-review",
+    "man2-requirements": "man2-review",
+    "man3-project": "man3-review",
+    "man4-quality": "man4-review",
+    "acq1-preparation": "acq1-review",
+    "acq2-selection": "acq2-review",
+    "acq3-contract": "acq3-review",
+    "spl1-tendering": "spl1-review",
+    "sup2-verification": "sup2-review",
+    "sup3-validation": "sup3-review",
+    "sup4-joint-review": "sup4-review",
+    "sup5-audit": "sup5-review",
+    "sup6-evaluation": "sup6-review",
+    "sup7-documentation": "sup7-review",
+    "pim1-establishment": "pim1-review",
+    "pim2-assessment": "pim2-review",
+    "reu1-assets": "reu1-review",
+    "spl2-release": "spl2-review",
+}
+
+MERGED_REVIEW_KEYS = frozenset(DETERMINISTIC_GATE_PAIRS.values())
+
+# Gate 视图去掉已合并的评审步骤，只保留其生产者（Gate 语义不变）。
+for _gate in GATES:
+    _gate["step_keys"] = [
+        key for key in _gate["step_keys"] if key not in MERGED_REVIEW_KEYS
+    ]
+
 # gate status 聚合优先级 (worst-wins, 越靠前越严重):
 #   failed  — 有步骤明确失败 (含 incomplete/error)
 #   stale   — 产物来自旧 run: 证据过期, 复用了不该复用的验证结果
@@ -483,80 +537,46 @@ _ARTIFACT_CANDIDATES: dict[str, tuple[str, ...]] = {
     "development": ("development-plan.md",),
     "test-planning": ("test-plan.md",),
     "test-qualification": ("qualification-test.json", "qualification-test.md"),
+    # 2026-12-13 合并后只保留生产者步骤：原 *-review 条目读取的产物是其
+    # 生成步骤条目的子集，合并后由生产者条目统一覆盖。
     "val-validation": ("validation-plan.md", "validation-report.md"),
-    "val-review": ("validation-report.md",),
     "measurement": ("measurement-plan.md", "measurement-report.md"),
-    "measurement-review": ("measurement-report.md",),
     "risk-assessment": ("risk-report.md", "risk-register.yaml"),
-    "risk-review": ("risk-report.md",),
     "acq4-monitoring": ("supplier-monitoring-report.md", "supplier-register.yaml"),
-    "acq4-review": ("supplier-monitoring-report.md",),
     "reu2-reuse": ("reuse-report.md", "reuse-register.yaml"),
-    "reu2-review": ("reuse-report.md",),
     "pim3-improvement": (
         "process-improvement-report.md", "process-improvement-register.yaml"),
-    "pim3-review": ("process-improvement-report.md",),
     "hwe1-requirements": ("hw-requirements.md", "hw-item-register.yaml"),
-    "hwe1-review": ("hw-requirements.md",),
     "hwe2-design": ("hw-design.md",),
-    "hwe2-review": ("hw-design.md",),
     "hwe3-implementation": ("hw-implementation-report.md",),
-    "hwe3-review": ("hw-implementation-report.md",),
     "hwe4-verification": ("hw-verification-report.md",),
-    "hwe4-review": ("hw-verification-report.md",),
     "mle1-requirements": ("ml-requirements.md", "ml-item-register.yaml"),
-    "mle1-review": ("ml-requirements.md",),
     "mle2-approach": ("ml-approach.md",),
-    "mle2-review": ("ml-approach.md",),
     "mle3-training": ("ml-training-report.md",),
-    "mle3-review": ("ml-training-report.md",),
     "mle4-evaluation": ("ml-evaluation-report.md",),
-    "mle4-review": ("ml-evaluation-report.md",),
     "sup1-quality": ("qa-plan.md", "qa-record-register.yaml"),
-    "sup1-review": ("qa-plan.md",),
     "sup8-config": ("configuration-management.md", "configuration-items.yaml",
                     "pipeline-baseline.json"),
-    "sup8-review": ("configuration-management.md",),
     "sup9-problem": ("known-issues.md", "issue-register.yaml"),
-    "sup9-review": ("known-issues.md",),
     "sup10-change": ("change-requests.md", "change-request-register.yaml"),
-    "sup10-review": ("change-requests.md",),
     "man1-charter": ("project-charter.md",),
-    "man1-review": ("project-charter.md",),
     "man2-requirements": ("requirements-baseline.md", "requirements-change-log.yaml"),
-    "man2-review": ("requirements-baseline.md",),
     "man3-project": ("project-plan.md",),
-    "man3-review": ("project-plan.md",),
     "man4-quality": ("quality-management.md", "quality-register.yaml"),
-    "man4-review": ("quality-management.md",),
     "acq1-preparation": ("acquisition-plan.md", "acquisition-requirements.yaml"),
-    "acq1-review": ("acquisition-plan.md",),
     "acq2-selection": ("supplier-selection.md", "supplier-selection.yaml"),
-    "acq2-review": ("supplier-selection.md",),
     "acq3-contract": ("contract-agreement.md", "contract-register.yaml"),
-    "acq3-review": ("contract-agreement.md",),
     "spl1-tendering": ("tender-plan.md", "tender-register.yaml"),
-    "spl1-review": ("tender-plan.md",),
     "sup2-verification": ("verification-plan.md", "verification-register.yaml"),
-    "sup2-review": ("verification-plan.md",),
     "sup3-validation": ("product-validation.md", "product-validation.yaml"),
-    "sup3-review": ("product-validation.md",),
     "sup4-joint-review": ("joint-review-report.md", "joint-review-register.yaml"),
-    "sup4-review": ("joint-review-report.md",),
     "sup5-audit": ("audit-report.md", "audit-register.yaml"),
-    "sup5-review": ("audit-report.md",),
     "sup6-evaluation": ("product-evaluation.md", "product-evaluation.yaml"),
-    "sup6-review": ("product-evaluation.md",),
     "sup7-documentation": ("documentation-plan.md", "document-index.yaml"),
-    "sup7-review": ("documentation-plan.md",),
     "pim1-establishment": ("process-definition.md", "process-assets.yaml"),
-    "pim1-review": ("process-definition.md",),
     "pim2-assessment": ("process-assessment.md", "process-assessment.yaml"),
-    "pim2-review": ("process-assessment.md",),
     "reu1-assets": ("reuse-asset-library.md", "reuse-assets.yaml"),
-    "reu1-review": ("reuse-asset-library.md",),
     "spl2-release": ("release-plan.md", "release-manifest.yaml"),
-    "spl2-review": ("release-plan.md",),
     "final-report": ("final-report.md",),
 }
 
