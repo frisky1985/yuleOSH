@@ -260,6 +260,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pipe_run.add_argument("--mock", action="store_true", help="Run in mock mode (no real LLM)")
     p_pipe_run.add_argument("--from-step", type=int, default=0,
                             help="Resume from step N (restores prior artifacts from last run)")
+    p_pipe_run.add_argument("--profile", default=None, help="Pipeline profile override")
+    p_pipe_run.add_argument("--only", action="append", default=None, metavar="STEP_OR_GATE",
+                            help="Run only selected steps/Gates; repeatable or comma-separated")
+    p_pipe_run.add_argument("--skip", action="append", default=None, metavar="STEP_OR_GATE",
+                            help="Explicitly skip steps/Gates; protected Gates remain mandatory")
+    p_pipe_run.add_argument("--not-applicable", action="append", default=None,
+                            metavar="STEP_OR_GATE",
+                            help="Declare steps/Gates N/A; requires --reason and --approved-by")
+    p_pipe_run.add_argument("--reason", default="", help="Reason for user skip/N-A decisions")
+    p_pipe_run.add_argument("--approved-by", default=None, help="Approver for N-A decisions")
+    p_pipe_run.add_argument("--dry-run", action="store_true",
+                            help="Preview the RunPlan without creating a session or executing steps")
     p_pipe_run.add_argument("spec", help="Specification file path")
     p_pipe_status = psub.add_parser("status", help="Show pipeline status")
     p_pipe_status.add_argument("name", nargs="?", help="Pipeline session name")
@@ -763,7 +775,13 @@ def main():
 
     elif args.command == "pipeline":
         if args.pipeline_sub == "run":
-            cmd_pipeline_run(args.spec, mock=args.mock, from_step=getattr(args, "from_step", 0))
+            cmd_pipeline_run(
+                args.spec, mock=args.mock,
+                from_step=getattr(args, "from_step", 0),
+                profile=args.profile, only=args.only, skip=args.skip,
+                not_applicable=args.not_applicable, reason=args.reason,
+                approved_by=args.approved_by, dry_run=args.dry_run,
+            )
         elif args.pipeline_sub == "status":
             cmd_pipeline_status(args.name)
         else:

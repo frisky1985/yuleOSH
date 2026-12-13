@@ -170,6 +170,9 @@ class PipelineSession:
         # 方向2 (2026-08-11): diff 裁剪决策（OSH_DIFF_SKIP=1 时由 orchestrator 写入）
         # G2: skip 显式报告 —— 每个决策 {step, reason} 进 session，禁止静默消失。
         self.diff_skip_decisions: list[dict] = []
+        # Unified per-run decision view. The 104-step registry remains unchanged;
+        # this field records profile/user/diff/resume actions for this run only.
+        self.run_plan: dict | None = None
         # 9.3.1 (2026-08-19 第九轮): 上下文安全强制化 — context_guard 水位
         # 检查结果（normal/reference/over_limit + 估算 tokens + 触发原因）。
         # 由 stages/llm.py _call_llm 写入, 报告 JSON 可见, 不静默降质。
@@ -324,6 +327,7 @@ class PipelineSession:
                 getattr(self, "verification_independence", {}),
                 self.artifacts,
                 diff_skip_decisions=getattr(self, "diff_skip_decisions", []),
+                run_plan=getattr(self, "run_plan", None),
             )
         ]
         return {
@@ -359,6 +363,7 @@ class PipelineSession:
             ),
             # Derived ASPICE activity view; execution facts remain in steps/ledger.
             "activity_results": activity_results,
+            "run_plan": getattr(self, "run_plan", None),
         }
 
 

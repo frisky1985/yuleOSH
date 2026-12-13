@@ -59,6 +59,21 @@ class ActivityResult:
         }
 
 
+def _plan_reason(decision: Mapping) -> str:
+    reason = str(decision.get("reason") or decision.get("action") or "planned")
+    approver = str(decision.get("approved_by") or "").strip()
+    return f"{reason}; approved by {approver}" if approver else reason
+
+
+def _plan_decisions(run_plan: Mapping | None) -> dict[str, Mapping]:
+    raw = (run_plan or {}).get("decisions", [])
+    return {
+        str(decision.get("step_key")): decision
+        for decision in raw
+        if isinstance(decision, Mapping) and decision.get("step_key")
+    }
+
+
 def _artifact_verdict(path: str | None) -> str:
     if not path:
         return ""
@@ -173,6 +188,8 @@ def _generation_overall(
     verification_status: str,
     evidence_status: str,
 ) -> str:
+    if generation_status == "not_applicable":
+        return "not_applicable"
     if "failed" in {generation_status, verification_status}:
         return "failed"
     if generation_status == "skipped":
@@ -192,6 +209,7 @@ def build_activity_results(
     artifacts: Mapping[str, str] | None = None,
     activities: Sequence[ProcessActivity] | None = None,
     diff_skip_decisions: Sequence[dict] | None = None,
+    run_plan: Mapping | None = None,
 ) -> list[ActivityResult]:
     from yuleosh.pipeline.step_handlers import PIPELINE_STEPS
 
@@ -210,6 +228,12 @@ def build_activity_results(
         for decision in (diff_skip_decisions or [])
         if isinstance(decision, dict) and decision.get("step")
     }
+    planned = _plan_decisions(run_plan)
+    skip_reasons.update({
+        key: _plan_reason(decision)
+        for key, decision in planned.items()
+        if decision.get("action") == "skipped"
+    })
     results: list[ActivityResult] = []
 
     for activity in coverage:
@@ -218,17 +242,26 @@ def build_activity_results(
         output_path = _output_path(step, artifact_paths, activity.step_key)
         own_ledger = ledger.get(activity.step_key) or {}
         own_errors = [str(error) for error in (step or {}).get("errors", [])]
+        own_plan = planned.get(activity.step_key, {})
+        own_na = own_plan.get("action") == "not_applicable"
 
         if activity.activity_type == "verification":
-            verification_status, reasons = _verification_state(
-                step, own_ledger, skip_reason
-            )
+            if own_na:
+                verification_status = "not_applicable"
+                reasons = [_plan_reason(own_plan)]
+            else:
+                verification_status, reasons = _verification_state(
+                    step, own_ledger, skip_reason
+                )
             evidence_path = own_ledger.get("evidence") or output_path
             evidence_refs, evidence_status, evidence_reasons = _evidence([evidence_path])
-            if verification_status in {"not_run", "skipped"}:
+            if verification_status in {"not_run", "skipped", "not_applicable"}:
                 evidence_reasons = []
                 evidence_status = "not_applicable"
-            status = _verification_overall(verification_status, evidence_status)
+            status = (
+                "not_applicable" if verification_status == "not_applicable"
+                else _verification_overall(verification_status, evidence_status)
+            )
             results.append(ActivityResult(
                 activity_id=activity.activity_id,
                 step_key=activity.step_key,
@@ -253,8 +286,12 @@ def build_activity_results(
             ))
             continue
 
-        generation_status = _generation_status(step, skip_reason)
-        reasons = own_errors + ([skip_reason] if skip_reason else [])
+        if own_na:
+            generation_status = "not_applicable"
+            reasons = own_errors + [_plan_reason(own_plan)]
+        else:
+            generation_status = _generation_status(step, skip_reason)
+            reasons = own_errors + ([skip_reason] if skip_reason else [])
         verifier_activity = coverage_by_id.get(activity.verified_by or "")
         verifier_step = None
         verifier_ledger: Mapping = {}
@@ -263,11 +300,16 @@ def build_activity_results(
         if verifier_activity is not None:
             verifier_step = step_by_key.get(verifier_activity.step_key)
             verifier_ledger = ledger.get(verifier_activity.step_key) or {}
-            verification_status, verifier_reasons = _verification_state(
-                verifier_step,
-                verifier_ledger,
-                skip_reasons.get(verifier_activity.step_key),
-            )
+            verifier_plan = planned.get(verifier_activity.step_key, {})
+            if verifier_plan.get("action") == "not_applicable":
+                verification_status = "not_applicable"
+                verifier_reasons = [_plan_reason(verifier_plan)]
+            else:
+                verification_status, verifier_reasons = _verification_state(
+                    verifier_step,
+                    verifier_ledger,
+                    skip_reasons.get(verifier_activity.step_key),
+                )
             reasons.extend(
                 f"{verifier_activity.step_key}: {reason}"
                 for reason in verifier_reasons
@@ -283,7 +325,7 @@ def build_activity_results(
         evidence_refs, evidence_status, evidence_reasons = _evidence([
             output_path, verification_path,
         ])
-        if generation_status in {"not_run", "skipped"}:
+        if generation_status in {"not_run", "skipped", "not_applicable"}:
             evidence_reasons = []
             evidence_status = "not_applicable"
         status = _generation_overall(

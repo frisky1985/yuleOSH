@@ -310,26 +310,31 @@ def _find_previous_session(spec_path: str, project_dir: str):
     Returns ``(updated_at, session_dir, data)`` or None.
     """
     from yuleosh.pipeline.session import resolve_sessions_root
-    base = resolve_sessions_root()
+    bases = [resolve_sessions_root(), Path(project_dir) / ".osh" / "sessions"]
     best = None
-    if not base.exists():
-        return None
     resolved = str(Path(spec_path).resolve())
-    for d in sorted(base.iterdir()):
-        if not d.is_dir():
+    seen_bases: set[Path] = set()
+    for base in bases:
+        if base in seen_bases:
             continue
-        sfile = d / "session.json"
-        if not sfile.exists():
+        seen_bases.add(base)
+        if not base.exists():
             continue
-        try:
-            data = json.loads(sfile.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            continue
-        if str(data.get("spec_path", "")) != resolved:
-            continue
-        ts = str(data.get("updated_at", ""))
-        if best is None or ts > best[0]:
-            best = (ts, d, data)
+        for d in sorted(base.iterdir()):
+            if not d.is_dir():
+                continue
+            sfile = d / "session.json"
+            if not sfile.exists():
+                continue
+            try:
+                data = json.loads(sfile.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                continue
+            if str(data.get("spec_path", "")) != resolved:
+                continue
+            ts = str(data.get("updated_at", ""))
+            if best is None or ts > best[0]:
+                best = (ts, d, data)
     return best
 
 
@@ -476,7 +481,11 @@ def run_pipeline(spec_path: str, name: Optional[str] = None, llm_client: Optiona
                 mock: bool = False, profile: Optional[str] = None, org_id: int = 0,
                 user_id: int | None = None, user_email: str | None = None,
                 from_step: int = 0, run_id: Optional[str] = None,
-                step_callback: Optional[Callable] = None):
+                step_callback: Optional[Callable] = None,
+                only_steps: Optional[list[str]] = None,
+                skip_steps: Optional[list[str]] = None,
+                not_applicable_steps: Optional[list[str]] = None,
+                plan_reason: str = "", plan_approved_by: Optional[str] = None):
     """Run the full OSH pipeline for a given spec.
 
     Args:
@@ -508,6 +517,7 @@ def run_pipeline(spec_path: str, name: Optional[str] = None, llm_client: Optiona
     # Deferred import from run shim so that test mocks on
     # yuleosh.pipeline.run.PIPELINE_STEPS and run._check_llm_key take effect.
     from yuleosh.pipeline.run import PIPELINE_STEPS as _steps, _check_llm_key as _check_key
+    _registry_steps = list(_steps)
     # 每步完成钩子: 由调用方注入 (如 API 一键跑的看板实时回写); None 时不触发。
     _step_callback = step_callback
 
@@ -555,65 +565,38 @@ def run_pipeline(spec_path: str, name: Optional[str] = None, llm_client: Optiona
         label = source_labels.get(constraints_source, "📋 Agent constraints loaded")
         print(f"   {label}")
 
-    # G-33: Profile validation
+    # Build one auditable decision view for profile, user, diff and resume.
+    # The stable registry is never mutated; only this run's selected list changes.
+    from yuleosh.pipeline.run_plan import RunPlanError, create_pipeline_run_plan
+
     project_dir = os.environ.get("OSH_HOME", os.path.dirname(os.path.abspath(spec_path)))
     try:
-        from yuleosh.ci.profile import validate_active_profile, filter_steps_for_profile, get_current_profile
-        active_profile = profile or get_current_profile(project_dir)
-        valid, msg = validate_active_profile(project_dir)
-        if not valid:
-            print(f"\n⚠️  Profile validation: {msg}")
-            print("   Falling back to 'safety' profile.")
-            active_profile = "safety"
-        else:
-            print(f"\n📋 Active profile: '{active_profile}' ({msg})")
-        _steps = filter_steps_for_profile(_steps, active_profile, project_dir)
-        if not _steps:
-            print("\n❌ No steps remaining after profile filtering!")
-            sys.exit(1)
-    except ImportError:
-        active_profile = "safety"
-        log.info("Profile module not available, using all steps")
-    except Exception as e:
-        log.warning("Profile validation skipped: %s", e)
-        active_profile = "safety"
-
-    # 方向2 (2026-08-11): diff 智能裁剪（OSH_DIFF_SKIP=1 显式开启）
-    # Evaluator 门槛 G1-G5:
-    #   G1 空 diff fail-safe（不裁剪）
-    #   G2 skip 显式报告（打印 + 写入 session）
-    #   G3 跨切面步骤不可跳过（CROSS_CUTTING_STEPS）
-    #   G5 block 级门禁不可裁剪（gate_policy）
-    diff_skip_decisions = []
-    try:
-        from yuleosh.ci.diff_planner import (
-            collect_changed_files,
-            get_step_file_globs,
-            is_enabled,
-            plan_skips,
-            skip_summary,
+        run_plan = create_pipeline_run_plan(
+            spec_path,
+            profile=profile,
+            only=only_steps,
+            skip=skip_steps,
+            not_applicable=not_applicable_steps,
+            reason=plan_reason,
+            approved_by=plan_approved_by,
+            from_step=from_step,
         )
-        from yuleosh.ci.gate_policy import load_gate_policy
-
-        if is_enabled():
-            _changed = collect_changed_files(project_dir)
-            _globs = get_step_file_globs()
-            _policy = load_gate_policy(project_dir)
-            diff_skip_decisions = plan_skips(
-                _steps, _changed, gate_policy=_policy, file_globs=_globs
-            )
-            if diff_skip_decisions:
-                _skip_keys = {d.step_key for d in diff_skip_decisions}
-                print(f"\n⏭️  {skip_summary(diff_skip_decisions)}")
-                print("   (OSH_DIFF_SKIP=1 — skipped steps will NOT run)")
-                _steps = [s for s in _steps if s[0] not in _skip_keys]
-                if not _steps:
-                    print("\n❌ No steps remaining after diff planning!")
-                    sys.exit(1)
-    except ImportError:
-        log.debug("diff_planner not available, skipping diff planning")
-    except Exception as e:
-        log.warning("Diff planning skipped: %s", e)
+    except RunPlanError as exc:
+        print(f"\n❌ Invalid RunPlan: {exc}", file=sys.stderr)
+        sys.exit(1 if str(exc).startswith("no steps remaining") else 2)
+    active_profile = run_plan.profile
+    print(f"\n📋 Active profile: '{active_profile}'")
+    for warning in run_plan.warnings:
+        if warning.startswith("profile validation:"):
+            print(f"   ⚠️  {warning}")
+    _steps = run_plan.select_steps(_steps)
+    diff_skip_decisions = run_plan.diff_decisions()
+    summary = run_plan.summary
+    print(
+        f"\n📋 RunPlan: profile='{active_profile}' run={summary['run']} "
+        f"skipped={summary['skipped']} not_applicable={summary['not_applicable']} "
+        f"resume={summary['resume']}"
+    )
 
     try:
         if name is None:
@@ -642,11 +625,10 @@ def run_pipeline(spec_path: str, name: Optional[str] = None, llm_client: Optiona
             session.development_mode = env_dev_mode
             print(f"   📝 development_mode from env: {env_dev_mode}")
         session.profile = active_profile
-        # G2 (方向2): diff 裁剪决策写入 session 报告（显式可见，禁止静默消失）
-        if diff_skip_decisions:
-            session.diff_skip_decisions = [d.to_dict() for d in diff_skip_decisions]
-        else:
-            session.diff_skip_decisions = []
+        # Persist every decision, including profile/user/N-A; retain the legacy
+        # diff-only field for existing readers and old session compatibility.
+        session.run_plan = run_plan.to_dict()
+        session.diff_skip_decisions = run_plan.diff_decisions()
 
         # ── Autonomy Phase 4: 历史运行召回（同 spec 指纹）──
         # 只提供避坑提示，不参与门禁判定；任何失败都不得阻断 pipeline。
@@ -700,6 +682,21 @@ def run_pipeline(spec_path: str, name: Optional[str] = None, llm_client: Optiona
             if _prev is None:
                 print(f"\n⚠️  未找到同 spec 的上一 session — 从步骤 1 开始")
                 from_step = 1
+                # The initial plan contains resume skips. Without restorable
+                # evidence those skips are invalid, so rebuild before registration.
+                run_plan = create_pipeline_run_plan(
+                    spec_path,
+                    profile=profile,
+                    only=only_steps,
+                    skip=skip_steps,
+                    not_applicable=not_applicable_steps,
+                    reason=plan_reason,
+                    approved_by=plan_approved_by,
+                    from_step=0,
+                )
+                _steps = run_plan.select_steps(_registry_steps)
+                session.run_plan = run_plan.to_dict()
+                session.diff_skip_decisions = run_plan.diff_decisions()
             else:
                 _prev_ts, _prev_dir, _prev_data = _prev
                 # r21q/r22: 恢复只带回 from_step 之前的前序产物 — 旧 session 的
@@ -759,8 +756,9 @@ def run_pipeline(spec_path: str, name: Optional[str] = None, llm_client: Optiona
         _ri = 0
         while _ri < len(_registered):
             step_idx, step_key, agent, step_name, handler = _registered[_ri]
-            # 断点续跑: 前序步骤标记 skipped（_execute_step 内处理）
-            if step_idx + 1 < from_step:
+            # Resume decisions are based on the stable global registry order,
+            # not the compressed session index after profile/user filtering.
+            if run_plan.decision_for(step_key).source == "resume":
                 session.steps[step_idx]["status"] = "skipped"
                 session.steps[step_idx]["completed_at"] = datetime.now().isoformat()
                 # detail 携带豁免标记：断点续跑跳过不算 P0 证据缺失（NC-12）。

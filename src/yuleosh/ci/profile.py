@@ -113,7 +113,9 @@ def get_profile_config(profile_name: str) -> Optional[dict]:
 # ------------------------------------------------------------------
 
 
-def validate_active_profile(project_dir: str) -> tuple[bool, str]:
+def validate_active_profile(
+    project_dir: str = "", profile_name: str | None = None
+) -> tuple[bool, str]:
     """Validate that the active profile from ci-config.yaml is valid.
 
     Returns (valid: bool, message: str).
@@ -127,28 +129,16 @@ def validate_active_profile(project_dir: str) -> tuple[bool, str]:
         return False, f"Cannot load ci-config.yaml: {e}"
 
     misra_cfg: MisraConfig = cfg.misra
-    profile_name = misra_cfg.active_profile or "safety"
+    profile_name = profile_name or misra_cfg.active_profile or "safety"
 
-    # Check if profile exists in builtin set
-    if profile_name not in BUILTIN_PROFILES:
+    # Built-in and user-defined profiles share one namespace.
+    config_profiles = misra_cfg.profiles or {}
+    available = set(BUILTIN_PROFILES) | set(config_profiles)
+    if profile_name not in available:
         return False, (
             f"Active profile '{profile_name}' not found. "
-            f"Available profiles: {', '.join(sorted(BUILTIN_PROFILES.keys()))}"
+            f"Available profiles: {', '.join(sorted(available))}"
         )
-
-    # Check custom profiles from config
-    config_profiles = misra_cfg.profiles or {}
-    if config_profiles:
-        if profile_name not in config_profiles and profile_name not in BUILTIN_PROFILES:
-            return False, (
-                f"Active profile '{profile_name}' not found in ci-config.yaml profiles. "
-                f"Defined profiles: {', '.join(sorted(config_profiles.keys()))}"
-            )
-
-    # Verify at least 2 profiles exist (builtin or config)
-    available = set(BUILTIN_PROFILES.keys())
-    if config_profiles:
-        available.update(config_profiles.keys())
 
     if len(available) < 2:
         return False, (
