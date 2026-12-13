@@ -141,6 +141,7 @@ yuleosh
 拓域 / 治事 / 供方 / 归一），九章共 81 个步位，余 12 位分散在各章内作为
 能力预留。九章只做导航与预算约束，不改变执行顺序与 Gate 契约；
 `validate_chapters` 在章数、连续性、单章 9 步上限或总预算被突破时报错。
+详见 [nine-chapters.md](nine-chapters.md)。
 
 ### 2.3 CI Layer — `src/yuleosh/ci/`
 
