@@ -240,7 +240,7 @@ class TestSchema:
         table_names = ["_meta", "pipelines", "ci_runs", "reviews", "evidence",
                         "projects", "organizations", "users", "org_projects",
                         "user_sessions", "usage_log", "subscriptions", "api_keys",
-                        "spec_cache"]
+                        "spec_cache", "collab_messages"]
         all_sql = " ".join(str(c) for c in execute_calls)
         for t in table_names:
             assert f"CREATE TABLE IF NOT EXISTS {t}" in all_sql, f"Missing table: {t}"

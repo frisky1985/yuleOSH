@@ -38,6 +38,12 @@ _STEP_FAILED = {"failed"}
 _RUN_TO_WS = {"running": "running", "failed": "failed",
               "completed": "done", "passed": "done"}
 
+# ── P1 问答（ADR-003）：确定性、只读、带引用 ──────────────────────────
+_CODE_QUESTION_HINTS = ("代码", "生成", "codegen", "护栏", "哪条需求", "为什么这样写", "注解", "实现")
+_CODE_ARTIFACT_HINTS = ("generated-code", "codegen-report")
+_CITE_LIMIT = {"normal": 8, "reference": 4, "over_limit": 1}
+_MAX_QUESTION_LEN = 2000
+
 
 class WorkspaceManager:
     def __init__(self, store=None, memory_store=None):
@@ -423,6 +429,159 @@ class WorkspaceManager:
         if isinstance(event, dict):
             return event.get("payload", event)
         return getattr(event, "payload", {}) or {}
+
+    # ── P1: 定向单 agent 问答（ADR-003）─────────────────────────────
+    #
+    # 约束（产品红线：写代码只有 codegen-deploy 一条路）：
+    #  - 只回答"当前 run 的可审计记录"，不生成/改写任何代码；
+    #  - 回答文案由步骤与工件字段确定性生成，不调用 LLM（可复现、可回放）；
+    #  - citations 为空 → grounded=False 且在正文显式标注"无工件依据"；
+    #  - 涉及代码的问题，citations 必须含代码/报告工件，否则视为未落地回答；
+    #  - 上下文组装走 context_guard，>50% 降级、>80% 只留引用（写回 context_mode）。
+
+    @staticmethod
+    def _is_code_artifact(path: str) -> bool:
+        p = (path or "").replace("\\", "/")
+        return any(h in p for h in _CODE_ARTIFACT_HINTS)
+
+    def _question_context(self, agent: str, steps: list[dict],
+                          artifacts: list[dict]) -> str:
+        lines = [f"# {agent} 的当前 run 记录"]
+        for s in steps:
+            line = f"- 步骤：{s.get('name') or s.get('step_id')} | 状态：{s.get('status')}"
+            if s.get("error"):
+                line += f" | 错误：{s.get('error')}"
+            if s.get("output_path"):
+                line += f" | 产物：{s.get('output_path')}"
+            lines.append(line)
+        for a in artifacts:
+            lines.append(f"- 工件：{a.get('path')}")
+        return "\n".join(lines)
+
+    def ask_question(self, workspace_id: int, agent: str, question: str,
+                     project_id=None, user: dict | None = None) -> dict:
+        """定向问一个 agent：返回带引用的确定性回答，并把问答对写入审计表。"""
+        agent = (agent or "").strip()
+        question = (question or "").strip()
+        if agent not in AGENT_ROLES:
+            raise WorkspaceError("unknown_agent", status=400,
+                                 details={"agents": list(AGENT_ROLES)})
+        if not question:
+            raise WorkspaceError("empty_question", status=400)
+        if len(question) > _MAX_QUESTION_LEN:
+            raise WorkspaceError("question_too_long", status=400,
+                                 details={"max_length": _MAX_QUESTION_LEN})
+
+        ws = self.store.get_workspace(workspace_id)
+        if ws is None:
+            raise WorkspaceError("workspace_not_found", status=404)
+        pid = str(project_id) if project_id else ws.get("active_project_id")
+        if pid is None:
+            raise WorkspaceError("project_not_in_workspace", status=404)
+        self._require_member(workspace_id, pid)
+
+        snap = self.get_snapshot(workspace_id, project_id=pid) or {}
+        run = snap.get("active_run")
+        run_id = run.get("run_id") if run else None
+        role = AGENT_ROLES[agent]
+        col = next((c for c in snap.get("columns", []) if c.get("agent") == agent), None)
+        steps = list(col.get("steps", [])) if col else []
+        artifacts = list(col.get("artifacts", [])) if col else []
+
+        # context_guard：把该角色的记录当作用户上下文估算水位，超阈值不静默截断。
+        from yuleosh.agent_registry import AGENT_SAFE_BASELINE
+        from yuleosh.pipeline.context_guard import estimate_context_level
+
+        context = self._question_context(agent, steps, artifacts)
+        level = estimate_context_level(AGENT_SAFE_BASELINE, f"{question}\n\n{context}")
+        context_mode = level.get("mode", "normal")
+
+        # 引用：失败步骤的产物优先，其余按路径稳定排序；数量随水位降级。
+        failed_paths = {s.get("output_path") for s in steps if s.get("status") == "failed"}
+        ordered = sorted(
+            artifacts,
+            key=lambda a: (0 if a.get("path") in failed_paths else 1, a.get("path") or ""),
+        )
+        limit = _CITE_LIMIT.get(context_mode, 4)
+        citations = [
+            {"artifact": a.get("path"), "evidence_id": None}
+            for a in ordered if a.get("path")
+        ][:limit]
+
+        is_code_question = any(h in question for h in _CODE_QUESTION_HINTS)
+        code_grounded = any(self._is_code_artifact(c["artifact"]) for c in citations)
+        grounded = bool(citations) and (code_grounded if is_code_question else True)
+
+        answer = self._compose_answer(
+            agent, steps, citations, context_mode, is_code_question, code_grounded,
+        )
+
+        actor = (user or {}).get("email") or (user or {}).get("user_id") or "user"
+        q_msg = self.store.add_collab_message(
+            workspace_id, kind="question", text=question, actor=str(actor),
+            role="human", run_id=run_id, project_id=pid,
+        )
+        a_msg = self.store.add_collab_message(
+            workspace_id, kind="answer", text=answer, actor=agent, role=role,
+            run_id=run_id, project_id=pid,
+            status="grounded" if grounded else "ungrounded",
+            artifact_ref=citations[0]["artifact"] if citations else None,
+            evidence_id=citations[0]["evidence_id"] if citations else None,
+        )
+        return {
+            "agent": agent,
+            "role": role,
+            "run_id": run_id,
+            "answer": answer,
+            "citations": citations,
+            "grounded": grounded,
+            "code_grounded": code_grounded,
+            "context_mode": context_mode,
+            "messages": [q_msg, a_msg],
+        }
+
+    @staticmethod
+    def _compose_answer(agent: str, steps: list[dict], citations: list[dict],
+                        context_mode: str, is_code_question: bool,
+                        code_grounded: bool) -> str:
+        """确定性文案：只复述步骤状态与工件路径，不做推断。"""
+        lines = [f"{agent} 基于当前 run 的可审计记录回答："]
+        if not steps:
+            lines.append("- 该角色在当前 run 中没有执行记录（可能尚未运行或步骤未落到该角色）。")
+        for s in steps:
+            name = s.get("name") or s.get("step_id") or "未命名步骤"
+            line = f"- 「{name}」状态：{s.get('status')}"
+            if s.get("error"):
+                line += f"，失败原因：{s.get('error')}"
+            if s.get("output_path"):
+                line += f"，产物：{s.get('output_path')}"
+            lines.append(line)
+        if citations:
+            lines.append("- 依据工件：" + "、".join(c["artifact"] for c in citations))
+        else:
+            lines.append("- 无工件依据：当前 run 没有该角色可引用的产物，不能据此确认实现细节。")
+        if is_code_question and not code_grounded:
+            lines.append(
+                "- 未找到代码/代码生成报告工件（artifacts/generated-code/** 或 codegen-report.md），"
+                "本次回答不构成对生成代码实现的确认；如需逐行解释，请先跑 codegen-deploy。"
+            )
+        if context_mode != "normal":
+            lines.append(f"- 上下文水位：{context_mode}（已按引用方式降级，未静默截断记录）。")
+        return "\n".join(lines)
+
+    def list_collab_messages(self, workspace_id: int, run_id: str | None = None,
+                             project_id=None, kind: str | None = None,
+                             limit: int = 200) -> dict:
+        if self.store.get_workspace(workspace_id) is None:
+            raise WorkspaceError("workspace_not_found", status=404)
+        pid = str(project_id) if project_id else None
+        if pid is not None:
+            self._require_member(workspace_id, pid)
+        return {
+            "messages": self.store.list_collab_messages(
+                workspace_id, run_id=run_id, project_id=pid, kind=kind, limit=limit,
+            )
+        }
 
 
 # ── 单例入口 ──────────────────────────────────────────────────────────

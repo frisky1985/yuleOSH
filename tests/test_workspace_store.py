@@ -22,6 +22,10 @@ WORKSPACE_METHODS = [
     "set_active_project",
     "set_workspace_status",
     "get_latest_pipeline_run_for_project",
+    # ADR-003 P1：协作问答审计表
+    "add_collab_message",
+    "get_collab_message",
+    "list_collab_messages",
 ]
 
 
@@ -49,8 +53,8 @@ def _table_exists(store, table):
 
 # ── A1: 迁移 v12 ──────────────────────────────────────────────────────
 
-def test_migration_version_is_15(store):
-    assert store.get_migration_version() == 15
+def test_migration_version_is_16(store):
+    assert store.get_migration_version() == 16
 
 
 def test_pipeline_runs_has_project_id_column(store):
@@ -61,7 +65,7 @@ def test_migration_v12_is_idempotent(store):
     # Re-running migrate must not raise (ALTER ADD COLUMN guarded).
     store._migrate()
     store._migrate()
-    assert store.get_migration_version() == 15
+    assert store.get_migration_version() == 16
     assert "project_id" in _table_cols(store, "pipeline_runs")
 
 

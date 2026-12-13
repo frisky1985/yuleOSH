@@ -146,6 +146,21 @@ class AbstractStore(ABC):
     @abstractmethod
     def get_latest_pipeline_run_for_project(self, project_id: str | int) -> Optional[dict]: ...
 
+    # ── collab_messages（ADR-003 P1 协作问答审计）────────────────────
+
+    @abstractmethod
+    def add_collab_message(self, workspace_id: int, kind: str, text: str,
+                           actor: str, role: str | None = None,
+                           run_id: str | None = None, project_id: str | None = None,
+                           status: str | None = None, artifact_ref: str | None = None,
+                           evidence_id: str | None = None) -> dict: ...
+    @abstractmethod
+    def get_collab_message(self, message_id: int) -> Optional[dict]: ...
+    @abstractmethod
+    def list_collab_messages(self, workspace_id: int, run_id: str | None = None,
+                             project_id: str | None = None, kind: str | None = None,
+                             limit: int = 200) -> list[dict]: ...
+
     # ── CI runs ────────────────────────────────────────────────────────
 
     @abstractmethod
