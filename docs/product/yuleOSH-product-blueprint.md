@@ -100,13 +100,13 @@
 | 阶段 | 动作 | 关键体验 |
 |---|---|---|
 | Day 0 | `pip install yuleosh && yuleosh init demo` | 2 分钟上手 |
-| Day 1 | `yuleosh pipeline run docs/spec.md` | 30 步全自动，看到代码+测试+证据包 |
+| Day 1 | `yuleosh pipeline run docs/spec.md` | 69 步全自动，看到代码+测试+证据包 |
 | Day 7 | 跑通自己项目的第一个 spec | 真实价值开始显现 |
 | Day 30 | 对比手工流程，量化 ROI | 决定是否付费 |
 
 > 注：流水线步数一律以 `src/yuleosh/pipeline/step_handlers/__init__.py` 中的
-> `PIPELINE_STEPS` **实测值为准**（2026-10-08 实测 **30 步** = 头部 SYS 系统层 6 步
-> + 既有软件层 24 步）。若实现变更，须同步更新本文，避免文档与代码漂移。
+> `PIPELINE_STEPS` **实测值为准**（2026-12-13 实测 **69 步** = SYS 系统层 6 步
+> + 软件核心链路 24 步 + 过程证据 39 步）。若实现变更，须同步更新本文，避免文档与代码漂移。
 
 ### 3.3 北极星场景（演示脚本）
 

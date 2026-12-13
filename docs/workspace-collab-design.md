@@ -8,7 +8,7 @@
 
 桌面端（Electron 壳 + Next.js 前端 + Python 后端端口 18788）已有：
 - 8 个角色化 agent（小明/小克/小马/小仓/Hermes/Claude/Codex/QEMU），见 `src/yuleosh/agent_registry.py`
-- Agent Pipeline（24 步，每步绑定 agent）
+- Agent Pipeline（69 步，每步绑定 agent；25 Gate / 九章导航）
 - 实时事件通道：`EventBus` + SSE `/api/v1/events/stream`（`since_id` 去重、退避重连、topic 过滤），见 `src/yuleosh/realtime.py` / `api/events.py`
 - 前端实时基建：`useRealtimeFeed`、`realtime-store.ts`、`sse.ts`
 - 长期记忆子系统（banks / observations / mental models / fused recall），双后端（SQLite + PG，`YULEOSH_DB_URL` 分派）

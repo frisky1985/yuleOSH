@@ -4,7 +4,7 @@
 > 定位：`pipeline` 包 step handlers 的「检查点 / 编排外壳层」
 
 ## 职责
-通用 Checkpoint Pipeline Engine：支持任意点注入(inject) + 自动续跑(resume) + 停止(stop) + 选中重跑(selected)，配套本地/容器执行器、产物交接、sqlite 状态后端（供看板读 24 步进度）。证据：`engine/__init__.py:4-8`、`engine/checkpoint.py:5-19`。
+通用 Checkpoint Pipeline Engine：支持任意点注入(inject) + 自动续跑(resume) + 停止(stop) + 选中重跑(selected)，配套本地/容器执行器、产物交接、sqlite 状态后端（供看板读 69 步进度）。证据：`engine/__init__.py:4-8`、`engine/checkpoint.py:5-19`。
 
 ## 关键文件与角色
 | 文件 | 角色 | 关键符号（file:line） |
@@ -14,7 +14,7 @@
 | `engine/executor.py` (113) | 执行器接口 | `make_executor` `:95`；`LocalExecutor` `:49`；`ContainerExecutor` `:43` |
 | `engine/subprocess_executor.py` (363) | 子进程隔离 | `make_subprocess_runner` `:298`；`worker_main` `:134` |
 | `engine/container_executor.py` (264) | 容器执行器 | `ContainerExecutor` `:43`；`register` `:260` |
-| `engine/agent_checkpoint.py` (195) | 24 步封装 | `create_agent_pipeline` `:73` |
+| `engine/agent_checkpoint.py` (195) | 69 步封装 | `create_agent_pipeline` `:73` |
 | `engine/ci_checkpoint.py` (328) | CI 层封装 | `create_ci_pipeline` `:77` |
 | `engine/project_venv.py` (148) | venv 隔离 | `ensure_project_venv` `:138` |
 | `engine/tenant_security.py` (195) | 容器凭据注入 | `load_credentials` `:90`；`audit_container_start` `:153` |
@@ -41,7 +41,7 @@
 - 引擎依赖 `project_dir/.yuleosh/checkpoint-state.json`（`checkpoint.py:146`）与可选 `checkpoint-state.db`（sqlite，`:179`）
 
 ## 与 pipeline 关系（重叠 vs 区分）
-- **依赖方向**：engine 依赖 `pipeline`（实现层）——`agent_checkpoint.py:19-22` import `pipeline.session.PipelineSession` + `pipeline.step_handlers.PIPELINE_STEPS`（24 步注册表，`pipeline/step_handlers/__init__.py:17-22`）。
+- **依赖方向**：engine 依赖 `pipeline`（实现层）——`agent_checkpoint.py:19-22` import `pipeline.session.PipelineSession` + `pipeline.step_handlers.PIPELINE_STEPS`（69 步注册表，`pipeline/step_handlers/__init__.py:17-22`）。
 - **区分**：`pipeline` 提供业务步骤 + `pipeline.run.run_pipeline`（CLI `pipeline run` 走此）。engine 叠加检查点/续跑/注入/停止 + 进程/容器隔离 + sqlite 看板。两条并行链路：① CLI `pipeline run`→orchestrator→`publish_state`；② 看板 rerun/resume→`CheckpointEngine`。
 
 ## 偏差 / 死代码 / ORPHAN（设计文档必记）

@@ -177,7 +177,7 @@
 | `_iter_project_dirs` | `(osh_home: str)` | 发现 OSH_HOME 下含 pipeline checkpoint 状态的项目目录（B5.2）。 | `ui/routes/pipeline_routes.py:481` |
 | `_iter_runnable_projects` | `(osh_home: str)` | 发现 OSH_HOME 下含 ``docs/spec.md`` 的可运行项目（一键跑数据源）。 | `ui/routes/pipeline_routes.py:524` |
 | `handle_pipeline_list` | `(handler: BaseHTTPRequestHandler, path: str)` | GET /api/v1/pipeline/list — 列出可用 pipeline（看板选择器数据源）。 | `ui/routes/pipeline_routes.py:577` |
-| `handle_pipeline_checkpoint` | `(handler: BaseHTTPRequestHandler, path: str)` | GET /api/v1/pipeline/checkpoint — CheckpointEngine 24 步实时状态（看板数据源）。 | `ui/routes/pipeline_routes.py:698` |
+| `handle_pipeline_checkpoint` | `(handler: BaseHTTPRequestHandler, path: str)` | GET /api/v1/pipeline/checkpoint — CheckpointEngine 69 步实时状态（看板数据源）。 | `ui/routes/pipeline_routes.py:698` |
 | `handle_pipeline_runs_history` | `(handler: BaseHTTPRequestHandler, path: str)` | GET /api/v1/pipeline/checkpoint/runs — 列出某 pipeline 的历史运行记录。 | `ui/routes/pipeline_routes.py:801` |
 | `_load_run_row` | `(engine, run_id: str)` | 读取单条运行记录（含快照）；异常时返回 None（看板容错）。 | `ui/routes/pipeline_routes.py:830` |
 | `_parse_snapshot` | `(row: dict)` | 把 run 记录的 snapshot 字段解析成 checkpoint state dict。 | `ui/routes/pipeline_routes.py:839` |

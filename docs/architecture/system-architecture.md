@@ -1,6 +1,6 @@
 # yuleOSH 系统架构与 Pipeline 流程详解
 
-> **版本**: v3.12.x (main=02958fb) | 全量 10327 passed / 0 failed / cov 83.94%
+> **版本**: 2026-12-13 | 69 步执行层 / 25 Gate（G0–G24）/ 九章导航
 > **定位**: 嵌入式软件合规开发自动化平台（ASPICE SWE 辅助工具）
 > **形态**: CLI 优先 + Web Dashboard + 开源（Elastic-2.0）
 
@@ -19,7 +19,7 @@
 │                        Application 层                               │
 │   OpenSpec Engine    Agent Pipeline     CI/CD Engine    Loop Engine │
 │   spec/              pipeline/          ci/             loop_engine/│
-│   (SHALL 解析/校验/   (33 步编排)        (L1/L2/L3)      (KPI→工单   │
+│   (SHALL 解析/校验/   (69 步编排)        (L1/L2/L3)      (KPI→工单   │
 │    diff/状态机)                        + 4-Agent Review   →lesson)  │
 └──────────┬──────────────────────────────┬───────────────────────────┘
            ▼                              ▼
@@ -44,7 +44,7 @@
 | 模块 | 职责 | 关键文件 |
 |------|------|---------|
 | `spec/` | OpenSpec 解析/校验/diff/状态机 | merge.py, validate.py |
-| `pipeline/` | 33 步 Agent 编排 | step_handlers/__init__.py, orchestrator.py |
+| `pipeline/` | 69 步 Agent 编排 | step_handlers/__init__.py, orchestrator.py |
 | `ci/` | 3 层 CI + MISRA + 覆盖率 | layers/, misra_report/, coverage_* |
 | `llm/` | 多模型 + fallback 降级链 + RAG | providers/, fallback.py, rag/ |
 | `kb/` | 知识库（文章/Lesson/FMEA） | store.py, models.py |
@@ -59,66 +59,75 @@
 
 ---
 
-## 二、完整 Pipeline 流程（24 子步骤，10 Gate 编排层，SWE.1~SWE.6 映射）
+## 二、完整 Pipeline 流程（69 步，25 Gate，九章导航）
 
 > 来源: `src/yuleosh/pipeline/step_handlers/__init__.py` PIPELINE_STEPS（真实注册清单）
-> 编排: `src/yuleosh/pipeline/gates.py` GATES（10 Gate 对外稳定契约，R1-R4 分层原则见 RULES.md §14）
+> 编排: `src/yuleosh/pipeline/gates.py` GATES（25 Gate，G0–G24，对外稳定契约）
+> 导航: `src/yuleosh/pipeline/chapters.py` CHAPTERS（九章，9×9 步位预算）
 > 执行: `yuleosh pipeline run docs/spec.md` → orchestrator 逐步骤执行 → session.json 记录产物
 
-### 阶段总览（按 ASPICE 过程域分组）
+### 阶段总览（九章）
 
-```
-SWE.1 需求 ──▶ SWE.2 架构 ──▶ SWE.3 编码 ──▶ SWE.4 单元验证 ──▶ SWE.5 集成 ──▶ SWE.6 合格性
-   │              │              │               │                │              │
- G1(4步)        G2(2步)        G3/G4/G5(5步)    G6(2步)         G7/G8/G9(8步)   G10(2步)
-```
+| 章 | 名 | 步数 | 步范围 | 覆盖 Gate |
+|---|---|---|---|---|
+| 一 | 立基 | 8 | `sys-requirements` → `super-analysis` | G0、G1 |
+| 二 | 明需 | 8 | `prd` → `internal-code-review` | G1、G2、G3 |
+| 三 | 谋测 | 7 | `claude-review` → `c-unit-test` | G4、G5、G6 |
+| 四 | 集成 | 7 | `code-review` → `fault-injection` | G7、G8 |
+| 五 | 守门 | 8 | `merge-gate` → `pim3-improvement` | G9–G16 |
+| 六 | 拓域 | 8 | `hwe1-requirements` → `mle4-evaluation` | G17、G18 |
+| 七 | 治事 | 8 | `sup1-quality` → `man4-quality` | G19、G20 |
+| 八 | 供方 | 7 | `acq1-preparation` → `sup4-joint-review` | G21、G22 |
+| 九 | 归一 | 8 | `sup5-audit` → `final-report` | G22、G23、G24 |
 
-### 编排层 10 Gate（对外稳定契约，R2 变更须老板/架构评审拍板）
+合计 **69 步 / 81 步位，余 12**。九章只做导航与预算约束，不参与执行与门禁判定。
+完整映射见 [nine-chapters.md](nine-chapters.md)。
 
-| Gate | 名称 | 子步骤 |
-|:----:|:-----|:-------|
-| G1 | SWE.1 需求 Gate | spec-check, super-analysis, prd, prd-review |
-| G2 | SWE.2 架构 Gate | architecture, arch-review |
-| G3 | SWE.3 实现 Gate | development, development-review, codegen-deploy, internal-code-review |
-| G4 | 方案评审 Gate | claude-review |
-| G5 | 测试规划 Gate | test-planning |
-| G6 | SWE.4 单元验证 Gate | verify-loop, c-unit-test |
-| G7 | SWE.5 集成 Gate | code-review, misra-review, integration-test, qemu-verify, coverage-review |
-| G8 | 安全门禁 Gate | review-critical-safety, fault-injection |
-| G9 | 合并门禁 Gate | merge-gate（CM Gate: KG 一致性 + 仓库管理检查） |
-| G10 | SWE.6 合格性 Gate | test-qualification, final-report |
+### 编排层 25 Gate（G0–G24，对外稳定契约）
+
+| Gate | 名称 | 章 | 步数 |
+|:----:|:-----|:--:|:----:|
+| G0 | SYS 系统层 Gate | 一 | 6 |
+| G1 | SWE.1 需求 Gate | 一、二 | 4 |
+| G2 | SWE.2 架构 Gate | 二 | 2 |
+| G3 | SWE.3 实现 Gate | 二 | 4 |
+| G4 | 方案评审 Gate | 三 | 1 |
+| G5 | 测试规划 Gate | 三 | 1 |
+| G6 | SWE.4 单元验证 Gate | 三 | 5 |
+| G7 | SWE.5 集成 Gate | 四 | 5 |
+| G8 | 安全门禁 Gate | 四 | 2 |
+| G9 | 合并门禁 Gate | 五 | 1 |
+| G10 | SWE.6 合格性 Gate | 五 | 1 |
+| G11 | VAL.1 确认 Gate | 五 | 1 |
+| G12 | MAN.6 测量 Gate | 五 | 1 |
+| G13 | MAN.5 风险管理 Gate | 五 | 1 |
+| G14 | ACQ.4 供应商监控 Gate | 五 | 1 |
+| G15 | REU.2 复用管理 Gate | 五 | 1 |
+| G16 | PIM.3 过程改进 Gate | 五 | 1 |
+| G17 | HWE 硬件工程 Gate | 六 | 4 |
+| G18 | MLE 机器学习工程 Gate | 六 | 4 |
+| G19 | SUP 支持过程 Gate | 七 | 4 |
+| G20 | MAN 管理过程 Gate | 七 | 4 |
+| G21 | ACQ/SPL 采购与供应 Gate | 八 | 4 |
+| G22 | SUP 扩展支持过程 Gate | 八、九 | 6 |
+| G23 | PIM/REU 组织过程 Gate | 九 | 3 |
+| G24 | SPL.2 产品发布 Gate | 九 | 2 |
 
 > gate status = 内部子步骤最差状态（failed > retry > skipped > passed），
 > 报告聚合输出 `.osh/sessions/<id>/gate-summary.json`。
+> G11–G24 的「生成 + 确定性门禁」已合并为单步：门禁仍执行，只是不再单列节点；
+> 36 对映射以 `gates.DETERMINISTIC_GATE_PAIRS` 为准。
 
 ### 逐步骤清单
 
-| # | 步骤 key | 执行 Agent | 步骤名 | Gate | SWE 映射 |
-|---|---------|-----------|--------|:----:|:--------:|
-| 1 | `spec-check` | 小明 | OpenSpec 合规检查 | G1 | SWE.1 |
-| 2 | `super-analysis` | 小明 | S.U.P.E.R 启动分析（新需求）| G1 | SWE.1 |
-| 3 | `prd` | Hermes | 产品需求分析 | G1 | SWE.1 |
-| 4 | `prd-review` | 小马 | PRD 双视角审查（质量 + 产品 advisory）| G1 | SWE.1 |
-| 5 | `architecture` | Claude | 架构设计 | G2 | SWE.2 |
-| 6 | `arch-review` | 小克 | 架构审查 | G2 | SWE.2 |
-| 7 | `development` | Claude | 开发计划与代码实现 | G3 | SWE.3 |
-| 8 | `development-review` | 小克 | 开发产物审查（2026-08-19 前移）| G3 | SWE.3 |
-| 9 | `codegen-deploy` | 小明 | 代码产物部署（护栏备份/回滚）| G3 | SWE.3 |
-| 10 | `internal-code-review` | 小克 | 代码实现预审 | G3 | SWE.3 |
-| 11 | `claude-review` | Claude | 方案评审（外部 agent，先挑战 spec 假设）| G4 | SWE.3 |
-| 12 | `test-planning` | Claude | 测试规划（注入 claude-review blockers/suggestions）| G5 | SWE.3 |
-| 13 | `verify-loop` + `self-test-review` | 小克 / Codex | 自测循环（self-test → codex-verify）与独立审查 | G6 | SWE.4 |
-| 14 | `c-unit-test` | 小克 | C 单元测试（Unity/Ceedling）| G6 | SWE.4 |
-| 15 | `code-review` | 小克 | 集成审查超集（code + 嵌入式 12 专项合并）| G7 | SWE.5 |
-| 16 | `misra-review` | 小马 | MISRA 合规审查（前置到单元测试后）| G7 | SWE.5 |
-| 17 | `integration-test` | 小克 | 接口集成测试 | G7 | SWE.5 |
-| 18 | `qemu-verify` | 小克 | QEMU 仿真验证（qemu-run + c-coverage-gate 合并）| G7 | SWE.5 |
-| 19 | `coverage-review` | 小马 | 测试覆盖审查（测试后评估）| G7 | SWE.5 |
-| 20 | `review-critical-safety` | 小明 | **⛔ 关键安全异常阻塞检查（P0 GATE）** | G8 | SWE.5 |
-| 21 | `fault-injection` | 小克 | 故障注入测试 | G8 | SWE.5/6 |
-| 22 | `merge-gate` | 小仓 | **CM Gate**（KG 图一致性 + 仓库管理 4 检查）| G9 | — |
-| 23 | `test-qualification` | 小明 | 合格性测试 | G10 | SWE.6 |
-| 24 | `final-report` | 小明 | 最终报告 | G10 | SWE.6 |
+69 步完整清单（全局步号、step_key、Agent、Gate）见
+[nine-chapters.md §4](nine-chapters.md#4-章节映射明细)，此处不再重复维护，避免两处漂移。
+
+分布要点：
+
+- 第 1–38 步：系统层 + SWE.1–SWE.6 核心软件链路（对应 G0–G16）；
+- 第 39–69 步：HWE/MLE/SUP/MAN/ACQ/SPL/PIM/REU 过程证据（G17–G24）；
+- 其中 36 步是「生成 + 确定性门禁」合并步，全部位于第五至第九章。
 
 > 注: 嵌入式专项审查（linker/startup/rtos/memory/bsp/build/power/stack/mmio +
 > interrupt/nvm/watchdog/timing = 12 专项）已合并进 `code-review` 超集步骤，
@@ -126,28 +135,28 @@ SWE.1 需求 ──▶ SWE.2 架构 ──▶ SWE.3 编码 ──▶ SWE.4 单�
 
 ### 审查步骤归属表
 
-```
-文档审查类 → G1(prd-review) G2(arch-review) G3(development-review)
-             G6(self-test-review) G7(misra-review, coverage-review)
-代码审查类 → G3(internal-code-review) G7(code-review 超集: 集成审查 + 12 专项)
-门禁类     → G8(review-critical-safety)
-外部评审   → G4(claude-review)
-产品评审   → G1(prd-review 双视角: 质量 + 产品, advisory 建议性)
-```
+| 类别 | 步骤（审查者） |
+|:--|:--|
+| 系统/文档审查 | G0 `sys-req-review`(Codex)、G1 `prd-review`(小马)、G2 `arch-review`(Codex)、G3 `development-review`(Codex)、G6 `self-test-review`(Codex)、G7 `misra-review`/`coverage-review`(小马) |
+| 代码审查 | G3 `internal-code-review`(Codex)、G7 `code-review` 超集(Codex：集成审查 + 12 专项) |
+| 阻断门禁 | G8 `review-critical-safety`(小明，P0 不可跳过) |
+| 外部评审 | G4 `claude-review`(Claude，咨询性) |
+| 过程证据 | G11–G24 的「生成 + 确定性门禁」合并步（确定性校验，归属对应生成步骤） |
 
-### 角色矩阵（九角色链条）
+### 角色矩阵（八 Agent，生成与审查分离）
 
-| 链条 | 角色 | 职责 |
+| 链条 | Agent | 职责 |
 |:--|:--|:--|
-| 项目 | 小明 | 编排 + 进度/风险 |
-| 产品 | Hermes | PRD 生成，产品蓝图 product-blueprint 对齐 |
-| 需求 | 小明 | S.U.P.E.R 分析，spec 契约 |
-| 架构 | Claude | arch-review 外部评审 |
-| 开发 | Claude/Codex | development/codegen + 测试验证 |
-| 审查 | 小马 | prd-review/arch-review/development-review/code-review/misra-review |
-| 测试 | Codex/小克 | codex-verify + 单测/集成 |
-| 合规 | 小马(MISRA) + 小明(P0 门禁) | MISRA 合规 + P0 安全门禁 |
-| 仓库管理 | 小仓(CM) | merge-gate CM Gate：工作区清洁/提交规范/产物泄漏/部署护栏 |
+| 项目/交付 | 小明 | 编排、进度/风险、`codegen-deploy`、`test-qualification`、`final-report` |
+| 产品 | Hermes | `prd` 产品需求分析 |
+| 系统层 | 小明/Claude/小克 | SYS.1–5 系统需求/架构/验证/集成/确认；`spec-check`、`super-analysis` 归小明 |
+| 架构 | Claude | `architecture` 设计；`claude-review` 外部评审 |
+| 实现 | Claude | `development` 代码实现 |
+| 测试工程 | 小克 | 用例/测试代码生成、`verify-loop`、单元/集成/QEMU/故障注入 |
+| 验证 | Codex | `arch-review`、`development-review`、`internal-code-review`、`code-review`、`self-test-review`、`sys-req-review` |
+| 质量 | 小马 | `prd-review`、`misra-review`、`coverage-review` |
+| 合规 | 小明 + 小马 | P0 安全门禁 + MISRA 合规 |
+| 仓库管理 | 小仓 | `merge-gate` CM Gate + 第五至九章过程证据 |
 
 ### 执行机制
 
@@ -174,12 +183,13 @@ SWE.1 需求 ──▶ SWE.2 架构 ──▶ SWE.3 编码 ──▶ SWE.4 单�
 ```
 
 **关键设计**:
-1. **多 Agent 矩阵**: 小明（编排/合规）、Hermes（产品/需求）、Claude（生成/方案评审）、小克（嵌入式专家审查/测试）、小马（质量/合规审查）、小仓（仓库管理 CM）——生成与审查分离
-2. **两层视图**: 执行层 24 子步骤（外部 agent 独立超时 / P0 门禁 / --from-step / step_cache 全保留）+ 编排层 10 Gate（对外稳定契约，gate status = 子步骤最差状态）
+1. **多 Agent 矩阵**: 小明（编排/合规）、Hermes（产品/需求）、Claude（架构/方案评审）、小克（测试工程）、Codex（独立验证）、小马（质量审查）、小仓（仓库管理 CM + 过程证据）——**生成与审查分离：小克只生产，Codex 只验证**
+2. **三层视图**: 执行层 69 步（外部 agent 独立超时 / P0 门禁 / --from-step / step_cache 全保留）+ 编排层 25 Gate（G0–G24，gate status = 子步骤最差状态）+ 九章导航（81 步位预算，只读）
 3. **上下文安全**: context_guard 三档水位（≤50% 正常 / 50-80% 引用式注入 / >80% over_limit），禁止静默尾部截断
 4. **⛔ P0 关键门**: review-critical-safety 是阻塞门，检测到关键安全异常直接卡停
 5. **CM Gate**: merge-gate 扩展为仓库管理门禁（工作区清洁 warning / 提交规范 / 产物泄漏阻断 / 部署护栏），角色=小仓
 6. **Profile 过滤**: 按项目类型（autosar/embedded/generic）过滤步骤
+7. **确定性评审合并**: 36 个「生成 + 确定性门禁」合并为单步，任一半失败即整步失败；证据文件与过程级状态由步骤报告保留
 
 ---
 
@@ -249,4 +259,4 @@ GitHub Actions: ci.yml (3.10~3.13 矩阵) + nightly-compose.yml (每晚验证) +
 
 ## 七、一句话架构总结
 
-> **yuleOSH = OpenSpec 需求引擎 + 33 步多 Agent 流水线（生成/审查分离）+ 3 层 CI/CD + 追溯知识图谱 + 审计哈希链**，覆盖 ASPICE SWE.1~SWE.6 全过程的嵌入式合规自动化平台。
+> **yuleOSH = OpenSpec 需求引擎 + 69 步多 Agent 流水线（生成/审查分离）+ 3 层 CI/CD + 追溯知识图谱 + 审计哈希链**，覆盖 ASPICE SWE.1~SWE.6 全过程的嵌入式合规自动化平台。

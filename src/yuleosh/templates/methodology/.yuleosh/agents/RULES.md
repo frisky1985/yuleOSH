@@ -430,9 +430,10 @@ The loop chain covers, but is not limited to:
 
 ## 14. 编排层/执行层分层原则 + 角色矩阵 (2026-08-19 老板拍板)
 
-> 背景：pipeline 重构为「24 子步骤执行层 + 10 Gate 编排层」。老板钦定：
-> 编排层 10 Gate 是对外稳定契约（对齐 ASPICE 过程域），一旦约定不再变动；
-> 所有修正/调整/规则变更/handler 增删都发生在执行层（24 子步骤内部）。
+> 背景：pipeline 为「69 步执行层 + 25 Gate 编排层（G0–G24）+ 九章导航」。
+> 编排层 25 Gate 是对外稳定契约（对齐 ASPICE 过程域），一旦约定不再变动；
+> 所有修正/调整/规则变更/handler 增删都发生在执行层（69 步内部）。
+> 其中 36 个「生成 + 确定性门禁」已合并为单步，门禁仍执行，只是不再单列节点。
 
 ### 14.1 分层原则 R1-R4
 
@@ -445,26 +446,27 @@ The loop chain covers, but is not limited to:
 - 编排层 GATES 常量变更 SHALL 同步 gate-summary / README / HTML（R4）。
 
 **R3 契约守护 (SHALL)**：
-- `validate_gates_contract` SHALL 断言：所有 24 子步骤被 gate 全覆盖、无重复、
+- `validate_gates_contract` SHALL 断言：所有 69 步被 gate 全覆盖、无重复、
   无悬挂、顺序一致（tests/test_step_handlers_init_deep.py TestGatesContract）。
 - gate status 聚合语义 failed > retry > skipped > passed 不得破坏。
 
 **R4 文档同步 (SHALL)**：
 - 执行层改动若改变子步骤 gate 归属 → SHALL 同步 gate-summary / README / HTML。
 
-### 14.2 角色矩阵（九角色链条）
+### 14.2 角色矩阵（八 Agent，生成与审查分离）
 
 | 链条 | 角色 | 职责 |
 |:--|:--|:--|
-| 项目 | 小明 | 编排 + 进度/风险 |
-| 产品 | Hermes | PRD 生成，产品蓝图 product-blueprint 对齐 |
-| 需求 | 小明 | S.U.P.E.R 分析，spec 契约 |
-| 架构 | Claude | arch-review 外部评审 |
-| 开发 | Claude/Codex | development/codegen + 测试验证 |
-| 审查 | 小马 | prd-review/arch-review/development-review/code-review/misra-review |
-| 测试 | Codex/小克 | codex-verify + 单测/集成 |
-| 合规 | 小马(MISRA) + 小明(P0 门禁) | MISRA 合规 + P0 安全门禁 |
-| 仓库管理 | 小仓(CM) | merge-gate CM Gate：工作区清洁/提交规范/产物泄漏/部署护栏 |
+| 项目/交付 | 小明 | 编排、进度/风险、`codegen-deploy`、`test-qualification`、`final-report` |
+| 产品 | Hermes | `prd` 产品需求分析 |
+| 系统层 | 小明/Claude/小克 | SYS.1–5；`spec-check`、`super-analysis` 归小明 |
+| 架构 | Claude | `architecture` 设计；`claude-review` 外部评审 |
+| 实现 | Claude | `development` 代码实现 |
+| 测试工程 | 小克 | 用例/测试代码生成、`verify-loop`、单元/集成/QEMU/故障注入 |
+| 验证 | Codex | `arch-review`、`development-review`、`internal-code-review`、`code-review`、`self-test-review`、`sys-req-review` |
+| 质量 | 小马 | `prd-review`、`misra-review`、`coverage-review` |
+| 合规 | 小明 + 小马 | P0 安全门禁 + MISRA 合规 |
+| 仓库管理 | 小仓 | `merge-gate` CM Gate + 第五至九章过程证据 |
 
 **SHALL**：
 - merge-gate 步骤角色 SHALL 是「小仓」（CM），负责 4 项确定性 CM 检查。
@@ -473,14 +475,13 @@ The loop chain covers, but is not limited to:
 
 ### 14.3 审查步骤归属表
 
-```
-文档审查类 → G1(prd-review) G2(arch-review) G3(development-review)
-             G6(self-test-review) G7(misra-review, coverage-review)
-代码审查类 → G3(internal-code-review) G7(code-review 超集: 集成审查 + 12 专项)
-门禁类     → G8(review-critical-safety)
-外部评审   → G4(claude-review)
-产品评审   → G1(prd-review 双视角: 质量 + 产品, advisory 建议性)
-```
+| 类别 | 步骤（审查者） |
+|:--|:--|
+| 系统/文档审查 | G0 `sys-req-review`(Codex)、G1 `prd-review`(小马)、G2 `arch-review`(Codex)、G3 `development-review`(Codex)、G6 `self-test-review`(Codex)、G7 `misra-review`/`coverage-review`(小马) |
+| 代码审查 | G3 `internal-code-review`(Codex)、G7 `code-review` 超集(Codex) |
+| 阻断门禁 | G8 `review-critical-safety`(小明，P0 不可跳过) |
+| 外部评审 | G4 `claude-review`(Claude，咨询性) |
+| 过程证据 | G11–G24 的「生成 + 确定性门禁」合并步 |
 
 **SHALL**：
 - prd-review 产品视角 SHALL 是建议性（advisory=True），不改变 fail/pass 语义；

@@ -150,8 +150,8 @@ printf '%s\n%s\n' \
   "gates": [ { "gate": "G0", "status": "passed" }, { "gate": "G2", "status": "failed" } ],
   "not_run_gates": ["G6"],
   "contracts": [ { "key": "prd", "contract_version": "prd-v1", "compliance": "legacy", "blocking_count": 0 } ],
-  "steps_total": 104,
-  "steps_completed": 104
+  "steps_total": 69,
+  "steps_completed": 69
 }
 ```
 

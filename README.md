@@ -158,7 +158,7 @@ Test Planning → Code Review → CI Run → Evidence Pack → Deployment
                               ▼                       ▼                    ▼
                       SHALL/SHOULD/MAY         25-Gate                C + Python
                       + GIVEN/WHEN/THEN        (G0-G24) over          Firmware
-                                                102 execution steps
+                                                69 execution steps
                                                                          │
                               ┌──────────────────────────────────────────┘
                               ▼
@@ -197,11 +197,12 @@ Test Planning → Code Review → CI Run → Evidence Pack → Deployment
 </details>
 
 <details>
-<summary><strong>2. Agent Pipeline</strong> — 25-gate orchestration (G0-G24) over 102 execution steps (ASPICE V-model)</summary>
+<summary><strong>2. Agent Pipeline</strong> — 25-gate orchestration (G0-G24) over 69 execution steps (ASPICE V-model)</summary>
 
-- 25-gate orchestration (G0-G24) over 102 deterministic execution steps: spec → SDD → DDD → code → test → review → release
+- 25-gate orchestration (G0-G24) over 69 execution steps: spec → SDD → DDD → code → test → review → release
+- Nine-chapter navigation (立基/明需/谋测/集成/守门/拓域/治事/供方/归一) with an 81-slot budget
 - Full ASPICE process coverage — 47 process areas: SWE.1~6, SYS.1~5, HWE.1~4, MLE.1~4, SUP.1~10, MAN.1~6, ACQ.1~4, SPL.1~2, PIM.1~3, REU.1~2, VAL.1
-- Every process area has a deterministic generation step plus a deterministic review gate (no auto-green without evidence)
+- Every process area has a deterministic generation step with an embedded deterministic review gate (no auto-green without evidence)
 - LLM-agnostic client (OpenAI-compatible API)
 - Blocking review gates before each stage transition
 - S.U.P.E.R. startup analysis for new requirements
@@ -270,7 +271,7 @@ Test Planning → Code Review → CI Run → Evidence Pack → Deployment
 yuleOSH/
 ├── src/yuleosh/
 │   ├── spec/          OpenSpec parser, validator, differ
-│   ├── pipeline/      Agent pipeline orchestrator (102 steps, 25 gates)
+│   ├── pipeline/      Agent pipeline orchestrator (69 steps, 25 gates)
 │   ├── ci/            3-layer CI/CD with dependency chaining
 │   ├── review/        multi-role review matrix + external agent dual-track + resource predictor
 │   ├── codegen/       D3 code generation + compile verify + auto-repair

@@ -153,8 +153,8 @@ cd my-project
 yuleosh pipeline run docs/spec.md
 ```
 
-跑完 exit code 0 = 成功。完整 pipeline 是 24 子步骤 + 10 Gate 编排层（r22 重构，
-2026-08-19）:
+跑完 exit code 0 = 成功。完整 pipeline 是 69 步 + 25 Gate（G0–G24）+ 九章导航
+（9×9=81 步位预算，当前余 12）:
 
 ```
 spec-check          OpenSpec 合规检查                [G1 SWE.1]
@@ -181,6 +181,9 @@ test-qualification  SWE.6 合格性测试                 [G10 SWE.6]
 final-report        最终报告（session 置 completed）  [G10 SWE.6]
 ```
 
+> 以上是核心软件链路（25 步）；其余 44 步为系统层与过程证据步骤
+> （HWE/MLE/SUP/MAN/ACQ/SPL/PIM/REU），完整 69 步清单与九章映射见
+> [nine-chapters.md](../architecture/nine-chapters.md)。
 > 嵌入式专项审查（linker/startup/rtos/memory/bsp/build/power/stack/mmio +
 > interrupt/nvm/watchdog/timing = 12 专项）已合并进 `code-review` 超集步骤，
 > 对外显示一个步骤，内部顺序执行（能力不损失）。
