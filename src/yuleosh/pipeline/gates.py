@@ -9,8 +9,8 @@ Pipeline 编排层 — 25 Gate 视图 (方案 B, 2026-08-19 老板第五轮拍�
 后续补齐 VAL.1 / MAN.6 / MAN.5 / 管理支撑组 ACQ.4 / REU.2 / PIM.3 / SPL.2、
 HWE.1~4 / MLE.1~4、SUP.1/8/9/10、MAN.1/2/4 及剩余 13 域).
 
-执行层保持 102 子步骤（外部 agent 独立超时 / P0 门禁 / --from-step /
-step_cache 全保留；M1 头部插入 SYS 系统层 6 步）；编排层新增 GATES 视图，
+执行层当前为 104 个子步骤，以 PIPELINE_STEPS 为唯一事实源（外部 agent 独立超时 /
+P0 门禁 / --from-step / step_cache 全保留）；编排层 GATES 视图为 25 Gate，
 对外稳定契约（对齐 ASPICE 过程域，含 SYS 系统层 G0），一旦约定不再变动
 （分层原则 R1-R4，见 RULES.md §12）。
 
@@ -25,7 +25,7 @@ REUSABLE_STEPS (spec-check / codegen-deploy) 复用是设计允许的, 豁免此
 
 GATES ↔ PIPELINE_STEPS 契约（R3 守护，由 tests/test_step_handlers_init_deep.py
 的 GATES 契约测试断言）:
-  - 全覆盖: 每个 24 子步骤恰好属于一个 gate
+  - 全覆盖: 每个执行子步骤恰好属于一个 gate
   - 无重复: gate 内 step_keys 无重复
   - 无悬挂: gate 内 step_key 必须存在于 PIPELINE_STEPS
   - 顺序一致: gate 边界不跨越 PIPELINE_STEPS 顺序（子步骤按 pipeline 顺序）

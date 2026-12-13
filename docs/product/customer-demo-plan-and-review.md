@@ -226,7 +226,7 @@ Report saved: .osh/compliance-report.md
 | **Code Review** | ✅ 综合代码审查 | ✅ 双轨审查（Track A 快速 + Track B 阻塞）+ MISRA 专项 |
 | **追溯分析** | ❌ 无 | ✅ KG 影响分析（改了什么→影响了哪个需求→是否可追溯）|
 | **合规证据** | ❌ 无 | ✅ ASPICE Compliance Checker + 证据包自动生成 |
-| **Pipeline 编排** | ❌ 单步骤 | ✅ 30 步 CheckpointEngine + 任意点注入 + 断点续跑 |
+| **Pipeline 编排** | ❌ 单步骤 | ✅ 104 步注册表 + 25 Gate + CheckpointEngine 任意点注入与断点续跑 |
 | **KG 数据底座** | ❌ 无 | ✅ 11K 节点 / 16K 边，per-layer 追溯语义分离 |
 | **多 Agent 分工** | ❌ 单 AI | ✅ 小克（编码）+ 小马（审查）+ 小明（编排）|
 

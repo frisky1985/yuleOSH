@@ -14,13 +14,13 @@ Import paths preserved:
   from yuleosh.pipeline.step_handlers import PIPELINE_STEPS    (works)
   from yuleosh.pipeline.step_handlers import _check_llm_key    (works)
 
-102 子步骤执行层（含 SYS 系统层 6 步、ACQ.4/REU.2/PIM.3/SPL.2 8 步、HWE/MLE 16 步、
+104 子步骤执行层（含 SYS 系统层 6 步、ACQ.4/REU.2/PIM.3/SPL.2 8 步、HWE/MLE 16 步、
 SUP.1/8/9/10 8 步、MAN.1/2/3/4 8 步及 ACQ.1~3/SPL.1/SUP.2~7/PIM.1~2/REU.1 26 步）
 + 25 Gate 编排层
 （2026-08-19 老板八轮拍板 checkpoint v9；M1 增补 SYS 层 G0；后续补齐 MAN.5/MAN.6/VAL.1、管理支撑组、
 HWE.1~4/MLE.1~4 与 SUP.1/8/9/10/MAN.3，最后补齐剩余 13 域）:
-  - 执行层 PIPELINE_STEPS = 104 个子步骤（合并后，含 SYS.1~SYS.5 系统层 6 步与
-    test-case-gen / test-codegen；后者补 SWE.4 测试生成能力）; checkpoint/resume /
+  - 执行层 PIPELINE_STEPS 是步骤计数唯一事实源，当前 104 个子步骤（含 SYS.1~SYS.5
+    系统层 6 步与 test-case-gen / test-codegen）; checkpoint/resume /
     step_cache / --from-step 全按实际步骤数
   - 编排层 GATES（yuleosh.pipeline.gates）: 25 Gate 对外稳定契约,
     gate status = 内部子步骤最差状态; 报告聚合 gate-summary.json

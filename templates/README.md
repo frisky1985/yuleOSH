@@ -25,7 +25,7 @@ yuleosh template init <name> --from templates/<base>
 
 ### 统一验证（pipeline 门禁，构建系统无关）
 ```bash
-# 真实编排器（24 步）
+# 真实编排器（PIPELINE_STEPS 完整注册表：104 步）
 run_pipeline docs/spec.md
 # 或分层 CI
 yuleosh ci run 1   # L1
