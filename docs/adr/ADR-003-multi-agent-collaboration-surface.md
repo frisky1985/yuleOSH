@@ -27,14 +27,31 @@
 
 ## 2. 第一性问题
 
-yuleOSH 交付的不是"AI 写代码"，而是**可审计、可复现、能过 ASPICE 的证据链**。两条已有硬约束把定位钉死：
+### 2.1 价值内核：代码必须真的被写出来
+
+yuleOSH 的价值内核是**真的生成、测试并部署可用代码**；缺了这一环，合规材料就是空壳。这条链路已落地：
+
+| 环节 | 实现 |
+|---|---|
+| 代码生成 | `codegen-deploy` 步骤 → `CodegenEngine`（`src/yuleosh/codegen/engine.py`） |
+| 产出目录 | `artifacts/generated-code/<session>/` + `codegen-report.md` |
+| 可追溯 | 生成代码注入需求注解（`inject_requirement_annotations`） |
+| 质量护栏 | `pipeline/step_classes.py` 中 codegen 的追加防护与回归预检 |
+| 并行评审 | `development-review ∥ codegen-deploy ∥ claude-review`（`pipeline/orchestrator.py`） |
+
+### 2.2 护城河：证据链与签批纪律
+
+代码之外，两条已有硬约束决定了差异化：
 
 1. 基线放行必须由具名责任人电子签批，**agent 只有否决权**（`src/yuleosh/api/desktop_domains/signoffs.py`）。
 2. 上下文是稀缺资源：超 50% 强制引用式注入、超 80% 拒绝/降级（`agent_registry.py` 的 `AGENT_SAFE_BASELINE` + `pipeline/context_guard.py`）。
 
-因此第一性需求为：
+### 2.3 由此得到的两条第一性需求
 
-> **每个状态跃迁都必须可复现、可归因到「角色 + 工件 + 证据 ID + 人工签批」。**
+> 1. **代码必须真的被生成、被测试、被部署**——否则产品没有价值。
+> 2. **产出代码的路径必须唯一、可复现、可归因**——否则价值不可交付给车规客户。
+
+第 2 条是本文档所有取舍的依据：因为代码是交付物，所以**不允许存在第二条绕过护栏与需求注解的代码产出路径**。
 
 ---
 
@@ -65,10 +82,13 @@ yuleOSH 交付的不是"AI 写代码"，而是**可审计、可复现、能过 A
 
 核心原则：
 
-1. **事件即消息**：每条消息都是一条结构化事件，含 `actor / role / kind / artifact_ref / evidence_id`，可回放。
-2. **只允许结构化意图**：`question`（追问）、`interrupt`（中断）、`reject`（驳回）、`approve`（批准）四类；不接受自由闲聊式指令驱动状态变更。
-3. **定向单 agent 问答**：用户 @ 某角色提问，回答必须引用工件与证据 ID，并写入审计日志。
-4. **冲突走裁决记录**：不让 agent 互吵，产出 conflict record + 人工仲裁。
+1. **代码产出路径唯一**：代码只能由 `codegen-deploy` 生成（带需求注解与护栏）。协作界面**不提供**任何直接产出代码的通道，对话不得替代或绕过 codegen。
+2. **事件即消息**：每条消息都是一条结构化事件，含 `actor / role / kind / artifact_ref / evidence_id`，可回放。
+3. **只允许结构化意图**：`question`（追问）、`interrupt`（中断）、`reject`（驳回）、`approve`（批准）四类；不接受自由闲聊式指令驱动状态变更。
+4. **定向单 agent 问答**：用户 @ 某角色提问，回答必须引用工件与证据 ID，并写入审计日志。
+5. **冲突走裁决记录**：不让 agent 互吵，产出 conflict record + 人工仲裁。
+
+协作界面的定位是**让写代码的过程可读、可追问、可干预**，而不是成为第二个代码生成器。
 
 ---
 
@@ -113,14 +133,20 @@ yuleOSH 交付的不是"AI 写代码"，而是**可审计、可复现、能过 A
 
 ### P1——定向单 agent 问答
 
+- **优先级最高的问句类型**（围绕代码，而非泛泛而谈）：
+  - "这段生成代码为什么这样写？对应哪条需求？"
+  - "小马为什么判测试失败？失败用例在哪个产物里？"
+  - "这次 codegen 的护栏拦了什么？"
 - **接口草案**：`POST /api/v1/workspaces/{wid}/questions`
   ```json
   { "agent": "小马", "question": "覆盖率为什么不足？", "project_id": "p1" }
   ```
 - **响应约束**：`{ answer, citations: [{artifact, evidence_id}], grounded: bool }`；`citations` 为空时回答必须显式标注"无工件依据"，不得编造。
+- **代码相关硬约束**：涉及"为什么这样写/为什么失败"的回答，`citations` 必须至少包含一个代码或报告工件（`artifacts/generated-code/**` 或 `codegen-report.md`），否则视为未落地回答。
 - **审计**：问答对写入审计表（见 §7），带 `run_id`，可回放到时间线。
 - **权限**：仅 workspace 成员；demo 租户只读（与既有 demo 计费/升级限制一致）。
 - **成本护栏**：单次问答限定一个 agent 角色；上下文组装走 `context_guard`，超阈值降级而非静默截断。
+- **明确不做**：不接受"帮我直接改这段代码"这类指令——改代码必须回到 `codegen-deploy` 流程。
 
 ### P2——冲突裁决记录
 
@@ -178,6 +204,7 @@ CREATE INDEX IF NOT EXISTS idx_collab_ws_run ON collab_messages (workspace_id, r
 | 问答答案看似合理但无依据 | 破坏审计诚信 | `citations` 强制非空或显式标注"无依据"；不写审计不入时间线 |
 | 事件量过大导致时间线噪声 | 可用性下降 | 默认折叠 `file_produced`，按 run 分段 |
 | 用户仍期待"群聊" | 期望落差 | UI 文案明确"结构化协作"，不承诺自由对话 |
+| 群聊诱导用户绕过 codegen 直接要代码 | 出现第二条不可审计的代码产出路径，破坏护栏与需求注解 | 界面不提供任何代码写入通道；问答只读，改码必须回 `codegen-deploy` |
 | 上下文成本随 agent 数上升 | 延迟/费用 | 单角色问答 + `context_guard` 阈值 |
 
 **主要取舍**：放弃"演示效果更炫的自由多 agent 对话"，换取**可复现、可审计、与签批纪律一致**的协作形态。这符合产品定位，但会牺牲一部分"AI 感"。
@@ -214,3 +241,4 @@ CREATE INDEX IF NOT EXISTS idx_collab_ws_run ON collab_messages (workspace_id, r
 | 日期 | 版本 | 说明 |
 |---|---|---|
 | 2026-12-13 | v0.1 | 初稿，确立"对话式外壳 + 结构化内核"，待评审 |
+| 2026-12-13 | v0.2 | 修正 §2 表述：明确"写代码是价值内核、证据链是护城河"；新增"代码产出路径唯一"原则；P1 问答改为以代码为中心并加硬引用约束 |
