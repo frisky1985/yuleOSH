@@ -1,6 +1,6 @@
 # ADR-003：多智能体协作的交互形态——要"对话式外壳"，不要"对话式内核"
 
-- **状态**：Proposed（待设计评审，不含代码改动）
+- **状态**：Accepted（P0 / P1 / P2 已落地，见 §11）
 - **日期**：2026-12-13
 - **范围**：桌面端协作空间（`/desktop/workspace`）、workspace 事件流、agent 交互
 - **相关**：ADR-001（知识子系统职责）、`docs/design-review.md`
@@ -242,3 +242,4 @@ CREATE INDEX IF NOT EXISTS idx_collab_ws_run ON collab_messages (workspace_id, r
 |---|---|---|
 | 2026-12-13 | v0.1 | 初稿，确立"对话式外壳 + 结构化内核"，待评审 |
 | 2026-12-13 | v0.2 | 修正 §2 表述：明确"写代码是价值内核、证据链是护城河"；新增"代码产出路径唯一"原则；P1 问答改为以代码为中心并加硬引用约束 |
+| 2026-12-13 | v0.3 | P0/P1/P2 落地：`lib/collab-timeline.ts` 纯投影时间线；`POST/GET /workspaces/{wid}/questions` + `collab_messages`（迁移 v16）；`GET /workspaces/{wid}/conflicts` + resolve + 未裁决阻断签批（迁移 v17 payload）。P2 冲突规则取"同一 run 内 review 类步骤 pass/fail 并存"（§10 问题 3 的临时裁决） |
