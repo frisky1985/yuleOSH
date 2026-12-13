@@ -288,6 +288,14 @@ def step_final_report(session: PipelineSession) -> str:
                 log.error(f"Cannot write final report: {e}")
                 raise PipelineStepError(f"Cannot write final report: {e}")
 
+        # P1: attach deterministic execution facts so final-report.verify can
+        # prove the report is truthful (fail-closed: no facts => not green).
+        try:
+            from yuleosh.pipeline.internal_verification import attach_execution_facts
+            attach_execution_facts(session, str(out_path))
+        except Exception as _e:  # noqa: BLE001 — facts attach is best-effort here;
+            log.warning("attach_execution_facts failed (verifier will fail): %s", _e)
+
         print(f"  ✅ Final report at {out_path}")
         log.info(f"Final report generated at {out_path}")
         return str(out_path)

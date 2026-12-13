@@ -22,14 +22,79 @@ def test_matrix_covers_every_registered_step_exactly_once_in_pipeline_order():
     matrix = build_coverage_matrix()
 
     step_keys = [step[0] for step in PIPELINE_STEPS]
-    assert len(matrix) == 104
-    assert [activity.step_key for activity in matrix] == step_keys
-    assert [activity.activity_id for activity in matrix] == step_keys
+    parents = [activity for activity in matrix if activity.parent_step_key is None]
+    assert len(matrix) == 106
+    assert len(parents) == 104
+    # Top-level steps remain unique and in PIPELINE_STEPS order.
+    assert [activity.step_key for activity in parents] == step_keys
+    assert [activity.activity_id for activity in parents] == step_keys
     assert {activity.gate_id for activity in matrix} == {
         gate["gate"] for gate in GATES
     }
     assert len(GATES) == 25
     assert validate_coverage_matrix(matrix) == []
+
+
+def test_two_internal_verifier_children_close_the_unlinked_generation_gap():
+    matrix = build_coverage_matrix()
+    by_id = {activity.activity_id: activity for activity in matrix}
+
+    children = [a for a in matrix if a.parent_step_key is not None]
+    assert {a.activity_id for a in children} == {
+        "test-planning.verify", "final-report.verify",
+    }
+    for child in children:
+        assert child.parent_step_key == child.step_key
+        assert child.activity_type == "verification"
+        assert child.verification_channel == "deterministic"
+        assert child.verified_by is None
+        # Children must be valid activities too (gate / process / evidence).
+        assert child.gate_id
+        assert child.process_ids
+        assert child.required_evidence
+
+    # The two previously-unlinked generation activities now point at their
+    # internal deterministic verifier.
+    assert by_id["test-planning"].verified_by == "test-planning.verify"
+    assert by_id["final-report"].verified_by == "final-report.verify"
+    assert not [
+        activity.activity_id
+        for activity in matrix
+        if activity.activity_type == "generation" and not activity.verified_by
+    ]
+
+
+def test_validator_rejects_arbitrary_duplicate_step_coverage():
+    matrix = build_coverage_matrix()
+    by_id = {activity.activity_id: activity for activity in matrix}
+    parent = by_id["sys-requirements"]
+
+    # An undeclared child sharing a step_key must be rejected, even if it
+    # looks like an internal verifier by naming convention.
+    fake = replace(
+        parent,
+        activity_id="sys-requirements.verify",
+        parent_step_key=parent.step_key,
+        activity_type="verification",
+        verification_channel="deterministic",
+    )
+    violations = validate_coverage_matrix(list(matrix) + [fake])
+    assert any(
+        "duplicate step coverage" in v or "internal verifier" in v
+        for v in violations
+    )
+
+
+def test_validator_rejects_internal_verifier_without_a_parent():
+    matrix = build_coverage_matrix()
+    by_id = {activity.activity_id: activity for activity in matrix}
+    child = by_id["test-planning.verify"]
+
+    # Drop the parent; the orphaned child must be flagged.
+    pruned = [a for a in matrix if a.activity_id != "test-planning"]
+    violations = validate_coverage_matrix(pruned)
+    assert any("missing step coverage" in v for v in violations)
+    assert any("test-planning" in v for v in violations)
 
 
 def test_matrix_uses_authoritative_profile_merge_and_covers_all_processes_and_bps():

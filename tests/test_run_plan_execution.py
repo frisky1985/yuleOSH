@@ -5,8 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from yuleosh.pipeline.activity_results import build_activity_results
-from yuleosh.pipeline.process_coverage import build_coverage_matrix
-from yuleosh.pipeline.run_plan import build_run_plan
+from yuleosh.pipeline.process_coverage import _INTERNAL_VERIFIERS, build_coverage_matrix
+from yuleosh.pipeline.run_plan import build_run_plan, render_run_plan
 from yuleosh.pipeline.session import PipelineSession
 from yuleosh.pipeline.step_handlers import PIPELINE_STEPS
 
@@ -142,3 +142,91 @@ def test_missing_resume_source_rebuilds_plan_without_resume_skips(tmp_path, monk
         decision["source"] != "resume"
         for decision in session.run_plan["decisions"]
     )
+
+
+# ---------------------------------------------------------------------------
+# P1: internal verifier sub-activities inherit their parent's RunPlan decision
+# ---------------------------------------------------------------------------
+
+
+def _internal_preview_lines(plan) -> list[str]:
+    """Return the rendered 'Internal verification:' preview lines."""
+    rendered = render_run_plan(plan)
+    in_block = False
+    lines: list[str] = []
+    for line in rendered.splitlines():
+        if line.strip() == "Internal verification:":
+            in_block = True
+            continue
+        if in_block:
+            if not line.strip():
+                break
+            lines.append(line)
+    return lines
+
+
+def test_render_run_plan_shows_internal_verifiers_when_parent_runs():
+    plan = build_run_plan(list(PIPELINE_STEPS), profile_name="safety")
+    preview = _internal_preview_lines(plan)
+
+    assert any(
+        "VERIFY test-planning.verify [internal:registry]" in line for line in preview
+    )
+    assert any(
+        "VERIFY final-report.verify [internal:registry]" in line for line in preview
+    )
+    # Every internal verifier appears exactly once in the preview.
+    for child_id in _INTERNAL_VERIFIERS:
+        assert sum(child_id in line for line in preview) == 1
+
+
+def test_render_run_plan_internal_verifier_inherits_user_skip():
+    plan = build_run_plan(
+        list(PIPELINE_STEPS), profile_name="safety",
+        skip=["final-report"], reason="focused run",
+    )
+    preview = _internal_preview_lines(plan)
+
+    assert any(
+        "SKIP final-report.verify [internal:user]" in line for line in preview
+    )
+    assert not any("VERIFY final-report.verify" in line for line in preview)
+    # Sibling internal verifier still runs with its parent.
+    assert any(
+        "VERIFY test-planning.verify [internal:registry]" in line for line in preview
+    )
+
+
+def test_render_run_plan_internal_verifier_inherits_not_applicable():
+    plan = build_run_plan(
+        list(PIPELINE_STEPS), profile_name="safety",
+        not_applicable=["test-planning"],
+        reason="no testable software in this scope", approved_by="qa-lead",
+    )
+    preview = _internal_preview_lines(plan)
+
+    assert any(
+        "N/A test-planning.verify [internal:user]" in line for line in preview
+    )
+    assert not any("VERIFY test-planning.verify" in line for line in preview)
+
+
+def test_pair_warnings_resolves_verifier_by_activity_not_step_key():
+    """_pair_warnings must look up the verifier activity's step_key, not use
+    verified_by (which is an activity_id) directly as a decision key.
+
+    For a non-internal pair (architecture -> arch-review), skipping the
+    verifier while the generation runs must still emit a warning.  Internal
+    verifiers share the parent's step_key, so they resolve to the same
+    decision and never produce a spurious warning.
+    """
+    plan = build_run_plan(
+        list(PIPELINE_STEPS), profile_name="safety",
+        skip=["arch-review"], reason="review deferred",
+    )
+    assert any(
+        "architecture" in w and "arch-review" in w for w in plan.warnings
+    ), plan.warnings
+    # Internal verifier parents are not flagged as incomplete when they run.
+    assert not any("test-planning.verify" in w for w in plan.warnings)
+    assert not any("final-report.verify" in w for w in plan.warnings)

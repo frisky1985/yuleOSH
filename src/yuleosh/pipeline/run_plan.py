@@ -140,16 +140,38 @@ def _decision(
     )
 
 
+def _verifier_decision(
+    activity,
+    matrix_by_id: dict,
+    by_key: dict[str, PlanDecision],
+) -> PlanDecision | None:
+    """Resolve the RunPlan decision for a generation activity's verifier.
+
+    ``activity.verified_by`` is an *activity_id*; for internal verifier
+    sub-activities that id (e.g. ``test-planning.verify``) is **not** a
+    pipeline step key, so it must be mapped through the coverage matrix to the
+    verifier activity's ``step_key`` before looking up the decision.  Internal
+    verifiers share their parent's step_key, so they inherit the parent's
+    decision.
+    """
+    verifier_activity = matrix_by_id.get(activity.verified_by)
+    if verifier_activity is None:
+        return None
+    return by_key.get(verifier_activity.step_key)
+
+
 def _pair_warnings(decisions: Sequence[PlanDecision]) -> tuple[str, ...]:
     from yuleosh.pipeline.process_coverage import build_coverage_matrix
 
+    matrix = build_coverage_matrix()
     by_key = {decision.step_key: decision for decision in decisions}
+    matrix_by_id = {activity.activity_id: activity for activity in matrix}
     warnings: list[str] = []
-    for activity in build_coverage_matrix():
+    for activity in matrix:
         if activity.activity_type != "generation" or not activity.verified_by:
             continue
         generation = by_key.get(activity.step_key)
-        verifier = by_key.get(activity.verified_by)
+        verifier = _verifier_decision(activity, matrix_by_id, by_key)
         if (
             generation and verifier
             and generation.action == "run"
@@ -160,6 +182,26 @@ def _pair_warnings(decisions: Sequence[PlanDecision]) -> tuple[str, ...]:
                 f"{activity.verified_by} ({verifier.source}: {verifier.reason})"
             )
     return tuple(warnings)
+
+
+def _internal_verification_preview(
+    decisions: Sequence[PlanDecision],
+) -> list[str]:
+    """Render lines previewing each internal verifier sub-activity, inheriting
+    its parent step's RunPlan decision (run -> VERIFY, skipped -> SKIP,
+    not_applicable -> N/A)."""
+    from yuleosh.pipeline.process_coverage import _INTERNAL_VERIFIERS
+
+    by_key = {decision.step_key: decision for decision in decisions}
+    labels = {"run": "VERIFY", "skipped": "SKIP", "not_applicable": "N/A"}
+    lines: list[str] = []
+    for child_id, parent_step in _INTERNAL_VERIFIERS.items():
+        decision = by_key.get(parent_step)
+        if decision is None:
+            continue
+        label = labels.get(decision.action, decision.action.upper())
+        lines.append(f"{label} {child_id} [internal:{decision.source}]")
+    return lines
 
 
 def build_run_plan(
@@ -280,6 +322,12 @@ def render_run_plan(plan: RunPlan) -> str:
     if plan.warnings:
         lines.append("Warnings:")
         lines.extend(f"  WARN {warning}" for warning in plan.warnings)
+        lines.append("")
+    internal_preview = _internal_verification_preview(plan.decisions)
+    if internal_preview:
+        lines.append("Internal verification:")
+        lines.extend(f"  {preview}" for preview in internal_preview)
+        lines.append("")
     lines.append("Execute:")
     for decision in plan.decisions:
         if decision.action == "run":

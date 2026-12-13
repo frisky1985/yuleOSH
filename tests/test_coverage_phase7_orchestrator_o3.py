@@ -80,6 +80,25 @@ def _ok_handler(output_path):
     return _handler
 
 
+def _final_report_handler(output_path):
+    """final-report handler 满足 P1 execution-facts 契约。
+
+    写入一份中立报告（不宣称通过）并调用 ``attach_execution_facts``，这样
+    ``final-report.verify`` 才能通过；裸文件（无 facts）现在会 fail-closed
+    阻断流水线。"""
+
+    def _handler(session):
+        Path(output_path).write_text(
+            "# Final Report\n\nGenerated summary.\n", encoding="utf-8"
+        )
+        from yuleosh.pipeline.internal_verification import attach_execution_facts
+
+        attach_execution_facts(session, str(output_path))
+        return str(output_path)
+
+    return _handler
+
+
 def _identity_filter(steps, profile, project_dir=""):
     """默认 profile 过滤：原样返回（等价 safety 全量 profile）。"""
     return steps
@@ -369,7 +388,7 @@ def test_pipeline_success_with_final_report(osh_home, tmp_path):
     out2.write_text("y", encoding="utf-8")
     steps = [
         ("spec-check", "小明", "合规检查", _ok_handler(out1)),
-        ("final-report", "小明", "最终报告", _ok_handler(out2)),
+        ("final-report", "小明", "最终报告", _final_report_handler(out2)),
     ]
     session = _run(spec, steps=steps)
     assert session.status == "completed"
@@ -412,7 +431,7 @@ def test_completed_with_verdict_errors(osh_home, tmp_path, capsys):
     verdict_file.write_text(json.dumps({"status": "failed"}), encoding="utf-8")
     steps = [
         ("review-linker", "小克", "链接脚本审查", _ok_handler(verdict_file)),
-        ("final-report", "小明", "最终报告", _ok_handler(tmp_path / "final.md")),
+        ("final-report", "小明", "最终报告", _final_report_handler(tmp_path / "final.md")),
     ]
     session = _run(spec, steps=steps)
     assert session.status == "completed"
@@ -424,15 +443,23 @@ def test_completed_with_verdict_errors(osh_home, tmp_path, capsys):
     assert session.gate_verdict["outcome"] == "unverified"
 
 
-def test_completed_final_report_info_verdict_no_errors(osh_home, tmp_path, capsys):
-    """方向3: final-report（info 档）failed verdict → completed 且 errors 为空。"""
+def test_failed_final_report_verification_blocks_despite_info_verdict_policy(
+    osh_home, tmp_path, capsys
+):
+    """P1 fail-closed: 无 execution facts 的 final-report 产物必须阻断流水线。
+
+    P1 之前，info 档 final-report 的 failed verdict 是良性的（completed 且
+    errors 为空）。P1 之后，``final-report.verify`` 要求报告附带
+    ``## Execution Facts`` 与 ``final-report-facts.json`` 且 reported ==
+    actual；一份裸 ``{"status": "failed"}`` JSON 不满足契约，必须变红。
+    """
     spec = _make_spec(tmp_path)
     verdict_file = tmp_path / "final-report.json"
     verdict_file.write_text(json.dumps({"status": "failed"}), encoding="utf-8")
     steps = [("final-report", "小明", "最终报告", _ok_handler(verdict_file))]
     session = _run(spec, steps=steps)
-    assert session.status == "completed"
-    assert session.errors == []  # info 档失败不进 errors
+    assert session.status == "failed"
+    assert any("final-report.verify" in e for e in session.errors)
 
 
 def test_step_pipeline_error_blocks_pipeline(osh_home, tmp_path):
@@ -549,7 +576,7 @@ def test_notify_called_on_completion(osh_home, tmp_path):
     out2.write_text("y", encoding="utf-8")
     steps = [
         ("spec-check", "小明", "合规检查", _ok_handler(out1)),
-        ("final-report", "小明", "最终报告", _ok_handler(out2)),
+        ("final-report", "小明", "最终报告", _final_report_handler(out2)),
     ]
     notify = mock.Mock()
     with mock.patch("yuleosh.pipeline.orchestrator._notify", notify):
@@ -573,7 +600,7 @@ def test_notify_exception_logged(osh_home, tmp_path):
         raise RuntimeError("notify down")
 
     with mock.patch("yuleosh.pipeline.orchestrator._notify", _bad_notify):
-        session = _run(spec, steps=[("final-report", "小明", "最终报告", _ok_handler(out))])
+        session = _run(spec, steps=[("final-report", "小明", "最终报告", _final_report_handler(out))])
     assert session.status == "completed"
 
 
@@ -834,9 +861,13 @@ def test_profile_with_final_report_still_completed(osh_home, tmp_path):
     spec = _make_spec(tmp_path)
     out = tmp_path / "out.md"
     out.write_text("ok", encoding="utf-8")
+    # final-report 必须有独立产物路径：attach_execution_facts 会向报告追加
+    # ## Execution Facts，若与其它步骤共用同一文件会改变该文件的 sha256，
+    # 导致 reported != actual（生产环境 final-report.md 始终独立）。
+    final = tmp_path / "final.md"
     steps = [
         ("spec-check", "小明", "合规检查", _ok_handler(out)),
-        ("final-report", "小明", "最终报告", _ok_handler(out)),
+        ("final-report", "小明", "最终报告", _final_report_handler(final)),
     ]
     session = _run(spec, steps=steps, mock_mode=True, profile="safety")
     assert session.status == "completed"
