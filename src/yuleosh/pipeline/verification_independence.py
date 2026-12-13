@@ -58,6 +58,8 @@ CHANNEL_MAP: dict[str, tuple[str, str]] = {
     "arch-review": ("llm-same-model", "same model, new context"),
     "development-review": ("llm-same-model", "same model, new context"),
     "test-planning": ("llm-same-model", "same model, new context"),
+    "test-planning.verify": ("deterministic", "test-plan structure and traceability checker"),
+    "final-report.verify": ("deterministic", "final-report consistency and evidence checker"),
     "internal-code-review": ("llm-same-model", "same model, new context"),
     "spec-check": ("toolchain", "spec validator subprocess"),
     "code-review": ("mixed", "combined deterministic and LLM review"),

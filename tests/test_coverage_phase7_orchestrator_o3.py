@@ -80,6 +80,20 @@ def _ok_handler(output_path):
     return _handler
 
 
+def _final_report_handler(output_path):
+    """Final-report handler satisfying the P1 execution-facts contract."""
+
+    def _handler(session):
+        from yuleosh.pipeline.internal_verification import attach_execution_facts
+
+        report = session.session_dir / output_path.name
+        report.write_text("# Final Report\n", encoding="utf-8")
+        attach_execution_facts(session, report)
+        return str(report)
+
+    return _handler
+
+
 def _identity_filter(steps, profile, project_dir=""):
     """默认 profile 过滤：原样返回（等价 safety 全量 profile）。"""
     return steps
@@ -369,7 +383,7 @@ def test_pipeline_success_with_final_report(osh_home, tmp_path):
     out2.write_text("y", encoding="utf-8")
     steps = [
         ("spec-check", "小明", "合规检查", _ok_handler(out1)),
-        ("final-report", "小明", "最终报告", _ok_handler(out2)),
+        ("final-report", "小明", "最终报告", _final_report_handler(out2)),
     ]
     session = _run(spec, steps=steps)
     assert session.status == "completed"
@@ -412,7 +426,7 @@ def test_completed_with_verdict_errors(osh_home, tmp_path, capsys):
     verdict_file.write_text(json.dumps({"status": "failed"}), encoding="utf-8")
     steps = [
         ("review-linker", "小克", "链接脚本审查", _ok_handler(verdict_file)),
-        ("final-report", "小明", "最终报告", _ok_handler(tmp_path / "final.md")),
+        ("final-report", "小明", "最终报告", _final_report_handler(tmp_path / "final.md")),
     ]
     session = _run(spec, steps=steps)
     assert session.status == "completed"
@@ -424,15 +438,18 @@ def test_completed_with_verdict_errors(osh_home, tmp_path, capsys):
     assert session.gate_verdict["outcome"] == "unverified"
 
 
-def test_completed_final_report_info_verdict_no_errors(osh_home, tmp_path, capsys):
-    """方向3: final-report（info 档）failed verdict → completed 且 errors 为空。"""
+def test_failed_final_report_verification_blocks_despite_info_verdict_policy(
+    osh_home, tmp_path, capsys
+):
+    """P1: final-report 无执行事实时验证失败，info verdict 政策不再放行。"""
     spec = _make_spec(tmp_path)
     verdict_file = tmp_path / "final-report.json"
     verdict_file.write_text(json.dumps({"status": "failed"}), encoding="utf-8")
     steps = [("final-report", "小明", "最终报告", _ok_handler(verdict_file))]
     session = _run(spec, steps=steps)
-    assert session.status == "completed"
-    assert session.errors == []  # info 档失败不进 errors
+    assert session.status == "failed"
+    assert session.errors
+    assert session.verification_independence["final-report.verify"]["level"] == "none"
 
 
 def test_step_pipeline_error_blocks_pipeline(osh_home, tmp_path):
@@ -549,7 +566,7 @@ def test_notify_called_on_completion(osh_home, tmp_path):
     out2.write_text("y", encoding="utf-8")
     steps = [
         ("spec-check", "小明", "合规检查", _ok_handler(out1)),
-        ("final-report", "小明", "最终报告", _ok_handler(out2)),
+        ("final-report", "小明", "最终报告", _final_report_handler(out2)),
     ]
     notify = mock.Mock()
     with mock.patch("yuleosh.pipeline.orchestrator._notify", notify):
@@ -573,7 +590,7 @@ def test_notify_exception_logged(osh_home, tmp_path):
         raise RuntimeError("notify down")
 
     with mock.patch("yuleosh.pipeline.orchestrator._notify", _bad_notify):
-        session = _run(spec, steps=[("final-report", "小明", "最终报告", _ok_handler(out))])
+        session = _run(spec, steps=[("final-report", "小明", "最终报告", _final_report_handler(out))])
     assert session.status == "completed"
 
 
@@ -836,7 +853,7 @@ def test_profile_with_final_report_still_completed(osh_home, tmp_path):
     out.write_text("ok", encoding="utf-8")
     steps = [
         ("spec-check", "小明", "合规检查", _ok_handler(out)),
-        ("final-report", "小明", "最终报告", _ok_handler(out)),
+        ("final-report", "小明", "最终报告", _final_report_handler(out)),
     ]
     session = _run(spec, steps=steps, mock_mode=True, profile="safety")
     assert session.status == "completed"

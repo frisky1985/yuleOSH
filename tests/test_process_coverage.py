@@ -18,13 +18,18 @@ def _by_step(matrix):
     return {activity.step_key: activity for activity in matrix}
 
 
-def test_matrix_covers_every_registered_step_exactly_once_in_pipeline_order():
+def test_matrix_covers_every_registered_step_once_with_internal_verifiers_in_order():
     matrix = build_coverage_matrix()
 
     step_keys = [step[0] for step in PIPELINE_STEPS]
-    assert len(matrix) == 104
-    assert [activity.step_key for activity in matrix] == step_keys
-    assert [activity.activity_id for activity in matrix] == step_keys
+    top_level = [activity for activity in matrix if activity.parent_step_key is None]
+    assert len(matrix) == 106
+    assert len(top_level) == 104
+    assert [activity.step_key for activity in top_level] == step_keys
+    assert [activity.activity_id for activity in top_level] == step_keys
+    assert {
+        activity.activity_id for activity in matrix if activity.parent_step_key
+    } == {"test-planning.verify", "final-report.verify"}
     assert {activity.gate_id for activity in matrix} == {
         gate["gate"] for gate in GATES
     }

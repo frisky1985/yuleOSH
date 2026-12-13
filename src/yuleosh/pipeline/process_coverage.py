@@ -29,11 +29,13 @@ class ProcessActivity:
     verified_by: str | None
     practice_ids: tuple[str, ...]
     required_evidence: tuple[EvidenceSpec, ...]
+    parent_step_key: str | None = None
 
     def to_dict(self) -> dict:
         return {
             "activity_id": self.activity_id,
             "step_key": self.step_key,
+            "parent_step_key": self.parent_step_key,
             "process_id": self.process_id,
             "process_ids": list(self.process_ids),
             "gate_id": self.gate_id,
@@ -128,10 +130,23 @@ _VERIFIED_BY = {
     "architecture": "arch-review",
     "development": "development-review",
     "codegen-deploy": "internal-code-review",
+    "test-planning": "test-planning.verify",
     "test-case-gen": "verify-loop",
     "test-codegen": "c-unit-test",
+    "final-report": "final-report.verify",
 }
-_NO_AUTOMATIC_VERIFIER = frozenset({"final-report"})
+_INTERNAL_VERIFIERS = {
+    "test-planning": EvidenceSpec(
+        type="json",
+        path="test-planning-verification.json",
+        description="deterministic test-plan structure and traceability verdict",
+    ),
+    "final-report": EvidenceSpec(
+        type="json",
+        path="final-report-verification.json",
+        description="deterministic final-report consistency and evidence verdict",
+    ),
+}
 
 
 def _process_ids_for_step(step_key: str) -> tuple[str, ...]:
@@ -219,6 +234,21 @@ def _build_coverage_matrix(profile_names: tuple[str, ...]) -> tuple[ProcessActiv
             practice_ids=tuple(practice_ids),
             required_evidence=tuple(evidence),
         ))
+        internal_evidence = _INTERNAL_VERIFIERS.get(step_key)
+        if internal_evidence is not None:
+            activities.append(ProcessActivity(
+                activity_id=f"{step_key}.verify",
+                step_key=step_key,
+                parent_step_key=step_key,
+                process_id=process_ids[0],
+                process_ids=process_ids,
+                gate_id=str(gate["gate"]),
+                activity_type="verification",
+                verification_channel="deterministic",
+                verified_by=None,
+                practice_ids=tuple(practice_ids),
+                required_evidence=(internal_evidence,),
+            ))
 
     linked: list[ProcessActivity] = []
     for activity in activities:
@@ -226,7 +256,6 @@ def _build_coverage_matrix(profile_names: tuple[str, ...]) -> tuple[ProcessActiv
         if (
             activity.activity_type == "generation"
             and activity.step_key not in _VERIFIED_BY
-            and activity.step_key not in _NO_AUTOMATIC_VERIFIER
         ):
             candidates = [
                 candidate.activity_id
@@ -234,6 +263,7 @@ def _build_coverage_matrix(profile_names: tuple[str, ...]) -> tuple[ProcessActiv
                 if candidate.gate_id == activity.gate_id
                 and candidate.process_id == activity.process_id
                 and candidate.activity_type == "verification"
+                and candidate.parent_step_key is None
             ]
             if len(candidates) == 1:
                 verified_by = candidates[0]
@@ -248,6 +278,7 @@ def _build_coverage_matrix(profile_names: tuple[str, ...]) -> tuple[ProcessActiv
             verified_by=verified_by,
             practice_ids=activity.practice_ids,
             required_evidence=activity.required_evidence,
+            parent_step_key=activity.parent_step_key,
         ))
     return tuple(linked)
 
@@ -275,6 +306,8 @@ def validate_coverage_matrix(
     violations: list[str] = []
     activity_ids: set[str] = set()
     covered_steps: set[str] = set()
+    top_level_steps: list[str] = []
+    top_level_seen: set[str] = set()
     covered_processes: set[str] = set()
     covered_practices: set[str] = set()
     activity_by_id = {activity.activity_id: activity for activity in activities}
@@ -283,8 +316,27 @@ def validate_coverage_matrix(
         if activity.activity_id in activity_ids:
             violations.append(f"duplicate activity: {activity.activity_id}")
         activity_ids.add(activity.activity_id)
-        if activity.step_key in covered_steps:
-            violations.append(f"duplicate step coverage: {activity.step_key}")
+        if activity.parent_step_key is None:
+            if activity.step_key in top_level_seen:
+                violations.append(f"duplicate step coverage: {activity.step_key}")
+            top_level_seen.add(activity.step_key)
+            top_level_steps.append(activity.step_key)
+        else:
+            if activity.parent_step_key != activity.step_key:
+                violations.append(
+                    f"invalid internal parent: {activity.activity_id} -> "
+                    f"{activity.parent_step_key}"
+                )
+            if (
+                activity.step_key not in _INTERNAL_VERIFIERS
+                or activity.activity_id != f"{activity.step_key}.verify"
+            ):
+                violations.append(f"undeclared internal activity: {activity.activity_id}")
+            if activity.activity_type != "verification":
+                violations.append(f"internal activity is not verification: {activity.activity_id}")
+            parent = activity_by_id.get(activity.parent_step_key)
+            if parent is None or parent.parent_step_key is not None:
+                violations.append(f"missing internal parent: {activity.activity_id}")
         covered_steps.add(activity.step_key)
 
         gate = gate_for_step(activity.step_key)
@@ -339,7 +391,7 @@ def validate_coverage_matrix(
             violations.append(f"missing step coverage: {step_key}")
     for step_key in sorted(covered_steps - set(expected_steps)):
         violations.append(f"unknown pipeline step: {step_key}")
-    if [activity.step_key for activity in activities] != expected_steps:
+    if top_level_steps != expected_steps:
         violations.append("step order mismatch")
     for process_id in sorted(set(areas) - covered_processes):
         violations.append(f"process has no activity: {process_id}")

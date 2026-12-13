@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from yuleosh.pipeline.gates import aggregate_gate_status
+from yuleosh.pipeline.gates import GATE_STATUS_ORDER, aggregate_gate_status
 from yuleosh.pipeline.process_coverage import ProcessActivity, build_coverage_matrix
 
 
@@ -240,7 +240,9 @@ def build_activity_results(
         step = step_by_key.get(activity.step_key)
         skip_reason = skip_reasons.get(activity.step_key)
         output_path = _output_path(step, artifact_paths, activity.step_key)
-        own_ledger = ledger.get(activity.step_key) or {}
+        own_ledger = ledger.get(
+            activity.activity_id if activity.parent_step_key else activity.step_key
+        ) or {}
         own_errors = [str(error) for error in (step or {}).get("errors", [])]
         own_plan = planned.get(activity.step_key, {})
         own_na = own_plan.get("action") == "not_applicable"
@@ -273,7 +275,11 @@ def build_activity_results(
                 verification_channel=activity.verification_channel,
                 verified_by=None,
                 producer=None,
-                verifier=str((step or {}).get("agent") or agents[activity.step_key]),
+                verifier=str(
+                    own_ledger.get("verifier")
+                    or (step or {}).get("agent")
+                    or agents[activity.step_key]
+                ),
                 independence_level=own_ledger.get("level"),
                 evidence_refs=evidence_refs,
                 evidence_status=evidence_status,
@@ -281,7 +287,7 @@ def build_activity_results(
                 completed_at=(step or {}).get("completed_at"),
                 failure_reasons=tuple(dict.fromkeys(own_errors + reasons + evidence_reasons)),
                 cached=bool((step or {}).get("cached", False)),
-                input_digest=(step or {}).get("input_digest"),
+                input_digest=own_ledger.get("input_digest") or (step or {}).get("input_digest"),
                 checker_version=own_ledger.get("checker_version"),
             ))
             continue
@@ -299,7 +305,11 @@ def build_activity_results(
         verification_path = None
         if verifier_activity is not None:
             verifier_step = step_by_key.get(verifier_activity.step_key)
-            verifier_ledger = ledger.get(verifier_activity.step_key) or {}
+            verifier_ledger = ledger.get(
+                verifier_activity.activity_id
+                if verifier_activity.parent_step_key
+                else verifier_activity.step_key
+            ) or {}
             verifier_plan = planned.get(verifier_activity.step_key, {})
             if verifier_plan.get("action") == "not_applicable":
                 verification_status = "not_applicable"
@@ -347,7 +357,11 @@ def build_activity_results(
             verified_by=activity.verified_by,
             producer=str((step or {}).get("agent") or agents[activity.step_key]),
             verifier=(
-                str((verifier_step or {}).get("agent") or agents[verifier_key])
+                str(
+                    verifier_ledger.get("verifier")
+                    or (verifier_step or {}).get("agent")
+                    or agents[verifier_key]
+                )
                 if verifier_key else None
             ),
             independence_level=verifier_ledger.get("level"),
@@ -369,17 +383,23 @@ def aggregate_activity_gate_status(
 ) -> dict[str, str]:
     coverage = list(activities) if activities is not None else build_coverage_matrix()
     result_by_id = {result.activity_id: result for result in results}
+    rank = {status: index for index, status in enumerate(GATE_STATUS_ORDER)}
     step_statuses: dict[str, str] = {}
     for activity in coverage:
         result = result_by_id.get(activity.activity_id)
         if result is None:
-            step_statuses[activity.step_key] = "not-run"
-            continue
-        step_statuses[activity.step_key] = {
-            "not_run": "not-run",
-            "unverified": "not-run",
-            "not_applicable": "not-run",
-        }.get(result.status, result.status)
+            gate_status = "not-run"
+        else:
+            gate_status = {
+                "not_run": "not-run",
+                "unverified": "not-run",
+                "not_applicable": "not-run",
+            }.get(result.status, result.status)
+        if gate_status not in rank:
+            gate_status = "not-run"
+        previous = step_statuses.get(activity.step_key)
+        if previous is None or rank[gate_status] < rank[previous]:
+            step_statuses[activity.step_key] = gate_status
     return aggregate_gate_status(step_statuses)
 
 

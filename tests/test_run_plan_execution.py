@@ -74,6 +74,30 @@ def test_session_serializes_run_plan_and_derives_its_activity_view(tmp_path, mon
     assert stored["run_plan"]["profile"] == "safety"
 
 
+def test_internal_verifier_inherits_skip_and_not_applicable_decisions():
+    skip_plan = build_run_plan(
+        list(PIPELINE_STEPS), skip=["test-planning"], reason="focused run"
+    )
+    na_plan = build_run_plan(
+        list(PIPELINE_STEPS), not_applicable=["test-planning"],
+        reason="applicability review", approved_by="qa-lead",
+    )
+
+    skipped = {
+        result.activity_id: result
+        for result in build_activity_results([], run_plan=skip_plan.to_dict())
+    }
+    not_applicable = {
+        result.activity_id: result
+        for result in build_activity_results([], run_plan=na_plan.to_dict())
+    }
+
+    assert skipped["test-planning"].status == "skipped"
+    assert skipped["test-planning.verify"].status == "skipped"
+    assert not_applicable["test-planning"].status == "not_applicable"
+    assert not_applicable["test-planning.verify"].status == "not_applicable"
+
+
 def test_orchestrator_executes_only_run_entries_and_persists_plan(tmp_path, monkeypatch):
     from yuleosh.pipeline.orchestrator import run_pipeline
 

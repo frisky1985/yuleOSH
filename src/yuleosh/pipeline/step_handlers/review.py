@@ -288,6 +288,9 @@ def step_final_report(session: PipelineSession) -> str:
                 log.error(f"Cannot write final report: {e}")
                 raise PipelineStepError(f"Cannot write final report: {e}")
 
+        from yuleosh.pipeline.internal_verification import attach_execution_facts
+
+        attach_execution_facts(session, out_path)
         print(f"  ✅ Final report at {out_path}")
         log.info(f"Final report generated at {out_path}")
         return str(out_path)

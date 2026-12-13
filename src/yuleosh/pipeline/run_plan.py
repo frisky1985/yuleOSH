@@ -144,12 +144,15 @@ def _pair_warnings(decisions: Sequence[PlanDecision]) -> tuple[str, ...]:
     from yuleosh.pipeline.process_coverage import build_coverage_matrix
 
     by_key = {decision.step_key: decision for decision in decisions}
+    coverage = build_coverage_matrix()
+    coverage_by_id = {activity.activity_id: activity for activity in coverage}
     warnings: list[str] = []
-    for activity in build_coverage_matrix():
+    for activity in coverage:
         if activity.activity_type != "generation" or not activity.verified_by:
             continue
         generation = by_key.get(activity.step_key)
-        verifier = by_key.get(activity.verified_by)
+        verifier_activity = coverage_by_id[activity.verified_by]
+        verifier = by_key.get(verifier_activity.step_key)
         if (
             generation and verifier
             and generation.action == "run"
@@ -298,6 +301,30 @@ def render_run_plan(plan: RunPlan) -> str:
         lines.append(
             f"{label:7} {decision.step_key} [{decision.source}] {decision.reason}"
         )
+    from yuleosh.pipeline.process_coverage import build_coverage_matrix
+
+    internal = [
+        activity for activity in build_coverage_matrix()
+        if activity.parent_step_key is not None
+    ]
+    if internal:
+        lines.append("Internal verification:")
+        decisions = {decision.step_key: decision for decision in plan.decisions}
+        for activity in internal:
+            decision = decisions[activity.step_key]
+            if decision.action == "run":
+                label = "VERIFY"
+            elif decision.action == "not_applicable":
+                label = "N/A"
+            else:
+                label = {
+                    "user": "SKIP", "diff": "DIFF", "profile": "PROFILE",
+                    "resume": "RESUME", "policy": "KEEP",
+                }.get(decision.source, decision.source.upper())
+            lines.append(
+                f"{label:7} {activity.activity_id} "
+                f"[internal:{decision.source}] {decision.reason}".rstrip()
+            )
     return "\n".join(lines)
 
 
