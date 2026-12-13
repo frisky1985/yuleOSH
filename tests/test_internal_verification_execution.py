@@ -155,6 +155,41 @@ def test_mock_pipeline_completes_green_with_internal_verifiers(osh_home, tmp_pat
     assert by_id["final-report"].status == "passed"
 
 
+def test_mock_prd_architecture_pipeline_completes_with_internal_verifiers(
+    osh_home, tmp_path
+):
+    """Real PRD/architecture handlers in mock mode satisfy the same P2 contract."""
+    from yuleosh.pipeline.step_handlers.analysis import (
+        step_hermes_prd,
+        step_super_analysis,
+    )
+    from yuleosh.pipeline.step_handlers.execution import step_claude_arch
+
+    spec = _make_spec(tmp_path)
+    steps = [
+        ("super-analysis", "小明", "S.U.P.E.R", step_super_analysis),
+        ("prd", "Hermes", "PRD", step_hermes_prd),
+        ("architecture", "Claude", "架构设计", step_claude_arch),
+    ]
+    session = _run(spec, steps=steps)
+
+    assert session.status == "completed"
+    assert session.errors == []
+    ledger = session.verification_independence or {}
+    for child_id in (
+        "super-analysis.verify", "prd.verify", "architecture.verify"
+    ):
+        verdict = ledger[child_id]
+        assert verdict["step_status"] == "completed", (child_id, verdict)
+        assert verdict["verifier"] == f"{child_id}-checker", child_id
+        assert verdict["checker_version"] == "p2-v1", child_id
+        assert verdict["input_digest"].startswith("sha256:"), child_id
+
+    by_id = _activity_results(session)
+    for parent_id in ("super-analysis", "prd", "architecture"):
+        assert by_id[parent_id].status == "passed", parent_id
+
+
 # ---------------------------------------------------------------------------
 # 2. A bad/injected test plan blocks the pipeline at test-planning.verify.
 # ---------------------------------------------------------------------------

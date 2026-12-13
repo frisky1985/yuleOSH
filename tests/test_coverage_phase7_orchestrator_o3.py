@@ -510,7 +510,7 @@ def test_step_runtime_error_goes_through_fallback(osh_home, tmp_path):
 
 
 def test_step_generic_failure_uses_template_fallback(osh_home, tmp_path):
-    """handler 抛普通异常 + fallback 成功 → 写 {step_key}-fallback.md（L599-617）。"""
+    """无内部验证器的 handler fallback 成功 → 写 {step_key}-fallback.md。"""
     spec = _make_spec(tmp_path)
 
     def _boom(session):
@@ -520,9 +520,11 @@ def test_step_generic_failure_uses_template_fallback(osh_home, tmp_path):
     with mock.patch(
         "yuleosh.pipeline.orchestrator.apply_fallback_chain", return_value=fb
     ):
-        session = _run(spec, steps=[("prd", "Hermes", "PRD", _boom)])
+        session = _run(
+            spec, steps=[("development", "Claude", "开发计划", _boom)]
+        )
     assert session.steps[0]["status"] == "completed"
-    fb_path = session.session_dir / "prd-fallback.md"
+    fb_path = session.session_dir / "development-fallback.md"
     assert fb_path.exists()
     assert fb_path.read_text(encoding="utf-8") == "# Fallback content"
 

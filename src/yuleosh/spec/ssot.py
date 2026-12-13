@@ -24,6 +24,15 @@ from typing import Iterable
 REQUIREMENT_ID_RE = re.compile(
     r"\b(?:SR|SWR|RS|SYS|REQ-SYS|REQ-SWE)-\d{3}(?:\.\d+)?\b"
 )
+_GENERIC_REQUIREMENT_ID_PATTERN = (
+    r"[A-Za-z]{2,4}(?:-[A-Za-z]{2,4})?-\d+(?:\.\d+)?"
+)
+_GENERIC_REQUIREMENT_ID_RE = re.compile(
+    rf"\b{_GENERIC_REQUIREMENT_ID_PATTERN}\b"
+)
+_GENERIC_SECTION_REQ_RE = re.compile(
+    rf"^#{{2,4}}\s+({_GENERIC_REQUIREMENT_ID_PATTERN})\b", re.M
+)
 #: 设计单元 ID：DES-001 / DES-SWE-001 / DES-SYS-001
 DESIGN_UNIT_ID_RE = re.compile(r"\bDES-(?:SYS|SWE)?-?\d{3}\b")
 #: 接口 ID：IF-001 / IF-HAL-001
@@ -156,6 +165,47 @@ def build_model(spec_content: str, arch_content: str = "") -> SpecModel:
         interfaces=extract_interfaces(arch_content, spec_content),
         design_units=extract_design_units(arch_content),
     )
+
+
+def build_normalized_model(
+    spec_content: str,
+    arch_content: str = "",
+    requirement_ids: Iterable[str] = (),
+) -> SpecModel:
+    """Build a topology model for the pipeline's wider requirement ID syntax.
+
+    ``build_model`` deliberately keeps its narrow ASPICE vocabulary.  Pipeline
+    specs also accept IDs such as REQ-001 and Req-RS-001, so validation callers
+    normalize those IDs in temporary inputs instead of weakening the global
+    parser.  The artifacts themselves are never modified.
+    """
+    expected = [str(rid).upper() for rid in requirement_ids]
+    if not expected:
+        expected = [rid.upper() for rid in _GENERIC_SECTION_REQ_RE.findall(spec_content)]
+
+    combined = f"{spec_content}\n{arch_content}"
+    used_ids = set(expected)
+    used_ids.update(rid.upper() for rid in _GENERIC_REQUIREMENT_ID_RE.findall(combined))
+    used_ids.update(rid.upper() for rid in REQUIREMENT_ID_RE.findall(combined))
+    normalized_spec = spec_content
+    normalized_arch = arch_content
+    synthetic_index = 1
+    for requirement_id in sorted(set(expected)):
+        if REQUIREMENT_ID_RE.fullmatch(requirement_id):
+            continue
+        while f"SR-{synthetic_index:03d}" in used_ids:
+            synthetic_index += 1
+        synthetic_id = f"SR-{synthetic_index:03d}"
+        synthetic_index += 1
+        used_ids.add(synthetic_id)
+        pattern = rf"\b{re.escape(requirement_id)}\b"
+        normalized_spec = re.sub(
+            pattern, synthetic_id, normalized_spec, flags=re.IGNORECASE
+        )
+        normalized_arch = re.sub(
+            pattern, synthetic_id, normalized_arch, flags=re.IGNORECASE
+        )
+    return build_model(normalized_spec, normalized_arch)
 
 
 def validate_topology(model: SpecModel,

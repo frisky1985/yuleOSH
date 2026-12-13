@@ -175,9 +175,13 @@ def test_render_run_plan_shows_internal_verifiers_when_parent_runs():
     assert any(
         "VERIFY final-report.verify [internal:registry]" in line for line in preview
     )
-    # Every internal verifier appears exactly once in the preview.
+    # Match the complete activity token: ``architecture.verify`` must not also
+    # match the distinct ``sys-architecture.verify`` activity.
     for child_id in _INTERNAL_VERIFIERS:
-        assert sum(child_id in line for line in preview) == 1
+        assert sum(
+            len(line.split()) > 1 and line.split()[1] == child_id
+            for line in preview
+        ) == 1
 
 
 def test_render_run_plan_internal_verifier_inherits_user_skip():
@@ -215,17 +219,17 @@ def test_pair_warnings_resolves_verifier_by_activity_not_step_key():
     """_pair_warnings must look up the verifier activity's step_key, not use
     verified_by (which is an activity_id) directly as a decision key.
 
-    For a non-internal pair (architecture -> arch-review), skipping the
+    For a non-internal pair (development -> development-review), skipping the
     verifier while the generation runs must still emit a warning.  Internal
     verifiers share the parent's step_key, so they resolve to the same
     decision and never produce a spurious warning.
     """
     plan = build_run_plan(
         list(PIPELINE_STEPS), profile_name="safety",
-        skip=["arch-review"], reason="review deferred",
+        skip=["development-review"], reason="review deferred",
     )
     assert any(
-        "architecture" in w and "arch-review" in w for w in plan.warnings
+        "development" in w and "development-review" in w for w in plan.warnings
     ), plan.warnings
     # Internal verifier parents are not flagged as incomplete when they run.
     assert not any("test-planning.verify" in w for w in plan.warnings)

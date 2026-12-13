@@ -92,11 +92,14 @@ def test_matrix_declares_sys_internal_verifiers_without_new_top_level_steps():
     children = [a for a in matrix if a.parent_step_key is not None]
 
     assert len(parents) == 104
-    assert len(matrix) == 111
+    assert len(matrix) == 114
     assert {a.activity_id for a in children} == {
         "test-planning.verify",
         "final-report.verify",
         *{f"{step}.verify" for step in SYS_STEPS},
+        "super-analysis.verify",
+        "prd.verify",
+        "architecture.verify",
     }
     assert validate_coverage_matrix(matrix) == []
 
@@ -276,6 +279,11 @@ def test_sys_validation_rejects_no_upstream_source(tmp_path, monkeypatch):
 
 def test_sys_verifier_is_noop_for_steps_without_internal_verifier(session):
     paths = _generate(session)
-    result = iv.run_internal_verification(session, "prd", paths["sys-requirements"])
+    result = iv.run_internal_verification(
+        session, "development", paths["sys-requirements"]
+    )
     assert result is None
-    assert all(not key.startswith("prd") for key in session.verification_independence)
+    assert all(
+        not key.startswith("development")
+        for key in session.verification_independence
+    )

@@ -111,9 +111,12 @@ def test_unknown_selectors_and_unprotected_empty_plans_are_rejected():
 
 
 def test_plan_warns_when_generation_is_selected_without_its_verifier():
-    plan = _plan(profile_name="safety", only=["architecture"])
+    plan = _plan(profile_name="safety", only=["development"])
 
-    assert any("architecture -> arch-review" in warning for warning in plan.warnings)
+    assert any(
+        "development -> development-review" in warning
+        for warning in plan.warnings
+    )
 
 
 def test_plan_is_json_serializable_and_rendering_is_an_executable_preview():

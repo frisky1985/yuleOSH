@@ -76,6 +76,10 @@ CHANNEL_MAP: dict[str, tuple[str, str]] = {
     "sys-verification.verify": ("deterministic", "internal SYS verification coverage checker"),
     "sys-integration.verify": ("deterministic", "internal SYS integration coverage checker"),
     "sys-validation.verify": ("deterministic", "internal SYS validation coverage checker"),
+    # P2: PRD-layer and architecture internal deterministic verifiers.
+    "super-analysis.verify": ("deterministic", "internal S.U.P.E.R traceability checker"),
+    "prd.verify": ("deterministic", "internal PRD coverage and completeness checker"),
+    "architecture.verify": ("deterministic", "internal architecture topology and drift checker"),
 }
 
 DETERMINISTIC_REVIEW_STEPS = frozenset({
