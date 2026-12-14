@@ -51,7 +51,7 @@ def _generate(method: str, body: dict) -> tuple[dict, int]:
     Body: {input_text, project_dir, mode?, auto?, mock?}
       - ``auto=False``（默认）永远写草稿并返回内容，供前端编辑；
       - ``auto=True`` 仅当自校验零错误且解析出需求时才落正式 spec；
-      - ``mock=True`` 或缺 LLM_API_KEY 时使用 demo mock 客户端。
+      - ``mock=True`` 或缺任何 LLM key（env 或保险库）时使用 demo mock 客户端。
     """
     if method != "POST":
         return json_error("Use POST to generate", 405)
@@ -89,9 +89,19 @@ def _generate(method: str, body: dict) -> tuple[dict, int]:
         output_path = candidate
 
     # LLM 选择：显式 mock 或无 key 时降级到 demo mock，保证链路可跑通。
+    # key 既看环境变量也看加密保险库（桌面端 UI 配置的 key 存在 vault），
+    # 避免已在 UI 配置真实 key 时被静默默认降级到 mock。
     llm_client = None
     used_mock = False
-    if body.get("mock") or not os.environ.get("LLM_API_KEY"):
+    _llm_key = os.environ.get("LLM_API_KEY") or ""
+    if not _llm_key:
+        try:
+            from yuleosh import secret_vault
+
+            _llm_key = secret_vault.resolve_any_llm_key()
+        except Exception:  # noqa: BLE001 — vault unavailable → treat as no key
+            _llm_key = ""
+    if body.get("mock") or not _llm_key:
         from yuleosh.spec.mock_llm import make_mock_llm
         llm_client = make_mock_llm(mode=mode, input_text=input_text)
         used_mock = True

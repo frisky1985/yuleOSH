@@ -42,10 +42,20 @@ def _mask_key(key: str) -> str:
 
 
 def _key_status(provider: str) -> tuple[bool, str | None]:
+    val = ""
     for env in _PROVIDER_ENV[provider]:
         val = os.environ.get(env, "")
         if val:
-            return True, _mask_key(val)
+            break
+    if not val:
+        try:
+            from yuleosh import secret_vault
+
+            val = secret_vault.resolve_provider_api_key(provider)
+        except Exception:  # noqa: BLE001 — vault unavailable → treat as unset
+            val = ""
+    if val:
+        return True, _mask_key(val)
     return False, None
 
 
@@ -55,6 +65,17 @@ def _sanitize(msg: str, provider: str) -> str:
         val = os.environ.get(env, "")
         if val and val in msg:
             msg = msg.replace(val, "***")
+    # Also strip a vault-resident key (may not start with "sk-" and thus slip
+    # past the regex below) if it somehow appears in the error text.
+    vval = ""
+    try:
+        from yuleosh import secret_vault
+
+        vval = secret_vault.resolve_provider_api_key(provider)
+    except Exception:  # noqa: BLE001 — best-effort sanitization
+        vval = ""
+    if vval and vval in msg:
+        msg = msg.replace(vval, "***")
     msg = re.sub(r"sk-[A-Za-z0-9]{6,}", "sk-***", msg)
     msg = re.sub(r"Bearer [A-Za-z0-9._-]+", "Bearer ***", msg)
     msg = re.sub(r"x-api-key[=: ]+[A-Za-z0-9._-]+", "x-api-key=***", msg)
@@ -110,7 +131,7 @@ async def diagnose_llm_providers(live: bool = False) -> dict:
             "detail": None,
         }
         if not key_set:
-            entry["detail"] = "未配置 API Key（请设置对应环境变量）"
+            entry["detail"] = "未配置 API Key（请在桌面设置页配置，或设置对应环境变量）"
         elif not live:
             entry["status"] = "configured"
             entry["detail"] = "已配置 Key，未做在线探测"

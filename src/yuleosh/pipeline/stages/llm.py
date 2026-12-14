@@ -293,16 +293,22 @@ def _call_llm(
 
 
 def _check_llm_key() -> Optional[str]:
-    """Check for a valid LLM API key in environment variables.
+    """Check for a valid LLM API key in env vars or the encrypted vault.
 
-    Returns the key if found, or None if neither LLM_API_KEY nor
-    OPENAI_API_KEY is set.
+    Returns the key if found, or None if neither the env nor the vault has one.
     """
     key = (
         os.environ.get("LLM_API_KEY")
         or os.environ.get("DEEPSEEK_API_KEY")
         or os.environ.get("OPENAI_API_KEY")
     )
+    if not key:
+        try:
+            from yuleosh import secret_vault
+
+            key = secret_vault.resolve_any_llm_key() or None
+        except Exception:  # noqa: BLE001 — vault unavailable → treat as no key
+            key = None
     if not key:
         print("""
 ❌ LLM API key not found

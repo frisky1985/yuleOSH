@@ -80,6 +80,19 @@ def test_resolver_returns_empty_when_unset(tmp_db, monkeypatch):
     assert vault.resolve_provider_api_key("deepseek") == ""
 
 
+def test_resolve_any_llm_key_env_first_then_vault(tmp_db, monkeypatch):
+    """跨 provider 的“是否有真实 key”判断：env 优先，保险库兜底。"""
+    for e in ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(e, raising=False)
+    assert vault.resolve_any_llm_key() == ""
+
+    vault.set_provider_secret("anthropic", "ANTHROPIC_API_KEY", "vault-ant")
+    assert vault.resolve_any_llm_key() == "vault-ant"
+
+    monkeypatch.setenv("LLM_API_KEY", "env-any")
+    assert vault.resolve_any_llm_key() == "env-any"
+
+
 # ── OpenAI-compatible endpoint resolver (Ollama / 自定义) ──────────────────
 
 

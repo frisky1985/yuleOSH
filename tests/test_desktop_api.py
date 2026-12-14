@@ -2560,11 +2560,24 @@ _LLM_ENV_VARS = (
 
 
 @pytest.fixture
-def llm_env(monkeypatch):
-    """Isolate LLM-related env vars so tests see a deterministic state."""
+def llm_env(monkeypatch, tmp_path):
+    """Isolate LLM env vars AND the encrypted vault for these tests.
+
+    The vault is globally available in the test suite (conftest sets
+    ``YULEOSH_JWT_SECRET``), but the default ``Store`` DB may carry leftover
+    ``provider_secrets`` from prior sessions. Pin a known master key and point
+    the Store at a temp DB + reset the singleton so each test starts clean.
+    """
     for env in _LLM_ENV_VARS:
         monkeypatch.delenv(env, raising=False)
-    return monkeypatch
+    monkeypatch.delenv("YULEOSH_MASTER_KEY", raising=False)
+    monkeypatch.setenv("YULEOSH_JWT_SECRET", "test-llm-vault-secret-do-not-use")
+    monkeypatch.setenv("OSH_HOME", str(tmp_path))
+    monkeypatch.setenv("YULEOSH_DB", str(tmp_path / ".yuleosh" / "store.db"))
+    from yuleosh.store import Store
+    Store.reset()
+    yield monkeypatch
+    Store.reset()
 
 
 class TestLLMSettings:
@@ -2592,21 +2605,30 @@ class TestLLMSettings:
         assert status == 200
         assert resp["api_key_set"] is True
         assert resp["api_key_masked"] == "••••3456"
-        assert resp["api_key_source"] == "settings"
+        assert resp["api_key_source"] == "vault"
         # The plaintext key must never leak through the API response.
         assert "sk-test-123456" not in json.dumps(resp)
 
-        # Applied to the process env (read per-call by the LLM providers).
+        # provider / model / base_url are mirrored to the process env (read
+        # per-call by the LLM providers)...
         assert os.environ["YULEOSH_LLM_PROVIDER"] == "openai"
         assert os.environ["LLM_MODEL"] == "qwen2.5-coder"
         assert os.environ["LLM_BASE_URL"] == "http://127.0.0.1:11434/v1"
-        assert os.environ["OPENAI_API_KEY"] == "sk-test-123456"
+        # ...but the API key itself is NOT mirrored to the environment: it
+        # lives encrypted in the vault and is resolved per-call.
+        assert "OPENAI_API_KEY" not in os.environ
+        assert "LLM_API_KEY" not in os.environ
 
-        # Persisted privately on disk.
+        # Persisted privately on disk — but never as plaintext.
         path = desktop_api._settings_path()
         assert path.exists()
-        assert json.loads(path.read_text(encoding="utf-8"))["llm"]["api_key"] == "sk-test-123456"
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        assert stored["llm"].get("api_key", "") == ""
+        assert "sk-test-123456" not in json.dumps(stored)
         assert (path.stat().st_mode & 0o777) == 0o600
+        # The key is recoverable (encrypted) from the vault.
+        from yuleosh import secret_vault
+        assert secret_vault.resolve_provider_api_key("openai") == "sk-test-123456"
 
     def test_omitted_key_keeps_previous(self, desktop_api, llm_env):
         desktop_api.handle_desktop("PUT", "settings/llm", _body({
@@ -2619,13 +2641,20 @@ class TestLLMSettings:
 
         assert status == 200
         assert resp["api_key_masked"] == "••••9999"
-        assert os.environ["DEEPSEEK_API_KEY"] == "sk-keep-9999"
+        assert resp["api_key_source"] == "vault"
+        # Key stays in the vault; it is not mirrored into the environment.
+        assert "DEEPSEEK_API_KEY" not in os.environ
+        from yuleosh import secret_vault
+        assert secret_vault.resolve_provider_api_key("deepseek") == "sk-keep-9999"
 
     def test_clear_api_key(self, desktop_api, llm_env):
         desktop_api.handle_desktop("PUT", "settings/llm", _body({
             "provider": "openai", "api_key": "sk-clear-8888",
         }), {})
-        assert os.environ["OPENAI_API_KEY"] == "sk-clear-8888"
+        # Key lives in the vault, not the environment.
+        assert "OPENAI_API_KEY" not in os.environ
+        from yuleosh import secret_vault
+        assert secret_vault.resolve_provider_api_key("openai") == "sk-clear-8888"
 
         resp, status = desktop_api.handle_desktop("PUT", "settings/llm", _body({
             "provider": "openai", "clear_api_key": True,
@@ -2636,6 +2665,8 @@ class TestLLMSettings:
         assert resp["api_key_masked"] == ""
         assert "OPENAI_API_KEY" not in os.environ
         assert "LLM_API_KEY" not in os.environ
+        # The vault entry is removed.
+        assert secret_vault.resolve_provider_api_key("openai") == ""
 
     def test_mock_provider_reports_no_key(self, desktop_api, llm_env):
         desktop_api.handle_desktop("PUT", "settings/llm", _body({
@@ -2703,7 +2734,11 @@ class TestLLMSettings:
         assert os.environ["YULEOSH_LLM_PROVIDER"] == "anthropic"
         assert os.environ["LLM_MODEL"] == "claude-4-sonnet"
         assert os.environ["LLM_BASE_URL"] == "https://api.anthropic.com"
-        assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-1111"
+        # The key is NOT mirrored to env — it stays in the vault and is
+        # resolved per-call by the providers.
+        assert "ANTHROPIC_API_KEY" not in os.environ
+        from yuleosh import secret_vault
+        assert secret_vault.resolve_provider_api_key("anthropic") == "sk-ant-1111"
 
     def test_bootstrap_skipped_outside_desktop_mode(self, desktop_api, llm_env):
         desktop_api.handle_desktop("PUT", "settings/llm", _body({
@@ -2756,7 +2791,7 @@ class TestLLMSettings:
         assert effective["base_url"] == "http://127.0.0.1:11434/v1"
         assert effective["base_url_is_default"] is False
         assert effective["api_key_set"] is True
-        assert effective["api_key_source"] == "settings"
+        assert effective["api_key_source"] == "vault"
 
     def test_mock_effective_config_needs_no_key(self, desktop_api, llm_env):
         desktop_api.handle_desktop("PUT", "settings/llm", _body({"provider": "mock"}), {})
@@ -2889,6 +2924,68 @@ class TestLLMSettings:
     def test_connection_test_method_not_allowed(self, desktop_api, llm_env):
         _, status = desktop_api.handle_desktop("GET", "settings/llm/test", None, {})
         assert status == 405
+
+    # ── 保险库：明文不落盘 / 迁移 / env 优先 ────────────────────────────
+
+    def test_migration_moves_legacy_plaintext_into_vault(self, desktop_api, llm_env):
+        """读取设置时把遗留明文 key 迁入保险库（幂等、明文从磁盘消失）。"""
+        path = desktop_api._settings_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "llm": {"provider": "deepseek", "model": "deepseek-v4",
+                    "base_url": "", "api_key": "sk-legacy-0001"},
+        }), encoding="utf-8")
+
+        resp, status = desktop_api.handle_desktop("GET", "settings/llm", None, {})
+        assert status == 200
+        assert resp["api_key_set"] is True
+        assert resp["api_key_masked"] == "••••0001"
+        assert resp["api_key_source"] == "vault"
+        assert "sk-legacy-0001" not in json.dumps(resp)
+
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        assert stored["llm"].get("api_key", "") == ""
+        assert "sk-legacy-0001" not in json.dumps(stored)
+        from yuleosh import secret_vault
+        assert secret_vault.resolve_provider_api_key("deepseek") == "sk-legacy-0001"
+
+        # 幂等：再次读取不会重复或报错。
+        again, _ = desktop_api.handle_desktop("GET", "settings/llm", None, {})
+        assert again["api_key_source"] == "vault"
+
+    def test_env_key_takes_priority_over_vault(self, desktop_api, llm_env):
+        """运维设置的 env key 必须优先于保险库中的 key（env-first 契约）。"""
+        desktop_api.handle_desktop("PUT", "settings/llm", _body({
+            "provider": "openai", "api_key": "sk-vault-key",
+        }), {})
+        llm_env.setenv("OPENAI_API_KEY", "sk-env-key")
+
+        resp, status = desktop_api.handle_desktop("GET", "settings/llm", None, {})
+        assert status == 200
+        assert resp["api_key_set"] is True
+        assert resp["api_key_source"] == "env"
+        assert resp["api_key_masked"] == desktop_api._mask_key("sk-env-key")
+        assert "sk-vault-key" not in json.dumps(resp)
+        from yuleosh import secret_vault
+        # 保险库中的 key 未被破坏，只是被 env 覆盖。
+        assert secret_vault.get_provider_secret("openai", "OPENAI_API_KEY") == "sk-vault-key"
+
+    def test_non_sk_key_is_masked_and_not_leaked(self, desktop_api, llm_env):
+        """非 sk- 前缀的 key（如本地 Ollama）同样被掩码、不回显、不落盘。"""
+        resp, status = desktop_api.handle_desktop("PUT", "settings/llm", _body({
+            "provider": "openai",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "api_key": "ollama-local-secret-42",
+        }), {})
+        assert status == 200
+        assert resp["api_key_set"] is True
+        assert resp["api_key_source"] == "vault"
+        assert resp["api_key_masked"] == desktop_api._mask_key("ollama-local-secret-42")
+        assert "ollama-local-secret-42" not in json.dumps(resp)
+
+        path = desktop_api._settings_path()
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        assert "ollama-local-secret-42" not in json.dumps(stored)
 
 
 

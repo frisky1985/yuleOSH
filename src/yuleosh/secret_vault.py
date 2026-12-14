@@ -148,6 +148,14 @@ def delete_provider_secret(secret_id: int) -> bool:
     return store.delete_provider_secret(secret_id)
 
 
+def delete_provider_secret_by_name(provider: str, key_name: str) -> bool:
+    """Delete a vault entry by (provider, key_name). Returns True if deleted."""
+    for s in list_provider_secrets():
+        if s.get("provider") == provider and s.get("key_name") == key_name:
+            return delete_provider_secret(int(s["id"]))
+    return False
+
+
 def touch_provider_secret_used(provider: str, key_name: str) -> None:
     try:
         from yuleosh.store import Store
@@ -180,6 +188,25 @@ def resolve_api_key(*env_names: str, provider: Optional[str] = None) -> str:
 def resolve_provider_api_key(provider: str) -> str:
     """Convenience: resolve a provider's API key via its known env names."""
     return resolve_api_key(*PROVIDER_KEY_ENV.get(provider, ()), provider=provider)
+
+
+def resolve_any_llm_key() -> str:
+    """Resolve any configured LLM key: env first, then the vault across providers.
+
+    For callers that only need to know *whether* a real key exists (pipeline
+    preflight, mock-downgrade guards) without caring which provider. Returns
+    '' when nothing is configured. The vault is consulted only when no env key
+    is set, preserving the env-first contract.
+    """
+    for env in ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        v = os.environ.get(env)
+        if v:
+            return v
+    for prov in ("deepseek", "openai", "anthropic"):
+        v = resolve_provider_api_key(prov)
+        if v:
+            return v
+    return ""
 
 
 def _resolve_one(env_names: tuple[str, ...], vault_providers: tuple[str, ...]) -> str:

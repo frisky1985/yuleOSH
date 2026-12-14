@@ -84,6 +84,103 @@ _LLM_DEFAULT_BASE_URLS: dict[str, str] = {
 _ALL_KEY_ENVS = ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
 
 
+def _vault_key_name(provider: str) -> str:
+    """Primary vault key_name for a provider (whitelisted in secret_vault)."""
+    envs = _LLM_KEY_ENVS.get(provider, ())
+    return envs[0] if envs else "LLM_API_KEY"
+
+
+def _resolve_llm_key(provider: str) -> tuple[str, str]:
+    """Resolve the active LLM key for a provider → (plaintext, source).
+
+    ``source`` ∈ {'env', 'vault', ''}. Env first (operator override, existing
+    contract), then the encrypted vault (UI-configured). The plaintext is
+    returned only for in-memory use (masking / connection test); callers must
+    never persist or echo it.
+    """
+    for env in _LLM_KEY_ENVS.get(provider, ()):
+        v = os.environ.get(env)
+        if v:
+            return v, "env"
+    from yuleosh import secret_vault
+
+    key = secret_vault.resolve_provider_api_key(provider)
+    if key:
+        return key, "vault"
+    return "", ""
+
+
+def _llm_key_configured(provider: str) -> bool:
+    return bool(_resolve_llm_key(provider)[0])
+
+
+def _migrate_plaintext_key(settings: dict, cfg: dict) -> None:
+    """Move a legacy plaintext ``llm.api_key`` from settings.json into the vault.
+
+    Idempotent and best-effort: once migrated, settings.json holds no plaintext
+    key. If the vault is unavailable the plaintext is left untouched so the
+    user's key is never destroyed (providers keep reading it via env fallback).
+    """
+    plaintext = str(cfg.get("api_key") or "")
+    if not plaintext:
+        return
+    from yuleosh import secret_vault
+
+    if not secret_vault.vault_available():
+        return
+    provider = str(cfg.get("provider") or "deepseek")
+    key_name = _vault_key_name(provider)
+    try:
+        secret_vault.set_provider_secret(provider, key_name, plaintext)
+    except Exception:  # never destroy the user's key on failure
+        log.warning("Failed to migrate LLM key into vault; keeping plaintext", exc_info=True)
+        return
+    cfg["api_key"] = ""
+    cfg["key_name"] = key_name
+    settings["llm"] = cfg
+    try:
+        _write_settings(settings)
+        log.info("Migrated legacy plaintext LLM key into the vault (provider=%s)", provider)
+    except OSError:
+        log.warning("Failed to persist migrated LLM settings", exc_info=True)
+
+
+def _read_settings_migrated() -> dict:
+    """Read settings, migrating any legacy plaintext key to the vault first."""
+    settings = _read_settings()
+    cfg = settings.get("llm")
+    if isinstance(cfg, dict):
+        _migrate_plaintext_key(settings, cfg)
+    return settings
+
+
+def _ensure_local_master_key() -> None:
+    """Ensure a vault master key exists in local/desktop/auth-disabled mode.
+
+    The vault derives its master key solely from ``YULEOSH_MASTER_KEY`` /
+    ``YULEOSH_JWT_SECRET`` (env-only by contract — see
+    ``test_vault_available_depends_on_secret``). Desktop runs auth-disabled
+    with neither set, so the vault would be unavailable and UI keys couldn't be
+    stored. Reuse the dev default ``auth_extended`` already resolves — but only
+    in local modes. Production (auth enabled) must set its own secret; we never
+    invent one there.
+    """
+    if os.environ.get("YULEOSH_MASTER_KEY") or os.environ.get("YULEOSH_JWT_SECRET"):
+        return
+    local = (
+        os.environ.get("YULEOSH_AUTH_DISABLED") == "1"
+        or os.environ.get("YULEOSH_DESKTOP_MODE") == "1"
+    )
+    if not local:
+        return
+    try:
+        from yuleosh.ui import auth_extended
+
+        os.environ["YULEOSH_JWT_SECRET"] = auth_extended.JWT_SECRET
+    except Exception:  # best-effort; vault stays unavailable
+        log.debug("Could not bootstrap local vault master key", exc_info=True)
+
+
 def _settings_path() -> Path:
     return workspace.workspace_root() / "settings.json"
 
@@ -104,7 +201,8 @@ def _write_settings(settings: dict) -> None:
     path = _settings_path()
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
-    # The file may contain an API key — keep it private to the OS user.
+    # Plaintext API keys are never persisted here (they live encrypted in the
+    # vault); keep the file user-private as defense-in-depth for other config.
     try:
         os.chmod(tmp, 0o600)
     except OSError:
@@ -116,10 +214,6 @@ def _mask_key(key: str) -> str:
     if not key:
         return ""
     return "••••" + key[-4:] if len(key) > 4 else "••••"
-
-
-def _llm_env_key_configured(provider: str) -> bool:
-    return any(os.environ.get(env) for env in _LLM_KEY_ENVS.get(provider, ()))
 
 
 def _apply_llm_env(cfg: dict, clear_key: bool = False) -> None:
@@ -140,11 +234,11 @@ def _apply_llm_env(cfg: dict, clear_key: bool = False) -> None:
     else:
         os.environ.pop("LLM_BASE_URL", None)
 
-    key = str(cfg.get("api_key") or "")
-    if key:
-        for env in _LLM_KEY_ENVS.get(provider, ("LLM_API_KEY",)):
-            os.environ[env] = key
-    elif clear_key:
+    # Keys are intentionally NOT mirrored into the process environment:
+    # UI-configured keys live encrypted in the vault and are resolved per-call
+    # by the providers; operators may still set *_API_KEY env vars (env-first
+    # contract preserved). clear_key removes env keys we previously managed.
+    if clear_key:
         for env in _ALL_KEY_ENVS:
             os.environ.pop(env, None)
 
@@ -153,13 +247,15 @@ def _bootstrap_llm_settings() -> None:
     """Apply persisted settings on startup (desktop mode only)."""
     if os.environ.get("YULEOSH_DESKTOP_MODE") != "1":
         return
-    cfg = _read_settings().get("llm")
+    cfg = _read_settings_migrated().get("llm")
     if isinstance(cfg, dict) and cfg:
         _apply_llm_env(cfg)
 
 
 # The router imports this module lazily on the first /api/v1/desktop/* call,
 # which happens on desktop app startup — early enough for subsequent runs.
+# Master-key bootstrap must run before settings are applied (vault migration).
+_ensure_local_master_key()
 _bootstrap_llm_settings()
 
 
@@ -202,8 +298,7 @@ def _effective_llm_config(cfg: dict) -> dict:
     default_model = PROVIDER_DEFAULT_MODELS.get(provider, "")
     model = str(cfg.get("model") or os.environ.get("LLM_MODEL") or "")
     base_url = str(cfg.get("base_url") or os.environ.get("LLM_BASE_URL") or "")
-    file_key = str(cfg.get("api_key") or "")
-    key_source = "settings" if file_key else ("env" if _llm_env_key_configured(provider) else "")
+    _key, key_source = _resolve_llm_key(provider)
     return {
         "provider": provider,
         "model": model or default_model,
@@ -218,15 +313,13 @@ def _effective_llm_config(cfg: dict) -> dict:
 def _llm_settings_response() -> dict:
     from yuleosh.llm.client import PROVIDER_DEFAULT_MODELS
 
-    saved = _read_settings().get("llm")
+    saved = _read_settings_migrated().get("llm")
     cfg = saved if isinstance(saved, dict) else {}
     provider = str(cfg.get("provider") or os.environ.get("YULEOSH_LLM_PROVIDER") or "deepseek")
-    file_key = str(cfg.get("api_key") or "")
+    resolved_key, key_source = _resolve_llm_key(provider)
     model = str(cfg.get("model") or os.environ.get("LLM_MODEL") or "")
     base_url = str(cfg.get("base_url") or os.environ.get("LLM_BASE_URL") or "")
-    key_configured = provider != "mock" and (
-        bool(file_key) or _llm_env_key_configured(provider)
-    )
+    key_configured = provider != "mock" and bool(key_source)
 
     return {
         "ok": True,
@@ -237,8 +330,8 @@ def _llm_settings_response() -> dict:
         "default_models": PROVIDER_DEFAULT_MODELS,
         "providers": list(LLM_PROVIDERS),
         "api_key_set": key_configured,
-        "api_key_masked": _mask_key(file_key),
-        "api_key_source": "settings" if file_key else ("env" if _llm_env_key_configured(provider) else ""),
+        "api_key_masked": _mask_key(resolved_key),
+        "api_key_source": key_source,
         "effective": _effective_llm_config(cfg),
         "stats": _llm_stats(),
     }
@@ -259,7 +352,9 @@ def _update_llm_settings(body: Any) -> tuple:
     if base_url and not base_url.startswith(("http://", "https://")):
         return _json({"ok": False, "error": "base_url 必须以 http:// 或 https:// 开头"}, 400)
 
-    settings = _read_settings()
+    # Read through the migration path so any legacy plaintext key is moved to
+    # the vault first — otherwise re-saving here would re-persist plaintext.
+    settings = _read_settings_migrated()
     saved = settings.get("llm")
     cfg = dict(saved) if isinstance(saved, dict) else {}
     cfg["provider"] = provider
@@ -268,10 +363,33 @@ def _update_llm_settings(body: Any) -> tuple:
 
     clear_key = bool(data.get("clear_api_key"))
     raw_key = data.get("api_key")
+    key_name = _vault_key_name(provider)
+    from yuleosh import secret_vault
+
     if clear_key:
-        cfg["api_key"] = ""
+        cfg.pop("api_key", None)
+        cfg.pop("key_name", None)
+        try:
+            secret_vault.delete_provider_secret_by_name(provider, key_name)
+        except Exception:  # best-effort; settings still cleared
+            log.debug("Failed to delete LLM key from vault", exc_info=True)
     elif isinstance(raw_key, str) and raw_key.strip():
-        cfg["api_key"] = raw_key.strip()
+        new_key = raw_key.strip()
+        # Persist the key encrypted in the vault; settings.json keeps only the
+        # (non-secret) key_name reference. Plaintext is never written to disk.
+        if not secret_vault.vault_available():
+            return _json({
+                "ok": False,
+                "error": "密钥保险库不可用：请设置 YULEOSH_JWT_SECRET 或 YULEOSH_MASTER_KEY 后重试",
+            }, 503)
+        try:
+            secret_vault.set_provider_secret(provider, key_name, new_key)
+        except Exception as e:  # surface to user; never persist plaintext
+            log.exception("Failed to store LLM key in vault")
+            return _json({"ok": False, "error": f"保存 API Key 失败: {e}"}, 500)
+        cfg.pop("api_key", None)
+        cfg["key_name"] = key_name
+    # else: no key change — keep the existing key_name reference (key stays in vault)
 
     settings["llm"] = cfg
     try:
@@ -389,7 +507,7 @@ def _test_llm_settings(body: Any) -> tuple:
     from yuleosh.llm.client import PROVIDER_DEFAULT_MODELS
 
     data = body if isinstance(body, dict) else {}
-    saved = _read_settings().get("llm")
+    saved = _read_settings_migrated().get("llm")
     cfg = saved if isinstance(saved, dict) else {}
 
     provider = str(
@@ -415,12 +533,7 @@ def _test_llm_settings(body: Any) -> tuple:
     if isinstance(submitted_key, str) and submitted_key.strip():
         api_key = submitted_key.strip()
     else:
-        api_key = str(cfg.get("api_key") or "")
-        if not api_key:
-            api_key = next(
-                (os.environ.get(env, "") for env in _LLM_KEY_ENVS.get(provider, ()) if os.environ.get(env)),
-                "",
-            )
+        api_key, _src = _resolve_llm_key(provider)
 
     path = "/messages" if provider == "anthropic" else "/chat/completions"
     endpoint = base_url if provider == "mock" else _llm_endpoint(base_url, path)

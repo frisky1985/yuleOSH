@@ -100,10 +100,17 @@ class TestCheckLlmKey:
             assert key == "sk-openai"
 
     def test_key_not_found(self):
-        with patch("yuleosh.pipeline.stages.llm.os.environ.get") as mock_get:
+        with patch("yuleosh.pipeline.stages.llm.os.environ.get") as mock_get, \
+                patch("yuleosh.secret_vault.resolve_any_llm_key", return_value=""):
             mock_get.return_value = None
             key = _check_llm_key()
             assert key is None
+
+    def test_key_found_in_vault(self):
+        """env 没有 key 时，从加密保险库兜底解析。"""
+        with patch("yuleosh.pipeline.stages.llm.os.environ.get", return_value=None), \
+                patch("yuleosh.secret_vault.resolve_any_llm_key", return_value="sk-vault-99"):
+            assert _check_llm_key() == "sk-vault-99"
 
 
 class TestParseSpec:
