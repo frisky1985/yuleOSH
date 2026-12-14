@@ -28,7 +28,11 @@ import asyncio
 import json
 import logging
 
-from yuleosh.secret_vault import resolve_openai_compat, resolve_provider_api_key
+from yuleosh.secret_vault import (
+    resolve_agent_key,
+    resolve_openai_compat,
+    resolve_provider_api_key,
+)
 import time
 import urllib.error
 import urllib.request
@@ -96,7 +100,14 @@ class OpenAIProvider(AbstractProvider):
         # 统一取值链：环境变量优先，保险库（openai/ollama/custom 命名空间）
         # 兜底——使 UI 在「API 密钥」页配置的 Ollama / 自定义端点真正生效。
         compat = resolve_openai_compat()
-        api_key = compat.get("api_key") or resolve_provider_api_key("openai") or ""
+        # P1: per-agent vault override wins; then the existing compat → global
+        # chain (behavior unchanged when no agent override is configured).
+        api_key = (
+            (resolve_agent_key(config.agent, "openai") if config.agent else "")
+            or compat.get("api_key")
+            or resolve_provider_api_key("openai")
+            or ""
+        )
         if not api_key:
             raise RuntimeError(
                 "OpenAI provider (openai): 缺少 API key，请配置环境变量 "

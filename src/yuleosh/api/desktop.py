@@ -403,6 +403,119 @@ def _update_llm_settings(body: Any) -> tuple:
     return _json(_llm_settings_response(), 200)
 
 
+# ── P1: per-agent LLM key overrides (sparse coverage) ─────────────────────
+#
+# Each agent may optionally have its own API key, encrypted in the vault under
+# the ``agent:<label>`` namespace. When set it wins for that agent's calls
+# (agent → global env → global vault); otherwise the agent inherits the global
+# key. settings.json is never touched and plaintext is never returned.
+
+def _agent_provider(label: str) -> str:
+    """Provider an agent routes to — determines its per-agent key_name."""
+    from yuleosh.llm.client import AGENT_MODEL_ROUTES
+    route = AGENT_MODEL_ROUTES.get(label)
+    return str(route["provider"]) if route else "deepseek"
+
+
+def _agent_key_status(label: str) -> dict:
+    """Masked, never-plaintext status of one agent's LLM key.
+
+    An agent vault override reports ``api_key_source='vault'`` and
+    ``inherited=False``; otherwise the agent inherits the global key
+    (source 'env'/'vault'/''), so the UI can show '继承全局'.
+    """
+    from yuleosh import secret_vault
+    provider = _agent_provider(label)
+    agent_key = secret_vault.resolve_agent_key(label, provider)
+    if agent_key:
+        return {
+            "agent": label,
+            "provider": provider,
+            "api_key_set": True,
+            "api_key_masked": _mask_key(agent_key),
+            "api_key_source": "vault",
+            "inherited": False,
+        }
+    gkey, gsource = _resolve_llm_key(provider)
+    return {
+        "agent": label,
+        "provider": provider,
+        "api_key_set": bool(gkey),
+        "api_key_masked": _mask_key(gkey),
+        "api_key_source": gsource,
+        "inherited": True,
+    }
+
+
+def _list_agent_keys() -> dict:
+    from yuleosh.llm.client import AGENT_MODEL_ROUTES
+    agents = [_agent_key_status(label) for label in sorted(AGENT_MODEL_ROUTES)]
+    return {"ok": True, "agents": agents}
+
+
+def _dispatch_llm_agents(method: str, label: str, body: Any) -> tuple:
+    from urllib.parse import unquote
+
+    from yuleosh.llm.client import AGENT_MODEL_ROUTES
+    # Non-ASCII agent labels (小克 / 小明 / …) arrive percent-encoded in the
+    # URL path; decode once here so they match AGENT_MODEL_ROUTES. ASCII and
+    # already-decoded labels pass through unquote unchanged.
+    if label:
+        label = unquote(label)
+    if label and label not in AGENT_MODEL_ROUTES:
+        return _json({"ok": False, "error": f"未知 agent: {label}"}, 400)
+    if method == "GET":
+        if label:
+            return _json(_agent_key_status(label), 200)
+        return _json(_list_agent_keys(), 200)
+    if method in ("PUT", "POST"):
+        if not label:
+            return _json({"ok": False, "error": "缺少 agent 标签"}, 400)
+        return _update_agent_key(label, body)
+    if method == "DELETE":
+        if not label:
+            return _json({"ok": False, "error": "缺少 agent 标签"}, 400)
+        return _delete_agent_key(label)
+    return _json({"ok": False, "error": "Method not allowed"}, 405)
+
+
+def _update_agent_key(label: str, body: Any) -> tuple:
+    data = body if isinstance(body, dict) else {}
+    raw_key = data.get("api_key")
+    if not isinstance(raw_key, str) or not raw_key.strip():
+        return _json({"ok": False, "error": "api_key 不能为空"}, 400)
+    new_key = raw_key.strip()
+    provider = _agent_provider(label)
+    if provider not in LLM_PROVIDERS:
+        return _json(
+            {"ok": False, "error": f"agent {label} 的 provider {provider} 不受支持"}, 400
+        )
+    from yuleosh import secret_vault
+    if not secret_vault.vault_available():
+        return _json({
+            "ok": False,
+            "error": "密钥保险库不可用：请设置 YULEOSH_JWT_SECRET 或 YULEOSH_MASTER_KEY 后重试",
+        }, 503)
+    try:
+        secret_vault.set_agent_secret(label, provider, new_key)
+    except Exception as e:  # surface to user; never persist plaintext
+        log.exception("Failed to store agent LLM key in vault")
+        return _json({"ok": False, "error": f"保存 agent API Key 失败: {e}"}, 500)
+    log.info("Desktop agent LLM key updated: agent=%s provider=%s", label, provider)
+    return _json(_agent_key_status(label), 200)
+
+
+def _delete_agent_key(label: str) -> tuple:
+    provider = _agent_provider(label)
+    from yuleosh import secret_vault
+    try:
+        secret_vault.delete_agent_secret(label, provider)
+    except Exception:  # best-effort; idempotent
+        log.debug("Failed to delete agent LLM key from vault", exc_info=True)
+    log.info("Desktop agent LLM key deleted: agent=%s provider=%s", label, provider)
+    return _json(_agent_key_status(label), 200)
+
+
 # ── LLM connection test ───────────────────────────────────────────────────
 #
 # The test mirrors the real provider protocols with a 1-token request, so a
@@ -602,6 +715,9 @@ def handle_desktop(method: str, path_tail: str, body: Any, query: dict,
                 if method in ("POST", "PUT"):
                     return _test_llm_settings(body)
                 return _json({"ok": False, "error": "Method not allowed"}, 405)
+            if action == "agents":
+                label = parts[3] if len(parts) > 3 else ""
+                return _dispatch_llm_agents(method, label, body)
             if action:
                 return _json({"ok": False, "error": f"Unknown llm action: {action}"}, 404)
             if method == "GET":

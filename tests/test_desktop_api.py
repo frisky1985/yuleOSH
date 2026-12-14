@@ -2988,6 +2988,158 @@ class TestLLMSettings:
         assert "ollama-local-secret-42" not in json.dumps(stored)
 
 
+# ── P1: per-agent LLM key overrides (sparse coverage) ─────────────────────
+
+
+class TestLLMAgentKeys:
+    """/api/v1/desktop/settings/llm/agents 子资源：per-agent 稀疏覆盖。"""
+
+    @staticmethod
+    def _call(desktop_api, method, path, body=None):
+        payload = _body(body) if body is not None else None
+        return desktop_api.handle_desktop(method, path, payload, {})
+
+    def test_list_agents_all_inherited_when_empty(self, desktop_api, llm_env):
+        resp, status = self._call(desktop_api, "GET", "settings/llm/agents")
+        assert status == 200
+        assert resp["ok"] is True
+        labels = {a["agent"] for a in resp["agents"]}
+        assert labels == {"Claude", "Codex", "Hermes", "QEMU", "小仓", "小克", "小明", "小马"}
+        # 未配任何 key：全部继承全局（全局也为空 → source ""）
+        assert all(a["inherited"] is True for a in resp["agents"])
+        assert all(a["api_key_source"] == "" for a in resp["agents"])
+
+    def test_put_agent_key_stored_in_vault_masked_no_plaintext(self, desktop_api, llm_env):
+        """AC1 / AC9：PUT → vault 存 agent:<label>，响应脱敏、无明文。"""
+        resp, status = self._call(
+            desktop_api, "PUT", "settings/llm/agents/小克", {"api_key": "sk-agent-put-1234"},
+        )
+        assert status == 200
+        assert resp["agent"] == "小克"
+        assert resp["api_key_set"] is True
+        assert resp["api_key_source"] == "vault"
+        assert resp["api_key_masked"] == "••••1234"
+        assert resp["inherited"] is False
+        assert "sk-agent-put-1234" not in json.dumps(resp)
+
+        from yuleosh import secret_vault
+        assert secret_vault.resolve_agent_key("小克", "deepseek") == "sk-agent-put-1234"
+
+    def test_get_single_agent_status(self, desktop_api, llm_env):
+        self._call(desktop_api, "PUT", "settings/llm/agents/小明", {"api_key": "sk-agent-get-5678"})
+        resp, status = self._call(desktop_api, "GET", "settings/llm/agents/小明")
+        assert status == 200
+        assert resp["agent"] == "小明"
+        assert resp["api_key_source"] == "vault"
+        assert resp["inherited"] is False
+        assert "sk-agent-get-5678" not in json.dumps(resp)
+
+    def test_agent_key_never_written_to_settings_json(self, desktop_api, llm_env):
+        """AC1 / AC9：settings.json 不存 agent 明文（甚至不会因 agent key 被创建）。"""
+        self._call(desktop_api, "PUT", "settings/llm/agents/小克", {"api_key": "sk-agent-nodisk-4321"})
+        path = desktop_api._settings_path()
+        # agent key 只入 vault，settings.json 可能根本不存在；存在也不得含明文。
+        if path.exists():
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            assert "sk-agent-nodisk-4321" not in json.dumps(stored)
+
+    def test_agent_without_override_inherits_global(self, desktop_api, llm_env):
+        """AC3：未配专属 key 的 agent 继承全局 key（source 反映全局）。"""
+        self._call(desktop_api, "PUT", "settings/llm", {
+            "provider": "deepseek", "api_key": "sk-global-inherit-9999",
+        })
+        resp, status = self._call(desktop_api, "GET", "settings/llm/agents/小克")
+        assert status == 200
+        assert resp["inherited"] is True
+        assert resp["api_key_source"] == "vault"
+        assert resp["api_key_masked"] == "••••9999"
+
+        lst, _ = self._call(desktop_api, "GET", "settings/llm/agents")
+        xiaoke = next(a for a in lst["agents"] if a["agent"] == "小克")
+        assert xiaoke["inherited"] is True
+
+    def test_agent_key_beats_global_env(self, desktop_api, llm_env):
+        """AC5：agent vault key 优先于全局 env。"""
+        llm_env.setenv("DEEPSEEK_API_KEY", "sk-global-env-beaten")
+        self._call(desktop_api, "PUT", "settings/llm/agents/小克", {"api_key": "sk-agent-beats-env-2222"})
+        resp, status = self._call(desktop_api, "GET", "settings/llm/agents/小克")
+        assert status == 200
+        assert resp["api_key_source"] == "vault"
+        assert resp["inherited"] is False
+        assert "sk-global-env-beaten" not in json.dumps(resp)
+        # 其他未配 agent 仍继承全局 env
+        other, _ = self._call(desktop_api, "GET", "settings/llm/agents/小明")
+        assert other["inherited"] is True
+        assert other["api_key_source"] == "env"
+
+    def test_delete_agent_key_falls_back_to_global(self, desktop_api, llm_env):
+        """AC7：DELETE → vault 条目删除，agent 回退全局。"""
+        self._call(desktop_api, "PUT", "settings/llm", {
+            "provider": "deepseek", "api_key": "sk-global-fallback-5555",
+        })
+        self._call(desktop_api, "PUT", "settings/llm/agents/小克", {"api_key": "sk-agent-del-6666"})
+        resp, status = self._call(desktop_api, "DELETE", "settings/llm/agents/小克")
+        assert status == 200
+        assert resp["inherited"] is True
+        assert resp["api_key_source"] == "vault"
+        from yuleosh import secret_vault
+        assert secret_vault.resolve_agent_key("小克", "deepseek") == ""
+
+    def test_non_ascii_label_is_url_decoded(self, desktop_api, llm_env):
+        """中文 agent label 经 URL percent-encode 后能正确解码匹配（HTTP 真实路径）。"""
+        from urllib.parse import quote
+        encoded = quote("小克")  # '%E5%B0%8F%E5%85%8B'
+        resp, status = self._call(
+            desktop_api, "PUT", f"settings/llm/agents/{encoded}", {"api_key": "sk-encoded-7788"},
+        )
+        assert status == 200, resp
+        assert resp["agent"] == "小克"
+        assert resp["api_key_source"] == "vault"
+        assert resp["inherited"] is False
+        # GET 同一编码路径也能解析到该 agent
+        g, s = self._call(desktop_api, "GET", f"settings/llm/agents/{encoded}")
+        assert s == 200 and g["agent"] == "小克" and g["inherited"] is False
+
+    def test_unknown_agent_returns_400(self, desktop_api, llm_env):
+        """AC8：label 不在 AGENT_ROLES → 400（GET / PUT / DELETE）。"""
+        cases = [
+            ("PUT", "settings/llm/agents/不存在的agent", {"api_key": "x"}),
+            ("GET", "settings/llm/agents/不存在的agent", None),
+            ("DELETE", "settings/llm/agents/不存在的agent", None),
+        ]
+        for method, path, body in cases:
+            resp, status = self._call(desktop_api, method, path, body)
+            assert status == 400, (method, path, resp)
+
+    def test_empty_or_missing_api_key_returns_400(self, desktop_api, llm_env):
+        resp, status = self._call(desktop_api, "PUT", "settings/llm/agents/小克", {"api_key": "   "})
+        assert status == 400
+        resp, status = self._call(desktop_api, "PUT", "settings/llm/agents/小克", {})
+        assert status == 400
+
+    def test_put_agent_key_vault_unavailable_returns_503(self, desktop_api, llm_env, monkeypatch):
+        """AC8：vault 不可用 → PUT 503，绝不落明文 / 不入库。"""
+        monkeypatch.setattr("yuleosh.secret_vault.vault_available", lambda: False)
+        resp, status = self._call(
+            desktop_api, "PUT", "settings/llm/agents/小克", {"api_key": "sk-503-leak-check-7777"},
+        )
+        assert status == 503
+        from yuleosh import secret_vault
+        assert secret_vault.resolve_agent_key("小克", "deepseek") == ""
+        path = desktop_api._settings_path()
+        if path.exists():
+            assert "sk-503-leak-check-7777" not in path.read_text(encoding="utf-8")
+
+    def test_no_plaintext_in_list_or_single_responses(self, desktop_api, llm_env):
+        """AC9：list / GET 响应均不含任何 agent key 明文。"""
+        self._call(desktop_api, "PUT", "settings/llm/agents/小克", {"api_key": "sk-leak-probe-a-1111"})
+        self._call(desktop_api, "PUT", "settings/llm/agents/小明", {"api_key": "sk-leak-probe-b-2222"})
+        for path in ("settings/llm/agents", "settings/llm/agents/小克", "settings/llm/agents/小明"):
+            resp, _ = self._call(desktop_api, "GET", path)
+            blob = json.dumps(resp)
+            assert "sk-leak-probe-a-1111" not in blob
+            assert "sk-leak-probe-b-2222" not in blob
+
 
 # ── Quality gate board (traceability / review / CI / test) ────────────────
 
@@ -3616,3 +3768,83 @@ class TestArtifactTreeMtime:
         assert node is not None
         assert isinstance(node["mtime"], (int, float))
         assert node["mtime"] > 0
+
+
+class TestOrgLLMApi:
+    """P2: org-scoped LLM key / agent endpoints (api.usage.handle_org)."""
+    ORG_A, ORG_B = 2001, 2002
+
+    @pytest.fixture(autouse=True)
+    def _clean(self, llm_env, monkeypatch):
+        from yuleosh import secret_vault
+        secret_vault.set_current_org_id(None)
+        for e in _LLM_ENV_VARS:
+            monkeypatch.delenv(e, raising=False)
+        yield
+        secret_vault.set_current_org_id(None)
+
+    def _put_agent(self, label, key, org):
+        from yuleosh.api import usage
+        body, status = usage._org_llm_agents(org, "PUT", f"llm/agents/{label}",
+                                             {"api_key": key}, {})
+        assert status == 200
+        return body["data"]
+
+    def test_agent_key_org_scoped_lifecycle(self, llm_env):
+        from yuleosh import secret_vault
+        from yuleosh.api import usage
+        b = self._put_agent("小克", "sk-org-a-5555", self.ORG_A)
+        assert b["api_key_set"] is True
+        assert b["api_key_masked"] == "••••5555"
+        assert b["inherited"] is False
+        assert b["org_id"] == self.ORG_A
+        assert "sk-org-a-5555" not in json.dumps(b)  # plaintext never returned
+
+        self._put_agent("小克", "sk-org-b-6666", self.ORG_B)
+        body, _ = usage._org_llm_agents(self.ORG_A, "GET", "llm/agents/小克", None, {})
+        assert body["data"]["api_key_masked"] == "••••5555"
+        body, _ = usage._org_llm_agents(self.ORG_B, "GET", "llm/agents/小克", None, {})
+        assert body["data"]["api_key_masked"] == "••••6666"
+
+        # delete only affects the target org.
+        usage._org_llm_agents(self.ORG_A, "DELETE", "llm/agents/小克", None, {})
+        assert secret_vault.resolve_agent_key("小克", "deepseek", org_id=self.ORG_A) == ""
+        assert secret_vault.resolve_agent_key("小克", "deepseek", org_id=self.ORG_B) == "sk-org-b-6666"
+
+    def test_org_global_key_put_get_delete(self, llm_env):
+        from yuleosh import secret_vault
+        from yuleosh.api import usage
+        body, status = usage._org_llm_key(self.ORG_A, "PUT",
+                                          {"provider": "deepseek", "api_key": "sk-orgglobal-7777"}, {})
+        assert status == 200
+        assert body["data"]["api_key_masked"] == "••••7777"
+        assert "sk-orgglobal-7777" not in json.dumps(body)
+        assert secret_vault.resolve_provider_api_key("deepseek", org_id=self.ORG_A) == "sk-orgglobal-7777"
+
+        body, status = usage._org_llm_key(self.ORG_A, "GET", None, {})
+        assert status == 200
+        assert any(k["provider"] == "deepseek" for k in body["data"]["keys"])
+
+        body, status = usage._org_llm_key(self.ORG_A, "DELETE", None, {"provider": "deepseek"})
+        assert status == 200
+        assert secret_vault.resolve_provider_api_key("deepseek", org_id=self.ORG_A) == ""
+
+    def test_handle_org_dispatch_and_403(self, llm_env, monkeypatch):
+        from yuleosh.api import middleware, usage
+        monkeypatch.setattr(middleware, "AUTH_ENABLED", True)
+        # No org context → fail closed 403.
+        _, status = usage.handle_org("GET", "llm/agents", None, {}, current_user={})
+        assert status == 403
+        # Unknown subpath → 404.
+        _, status = usage.handle_org("GET", "llm/nope", None, {},
+                                     current_user={"org_id": self.ORG_A})
+        assert status == 404
+        # Valid dispatch reaches the handler.
+        body, status = usage.handle_org("GET", "llm/agents", None, {},
+                                        current_user={"org_id": self.ORG_A})
+        assert status == 200 and "agents" in body["data"]
+
+    def test_unknown_agent_label_400(self, llm_env):
+        from yuleosh.api import usage
+        _, status = usage._org_llm_agents(self.ORG_A, "GET", "llm/agents/not-an-agent", None, {})
+        assert status == 400

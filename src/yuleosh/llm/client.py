@@ -283,6 +283,11 @@ def resolve_config(
           env 覆盖语义（历史 golden 测试兼容）。
     """
     if config is not None:
+        # P1: surface the agent label even on caller-supplied config so
+        # per-agent key overrides apply. task_type is the agent label here
+        # (before the defaulting below).
+        if not config.agent and task_type in AGENT_MODEL_ROUTES:
+            config.agent = task_type
         return config
 
     # C3: 仅显式传入 task_type 时启用 L3/L4 禁下钻硬规则；未传时保持
@@ -359,6 +364,8 @@ def resolve_config(
     return LLMConfig(
         model=model,
         provider=provider,
+        # P1: agent label for per-agent key override (sparse coverage).
+        agent=task_type if agent_route is not None else None,
         max_tokens=min(4096, int(task_budget.get("max_tokens_out", 4096))),
         temperature=0.0 if is_codegen else 0.3,
         seed=42 if is_codegen else None,

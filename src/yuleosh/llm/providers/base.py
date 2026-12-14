@@ -100,6 +100,11 @@ class LLMConfig:
 
     # Metadata
     task_type: Optional[str] = None
+    # P1: agent label (e.g. "小克") for per-agent API key override resolution.
+    # Populated by resolve_config when task_type matches AGENT_MODEL_ROUTES;
+    # never holds a secret — only the label. Providers pass it to
+    # resolve_provider_api_key(agent=...) so an agent vault override wins.
+    agent: Optional[str] = None
     task_id: Optional[str] = None
     user_id: Optional[str] = None
 
