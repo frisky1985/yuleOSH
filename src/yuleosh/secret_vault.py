@@ -23,6 +23,7 @@ design (re-set the keys after rotation).
 from __future__ import annotations
 
 import base64
+import contextvars
 import hashlib
 import logging
 import os
@@ -59,6 +60,55 @@ ALLOWED_KEY_NAMES = {
     "LLM_MODEL",
     "YULEOSH_EMBED_API_KEY",
 }
+
+
+# ── Per-agent key context (P1: sparse per-agent overrides) ──────────────
+#
+# An agent may carry its own API key, stored in the vault under
+# ``provider="agent:<label>"``. While an LLM call executes for a known agent,
+# ``resolve_provider_api_key`` prefers that agent's key over the global
+# env/vault. The context is bound/cleared by ``LLMClient.call`` so a reused
+# thread can never leak one agent's key into another agent's call.
+
+AGENT_PROVIDER_PREFIX = "agent:"
+
+_current_agent: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "yuleosh_current_agent", default=None
+)
+
+
+def set_current_agent(label: str | None) -> None:
+    """Bind the agent label for the current call chain (None clears it)."""
+    _current_agent.set(label)
+
+
+def get_current_agent() -> str | None:
+    return _current_agent.get()
+
+
+def reset_current_agent() -> None:
+    _current_agent.set(None)
+
+
+def _agent_provider(label: str) -> str:
+    return f"{AGENT_PROVIDER_PREFIX}{label}"
+
+
+def _agent_routed_provider(label: str) -> str | None:
+    """Provider this agent routes to (None if label unknown / import fails)."""
+    try:
+        from yuleosh.llm.client import AGENT_MODEL_ROUTES
+    except Exception:  # import-cycle guard; treat as unknown agent
+        log.debug("AGENT_MODEL_ROUTES import failed in vault", exc_info=True)
+        return None
+    return AGENT_MODEL_ROUTES.get(label, {}).get("provider")
+
+
+def _agent_key_name(label: str) -> str:
+    """First env alias of the provider this agent routes to."""
+    provider = _agent_routed_provider(label) or "deepseek"
+    envs = PROVIDER_KEY_ENV.get(provider, ())
+    return envs[0] if envs else "LLM_API_KEY"
 
 
 def _master_key_raw() -> bytes:
@@ -148,6 +198,53 @@ def delete_provider_secret(secret_id: int) -> bool:
     return store.delete_provider_secret(secret_id)
 
 
+def delete_provider_secret_by_name(provider: str, key_name: str) -> bool:
+    """Delete vault row(s) matching ``(provider, key_name)``.
+
+    Returns True if at least one row was deleted. Used by per-agent / per-org
+    key clearing where the caller knows the (provider, key_name) pair but not
+    the row id.
+    """
+    try:
+        rows = list_provider_secrets()
+    except Exception:  # vault read failure -> nothing to delete
+        log.debug("list failed in delete_provider_secret_by_name", exc_info=True)
+        return False
+    deleted = False
+    for row in rows:
+        if row.get("provider") == provider and row.get("key_name") == key_name:
+            try:
+                delete_provider_secret(int(row["id"]))
+                deleted = True
+            except Exception:  # best-effort per-row delete
+                log.debug("row delete failed in delete-by-name", exc_info=True)
+    return deleted
+
+
+# ── Per-agent key operations (P1) ────────────────────────────────────────
+
+
+def set_agent_key(label: str, key: str) -> dict:
+    """Encrypt and store an agent-specific API key override."""
+    return set_provider_secret(_agent_provider(label), _agent_key_name(label), key)
+
+
+def get_agent_key(label: str) -> str | None:
+    """Return the agent's own decrypted key, or None if not set."""
+    return get_provider_secret(_agent_provider(label), _agent_key_name(label))
+
+
+def delete_agent_key(label: str) -> bool:
+    return delete_provider_secret_by_name(
+        _agent_provider(label), _agent_key_name(label)
+    )
+
+
+def resolve_agent_key(label: str) -> str | None:
+    """Return the agent's own key if set, else None (no global fallback)."""
+    return get_agent_key(label)
+
+
 def touch_provider_secret_used(provider: str, key_name: str) -> None:
     try:
         from yuleosh.store import Store
@@ -178,7 +275,22 @@ def resolve_api_key(*env_names: str, provider: Optional[str] = None) -> str:
 
 
 def resolve_provider_api_key(provider: str) -> str:
-    """Convenience: resolve a provider's API key via its known env names."""
+    """Resolve a provider's API key. Priority: agent override > env > vault.
+
+    A per-agent override only applies when the call is executing for a known
+    agent (context bound by ``LLMClient.call``) AND the provider being
+    resolved is the one that agent routes to. On provider downgrade the
+    override does not leak to a different provider; the global env/vault is
+    consulted instead.
+    """
+    agent = get_current_agent()
+    if agent and _agent_routed_provider(agent) == provider:
+        agent_key = resolve_agent_key(agent)
+        if agent_key:
+            touch_provider_secret_used(
+                _agent_provider(agent), _agent_key_name(agent)
+            )
+            return agent_key
     return resolve_api_key(*PROVIDER_KEY_ENV.get(provider, ()), provider=provider)
 
 

@@ -556,6 +556,77 @@ def _test_llm_settings(body: Any) -> tuple:
     }, 200)
 
 
+# ── Per-agent LLM key overrides (P1) ────────────────────────────────────
+#
+# Each agent may carry its own API key (stored encrypted in the vault under
+# ``provider="agent:<label>"``). When set, it overrides the global key for
+# that agent's calls only; agents without one inherit the global config.
+# Plaintext never appears in responses — only a masked tail + booleans.
+
+
+def _agent_key_info(label: str) -> dict:
+    """Per-agent key metadata for the settings response (never plaintext)."""
+    from yuleosh import secret_vault
+    from yuleosh.llm.client import AGENT_MODEL_ROUTES
+
+    route = AGENT_MODEL_ROUTES.get(label, {})
+    agent_key = secret_vault.resolve_agent_key(label) or ""
+    return {
+        "label": label,
+        "provider": route.get("provider", ""),
+        "model": route.get("model", ""),
+        "task_type": route.get("task_type", ""),
+        "risk_level": route.get("risk_level", ""),
+        "api_key_set": bool(agent_key),
+        "api_key_masked": _mask_key(agent_key),
+        "inherited": not bool(agent_key),
+    }
+
+
+def _set_agent_key(label: str, body: Any) -> tuple:
+    from yuleosh import secret_vault
+
+    key = ""
+    if isinstance(body, dict):
+        key = str(body.get("api_key") or "").strip()
+    if not key:
+        return _json({"ok": False, "error": "api_key 不能为空"}, 400)
+    try:
+        secret_vault.set_agent_key(label, key)
+    except Exception:  # vault down must reject the write, never fall back
+        log.warning("Failed to set agent key for %s", label, exc_info=True)
+        return _json({"ok": False, "error": "密钥保存失败（保险库不可用）"}, 503)
+    return _json({"ok": True, "agent": _agent_key_info(label)}, 200)
+
+
+def _delete_agent_key(label: str) -> tuple:
+    from yuleosh import secret_vault
+
+    try:
+        secret_vault.delete_agent_key(label)
+    except Exception:  # best-effort; surface failure to caller
+        log.warning("Failed to delete agent key for %s", label, exc_info=True)
+        return _json({"ok": False, "error": "密钥删除失败（保险库不可用）"}, 503)
+    return _json({"ok": True, "agent": _agent_key_info(label)}, 200)
+
+
+def _handle_llm_agents(method: str, label: str, body: Any) -> tuple:
+    from yuleosh.llm.client import AGENT_MODEL_ROUTES
+
+    if not label:
+        if method == "GET":
+            agents = [_agent_key_info(lbl) for lbl in AGENT_MODEL_ROUTES]
+            return _json({"ok": True, "agents": agents}, 200)
+        return _json({"ok": False, "error": "Method not allowed"}, 405)
+    if label not in AGENT_MODEL_ROUTES:
+        return _json({"ok": False, "error": f"未知 agent: {label}"}, 404)
+    if method in ("PUT", "POST"):
+        return _set_agent_key(label, body)
+    if method == "DELETE":
+        return _delete_agent_key(label)
+    return _json({"ok": False, "error": "Method not allowed"}, 405)
+
+
 def handle_desktop(method: str, path_tail: str, body: Any, query: dict,
                    handler=None) -> tuple:
     """Dispatcher for /api/v1/desktop/* routes.
@@ -588,6 +659,9 @@ def handle_desktop(method: str, path_tail: str, body: Any, query: dict,
                 if method in ("POST", "PUT"):
                     return _test_llm_settings(body)
                 return _json({"ok": False, "error": "Method not allowed"}, 405)
+            if action == "agents":
+                label = parts[3] if len(parts) > 3 else ""
+                return _handle_llm_agents(method, label, body)
             if action:
                 return _json({"ok": False, "error": f"Unknown llm action: {action}"}, 404)
             if method == "GET":

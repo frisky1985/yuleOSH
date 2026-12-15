@@ -130,3 +130,134 @@ def test_openai_compat_vault_fallback(tmp_db, monkeypatch):
     # 清理其余
     vault.delete_provider_secret(base_rec["id"])
     vault.delete_provider_secret(key_rec["id"])
+
+
+# ── Per-agent key overrides (P1) ─────────────────────────────────────────
+
+
+def _clear_key_envs(monkeypatch):
+    for e in ("DEEPSEEK_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(e, raising=False)
+
+
+def test_agent_key_set_get_delete(tmp_db, monkeypatch):
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+
+    assert vault.resolve_agent_key("小明") is None
+    vault.set_agent_key("小明", "sk-agent-0001")
+    assert vault.get_agent_key("小明") == "sk-agent-0001"
+    assert vault.resolve_agent_key("小明") == "sk-agent-0001"
+
+    # stored under provider="agent:小明"; listing is metadata-only (no leak)
+    rows = vault.list_provider_secrets()
+    agent_rows = [r for r in rows if r.get("provider") == "agent:小明"]
+    assert len(agent_rows) == 1
+    assert agent_rows[0]["key_name"] == "DEEPSEEK_API_KEY"
+    serialized = str(rows)
+    assert "ciphertext" not in serialized
+    assert "sk-agent-0001" not in serialized
+
+    assert vault.delete_agent_key("小明") is True
+    assert vault.get_agent_key("小明") is None
+    assert vault.resolve_agent_key("小明") is None
+
+
+def test_agent_key_override_priority(tmp_db, monkeypatch):
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+
+    vault.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "sk-global")
+    vault.set_agent_key("小明", "sk-agent-0002")
+
+    # no agent bound -> global wins
+    assert vault.resolve_provider_api_key("deepseek") == "sk-global"
+
+    vault.set_current_agent("小明")
+    try:
+        # agent bound + routed provider matches -> agent key wins
+        assert vault.resolve_provider_api_key("deepseek") == "sk-agent-0002"
+        # override must NOT leak to a different provider (no cross-provider leak)
+        assert vault.resolve_provider_api_key("openai") == ""
+    finally:
+        vault.reset_current_agent()
+
+    # context cleared -> back to global
+    assert vault.resolve_provider_api_key("deepseek") == "sk-global"
+
+
+def test_agent_override_without_global(tmp_db, monkeypatch):
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+    vault.set_agent_key("小克", "sk-agent-0003")
+    vault.set_current_agent("小克")
+    try:
+        assert vault.resolve_provider_api_key("deepseek") == "sk-agent-0003"
+    finally:
+        vault.reset_current_agent()
+
+
+def test_unknown_agent_label_no_override(tmp_db, monkeypatch):
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+    vault.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "sk-global")
+    vault.set_current_agent("not-a-real-agent")
+    try:
+        assert vault.resolve_provider_api_key("deepseek") == "sk-global"
+    finally:
+        vault.reset_current_agent()
+
+
+def test_delete_provider_secret_by_name(tmp_db, monkeypatch):
+    _clear_key_envs(monkeypatch)
+    vault.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "sk-del-name")
+    assert vault.get_provider_secret("deepseek", "DEEPSEEK_API_KEY") == "sk-del-name"
+    assert vault.delete_provider_secret_by_name("deepseek", "DEEPSEEK_API_KEY") is True
+    assert vault.get_provider_secret("deepseek", "DEEPSEEK_API_KEY") is None
+    # idempotent: deleting again returns False (no row matched)
+    assert vault.delete_provider_secret_by_name("deepseek", "DEEPSEEK_API_KEY") is False
+
+
+def test_llmclient_call_binds_and_clears_agent_context(tmp_db, monkeypatch):
+    """LLMClient.call binds the agent context for resolution and clears it in finally."""
+    import asyncio
+
+    from yuleosh import secret_vault
+    from yuleosh.llm import client as llm_client
+
+    captured = {}
+
+    async def fake_call_with_fallback(msgs, config, skip_primary_reason=None):
+        captured["agent_during_call"] = secret_vault.get_current_agent()
+        return llm_client.LLMResponse(
+            content="ok", model=config.model, provider=config.provider,
+            token_usage={}, cost=0.0,
+        )
+
+    monkeypatch.setattr(llm_client, "call_with_fallback", fake_call_with_fallback)
+    secret_vault.reset_current_agent()
+
+    cfg = llm_client.LLMConfig(model="mock-model", provider="mock")
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(
+            llm_client.LLMClient.call("hi", task_type="小明", config=cfg)
+        )
+    finally:
+        loop.close()
+
+    assert captured["agent_during_call"] == "小明"
+    # finally must clear the context so a reused thread can't leak the agent key
+    assert secret_vault.get_current_agent() is None
+
+    # a non-agent task_type binds no agent context
+    captured.clear()
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(
+            llm_client.LLMClient.call("hi", task_type="code_generation", config=cfg)
+        )
+    finally:
+        loop.close()
+    assert captured.get("agent_during_call") is None
+    assert secret_vault.get_current_agent() is None
