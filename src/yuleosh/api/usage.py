@@ -181,6 +181,18 @@ def _org_llm_agents(method: str, label: str | None, body: dict | None,
     return json_error(f"不支持的方法: {method}", 405)
 
 
+def _org_llm_audit(method: str, query: dict, org_id: int) -> tuple[dict, int]:
+    """GET /api/v1/org/llm/audit — recent key changes for this org."""
+    if method != "GET":
+        return json_error(f"不支持的方法: {method}", 405)
+    try:
+        limit = int((query or {}).get("limit") or 50)
+    except (TypeError, ValueError):
+        limit = 50
+    rows = Store().list_provider_secret_audit(org_id=org_id, limit=limit)
+    return json_ok({"audit": rows})
+
+
 @require_auth
 def handle_org(method: str, path_tail: str, body: Optional[dict], query: dict,
                handler: Any = None, **kwargs) -> Optional[tuple[dict, int]]:
@@ -196,6 +208,8 @@ def handle_org(method: str, path_tail: str, body: Optional[dict], query: dict,
         return _org_llm_config(method, body, org_id)
     if tail == "llm/key":
         return _org_llm_key(method, body, query, org_id)
+    if tail == "llm/audit":
+        return _org_llm_audit(method, query, org_id)
     if tail == "llm/agents":
         return _org_llm_agents(method, None, body, org_id)
     if tail.startswith("llm/agents/"):

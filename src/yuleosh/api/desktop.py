@@ -530,6 +530,13 @@ def _delete_agent_key(label: str, body: Any) -> tuple:
     return _json(_agent_llm_response(), 200)
 
 
+def _llm_audit_response(limit: int = 50) -> dict:
+    """Recent key-change audit rows (identifiers only, never secrets)."""
+    from yuleosh.store import Store
+
+    return {"ok": True, "audit": Store().list_provider_secret_audit(limit=limit)}
+
+
 def _test_llm_settings(body: Any) -> tuple:
     """Test the config currently in the form (falls back to saved values)."""
     from yuleosh.llm.client import PROVIDER_DEFAULT_MODELS
@@ -637,6 +644,10 @@ def handle_desktop(method: str, path_tail: str, body: Any, query: dict,
             if action == "test":
                 if method in ("POST", "PUT"):
                     return _test_llm_settings(body)
+                return _json({"ok": False, "error": "Method not allowed"}, 405)
+            if action == "audit":
+                if method == "GET":
+                    return _json(_llm_audit_response(), 200)
                 return _json({"ok": False, "error": "Method not allowed"}, 405)
             if action == "agents":
                 label = parts[3] if len(parts) > 3 else ""

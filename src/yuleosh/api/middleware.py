@@ -32,12 +32,14 @@ def _apply_org_llm_override(user: dict) -> None:
     """
     try:
         from yuleosh.llm.client import set_org_llm_override
-        from yuleosh.secret_vault import set_current_org_id
+        from yuleosh.secret_vault import set_current_actor, set_current_org_id
 
         org_id = user.get("org_id")
         # P2: scope every vault lookup in this request to the caller's org.
         # None (no org / desktop auth-disabled) → system-global (org 0).
         set_current_org_id(org_id)
+        # P3: attribute key changes to this caller.
+        set_current_actor(user.get("email") or str(user.get("user_id") or ""))
         if not org_id:
             return
         from yuleosh.store import Store

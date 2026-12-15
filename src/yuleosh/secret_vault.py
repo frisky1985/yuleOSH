@@ -124,6 +124,38 @@ def get_current_org_id() -> int | None:
     return _current_org_id.get()
 
 
+# Request-scoped actor (P3 key-change audit). Set by ``api/middleware`` from the
+# authenticated user; falls back to "system" for CLI/worker writes.
+_current_actor: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "yuleosh_current_actor", default=None
+)
+
+
+def set_current_actor(actor: str | None) -> None:
+    _current_actor.set(actor)
+
+
+def get_current_actor() -> str | None:
+    return _current_actor.get()
+
+
+def _audit_key_change(provider: str, key_name: str, action: str,
+                      org: int) -> None:
+    """Append a key-change audit row. Best-effort; never records the secret."""
+    try:
+        from yuleosh.store import Store
+
+        Store().add_provider_secret_audit(
+            actor=_current_actor.get() or "system",
+            org_id=org,
+            provider=provider,
+            key_name=key_name,
+            action=action,
+        )
+    except Exception as e:  # noqa: BLE001 - audit must never break the write
+        log.debug("key audit skipped: %s", e)
+
+
 def _eff_org_id(org_id: int | None) -> int:
     """Explicit argument > request context > system-global (0)."""
     if org_id is not None:
@@ -141,8 +173,10 @@ def set_provider_secret(provider: str, key_name: str, value: str,
     from yuleosh.store import Store
 
     store = Store()
-    return store.set_provider_secret(provider, key_name, ciphertext,
-                                     org_id=_eff_org_id(org_id))
+    org = _eff_org_id(org_id)
+    record = store.set_provider_secret(provider, key_name, ciphertext, org_id=org)
+    _audit_key_change(provider, key_name, "set", org)
+    return record
 
 
 def get_provider_secret(provider: str, key_name: str,
@@ -271,7 +305,10 @@ def delete_provider_secret_by_name(provider: str, key_name: str,
     org = _eff_org_id(org_id)
     for row in store.list_provider_secrets(org_id=org):
         if row.get("provider") == provider and row.get("key_name") == key_name:
-            return store.delete_provider_secret(int(row["id"]))
+            deleted = store.delete_provider_secret(int(row["id"]))
+            if deleted:
+                _audit_key_change(provider, key_name, "delete", org)
+            return deleted
     return False
 
 

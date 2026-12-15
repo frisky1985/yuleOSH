@@ -247,3 +247,44 @@ def test_migration_v18_adds_org_id_and_backfills(tmp_path, monkeypatch):
         assert len(store.list_provider_secrets()) == 1
     finally:
         Store.reset()
+
+
+# ── P3: key-change audit ─────────────────────────────────────────────────
+
+
+def test_key_change_audit_records_actor_and_action(tmp_db):
+    """set/delete 写审计：记录 actor + action，绝不记录密钥。"""
+    vault.set_current_actor("alice@example.com")
+    try:
+        vault.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "sk-audit-9999",
+                                  org_id=1)
+        vault.delete_provider_secret_by_name("deepseek", "DEEPSEEK_API_KEY", org_id=1)
+    finally:
+        vault.set_current_actor(None)
+
+    rows = Store().list_provider_secret_audit(org_id=1)
+    assert [r["action"] for r in rows] == ["delete", "set"]   # newest first
+    assert all(r["actor"] == "alice@example.com" for r in rows)
+    assert all(r["provider"] == "deepseek" for r in rows)
+    # 审计绝不包含密钥明文（也不含密文）。
+    assert "sk-audit-9999" not in str(rows)
+
+
+def test_key_audit_is_org_scoped(tmp_db):
+    """审计按 org 隔离；无 org 过滤时返回全部。"""
+    vault.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "sk-o1", org_id=1)
+    vault.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "sk-o2", org_id=2)
+
+    assert len(Store().list_provider_secret_audit(org_id=1)) == 1
+    assert len(Store().list_provider_secret_audit(org_id=2)) == 1
+    assert len(Store().list_provider_secret_audit()) == 2
+
+
+def test_agent_key_change_is_audited(tmp_db):
+    """agent 覆盖的写入同样落入审计。"""
+    vault.set_agent_key("小克", "deepseek", "sk-agent-audit", org_id=1)
+
+    rows = Store().list_provider_secret_audit(org_id=1)
+    assert len(rows) == 1
+    assert rows[0]["provider"] == "agent:小克"
+    assert rows[0]["action"] == "set"

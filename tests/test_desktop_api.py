@@ -2699,6 +2699,20 @@ class TestLLMSettings:
         if path.exists():
             assert "sk-novault-1111" not in path.read_text(encoding="utf-8")
 
+    def test_audit_endpoint_lists_key_changes(self, desktop_api, llm_env):
+        """桌面端可查看密钥变更审计，且审计不含明文。"""
+        desktop_api.handle_desktop("PUT", "settings/llm", _body({
+            "provider": "deepseek", "api_key": "sk-audit-7777",
+        }), {})
+
+        resp, status = desktop_api.handle_desktop("GET", "settings/llm/audit", None, {})
+
+        assert status == 200
+        assert any(
+            r["action"] == "set" and r["provider"] == "deepseek" for r in resp["audit"]
+        )
+        assert "sk-audit-7777" not in json.dumps(resp)
+
     def test_mock_provider_reports_no_key(self, desktop_api, llm_env):
         desktop_api.handle_desktop("PUT", "settings/llm", _body({
             "provider": "openai", "api_key": "sk-mock-7777",
@@ -3152,6 +3166,28 @@ class TestOrgLLMApi:
             current_user={"org_id": self.ORG_A},
         )
         assert status == 400
+
+    def test_org_audit_is_org_scoped(self, org_api):
+        from yuleosh.api import usage
+
+        usage.handle_org(
+            "PUT", "llm/key", {"provider": "deepseek", "api_key": "sk-org-audit"}, {},
+            current_user={"org_id": self.ORG_A},
+        )
+
+        body, status = usage.handle_org(
+            "GET", "llm/audit", None, {}, current_user={"org_id": self.ORG_A},
+        )
+        assert status == 200
+        assert any(r["action"] == "set" for r in body["data"]["audit"])
+        assert "sk-org-audit" not in json.dumps(body)
+
+        # B org 看不到 A org 的审计记录。
+        body_b, status_b = usage.handle_org(
+            "GET", "llm/audit", None, {}, current_user={"org_id": self.ORG_B},
+        )
+        assert status_b == 200
+        assert all(r["org_id"] == self.ORG_B for r in body_b["data"]["audit"])
 
     def test_unknown_subpath_404(self, org_api):
         from yuleosh.api import usage

@@ -323,6 +323,20 @@ class Store(AbstractStore):
             );
         """)
         self.conn.commit()
+        # Key-change audit (P3): who set/removed which provider or agent key.
+        # Stores identifiers and the action only — never plaintext or ciphertext.
+        self.conn.executescript("""
+            CREATE TABLE IF NOT EXISTS provider_secret_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                actor TEXT NOT NULL,
+                org_id INTEGER NOT NULL DEFAULT 0,
+                provider TEXT NOT NULL,
+                key_name TEXT NOT NULL,
+                action TEXT NOT NULL,
+                changed_at TEXT NOT NULL
+            );
+        """)
+        self.conn.commit()
         # Pipeline run history (v4.x dashboard): each run writes a record carrying a
         # full checkpoint snapshot so the dashboard can replay past runs.
         self.conn.executescript("""
@@ -942,6 +956,39 @@ class Store(AbstractStore):
             "FROM role_permission_audit ORDER BY changed_at DESC LIMIT ?",
             (limit,),
         ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ── Provider secret change audit (P3) ──────────────────────────────
+
+    def add_provider_secret_audit(self, actor: str, org_id: int, provider: str,
+                                  key_name: str, action: str) -> None:
+        """Append one audit row for a key set/delete. Never stores the secret."""
+        now = datetime.now().isoformat()  # noqa: DTZ005 - matches existing audit rows
+        self.conn.execute(
+            "INSERT INTO provider_secret_audit "
+            "(actor, org_id, provider, key_name, action, changed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (str(actor or ""), int(org_id), str(provider), str(key_name),
+             str(action), now),
+        )
+        self.conn.commit()
+
+    def list_provider_secret_audit(self, org_id: int | None = None,
+                                   limit: int = 50) -> list[dict]:
+        """Recent key-change rows (newest first). ``None`` lists every org."""
+        base = (
+            "SELECT id, actor, org_id, provider, key_name, action, changed_at "
+            "FROM provider_secret_audit"
+        )
+        if org_id is None:
+            rows = self.conn.execute(
+                base + " ORDER BY id DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                base + " WHERE org_id=? ORDER BY id DESC LIMIT ?",
+                (int(org_id), int(limit)),
+            ).fetchall()
         return [dict(r) for r in rows]
 
     # ------------------------------------------------------------------

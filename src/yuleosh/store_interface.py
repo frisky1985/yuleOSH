@@ -119,6 +119,12 @@ class AbstractStore(ABC):
     @abstractmethod
     def touch_provider_secret_used(self, provider: str, key_name: str,
                                    org_id: int | None = None): ...
+    @abstractmethod
+    def add_provider_secret_audit(self, actor: str, org_id: int, provider: str,
+                                  key_name: str, action: str) -> None: ...
+    @abstractmethod
+    def list_provider_secret_audit(self, org_id: int | None = None,
+                                   limit: int = 50) -> list[dict]: ...
 
     # ── Pipelines ──────────────────────────────────────────────────────
 

@@ -306,6 +306,19 @@ class PostgresStore(AbstractStore):
                     DROP CONSTRAINT IF EXISTS provider_secrets_provider_key_name_key;
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_provider_secrets_org
                     ON provider_secrets (org_id, provider, key_name);
+
+                -- v19: 密钥变更审计（P3）。只记标识与动作，不存明文/密文。
+                CREATE TABLE IF NOT EXISTS provider_secret_audit (
+                    id SERIAL PRIMARY KEY,
+                    actor TEXT NOT NULL,
+                    org_id INTEGER NOT NULL DEFAULT 0,
+                    provider TEXT NOT NULL,
+                    key_name TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    changed_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_secret_audit_org
+                    ON provider_secret_audit (org_id, changed_at);
             """)
             # reviews.task_name 是 save_review 的 ON CONFLICT 目标，必须有唯一
             # 索引，否则 PG 直接报 42P10（no unique or exclusion constraint
@@ -665,6 +678,39 @@ class PostgresStore(AbstractStore):
                 (now, provider, key_name, org),
             )
         self.conn.commit()
+
+    # ── Provider secret change audit (P3) ──────────────────────────────
+
+    def add_provider_secret_audit(self, actor: str, org_id: int, provider: str,
+                                  key_name: str, action: str) -> None:
+        """Append one audit row for a key set/delete. Never stores the secret."""
+        now = datetime.now().isoformat()  # noqa: DTZ005 - matches existing audit rows
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO provider_secret_audit "
+                "(actor, org_id, provider, key_name, action, changed_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (str(actor or ""), int(org_id), str(provider), str(key_name),
+                 str(action), now),
+            )
+        self.conn.commit()
+
+    def list_provider_secret_audit(self, org_id: int | None = None,
+                                   limit: int = 50) -> list[dict]:
+        """Recent key-change rows (newest first). ``None`` lists every org."""
+        base = (
+            "SELECT id, actor, org_id, provider, key_name, action, changed_at "
+            "FROM provider_secret_audit"
+        )
+        with self.conn.cursor() as cur:
+            if org_id is None:
+                cur.execute(base + " ORDER BY id DESC LIMIT %s", (int(limit),))
+            else:
+                cur.execute(
+                    base + " WHERE org_id=%s ORDER BY id DESC LIMIT %s",
+                    (int(org_id), int(limit)),
+                )
+            return [self._row_to_dict(cur, r) for r in cur.fetchall()]
 
     # ------------------------------------------------------------------
     # Pipelines
