@@ -118,6 +118,55 @@ def _mask_key(key: str) -> str:
     return "••••" + key[-4:] if len(key) > 4 else "••••"
 
 
+# ── Vault-backed key storage (P0) ─────────────────────────────────────────
+#
+# The settings file must never carry an API key in plaintext, and the key must
+# never be mirrored into the process environment. Keys live encrypted in
+# ``provider_secrets`` and are resolved lazily at call time by
+# ``secret_vault.resolve_provider_api_key``.
+
+
+def _llm_vault_key_name(provider: str) -> str:
+    """Vault ``key_name`` used for a provider's key (first env alias)."""
+    envs = _LLM_KEY_ENVS.get(provider) or ()
+    return envs[0] if envs else "LLM_API_KEY"
+
+
+def _vault_key_plaintext(provider: str) -> str:
+    """Decrypt the provider key from the vault (transient, never returned raw)."""
+    from yuleosh import secret_vault
+
+    if not secret_vault.vault_available():
+        return ""
+    return secret_vault.get_provider_secret(provider, _llm_vault_key_name(provider)) or ""
+
+
+def _vault_key_configured(provider: str) -> bool:
+    return bool(_vault_key_plaintext(provider))
+
+
+def _store_llm_key(provider: str, key: str) -> None:
+    """Encrypt ``key`` into the vault. Raises if the vault is unavailable."""
+    from yuleosh import secret_vault
+
+    if not secret_vault.vault_available():
+        raise RuntimeError(
+            "密钥保险库不可用：请设置 YULEOSH_MASTER_KEY 或 YULEOSH_JWT_SECRET"
+        )
+    secret_vault.set_provider_secret(provider, _llm_vault_key_name(provider), key)
+
+
+def _clear_llm_key(provider: str) -> bool:
+    """Remove the provider key from the vault. True if a row was deleted."""
+    from yuleosh import secret_vault
+
+    target = _llm_vault_key_name(provider)
+    for row in secret_vault.list_provider_secrets():
+        if row.get("provider") == provider and row.get("key_name") == target:
+            return secret_vault.delete_provider_secret(int(row["id"]))
+    return False
+
+
 def _llm_env_key_configured(provider: str) -> bool:
     return any(os.environ.get(env) for env in _LLM_KEY_ENVS.get(provider, ()))
 
@@ -140,19 +189,47 @@ def _apply_llm_env(cfg: dict, clear_key: bool = False) -> None:
     else:
         os.environ.pop("LLM_BASE_URL", None)
 
-    key = str(cfg.get("api_key") or "")
-    if key:
-        for env in _LLM_KEY_ENVS.get(provider, ("LLM_API_KEY",)):
-            os.environ[env] = key
-    elif clear_key:
+    # API keys stay encrypted in the vault (S1/S2): never copy them into the
+    # process environment. ``clear_key`` still scrubs legacy env leftovers.
+    if clear_key:
         for env in _ALL_KEY_ENVS:
             os.environ.pop(env, None)
+
+
+def _migrate_plaintext_llm_key() -> None:
+    """One-shot: move a legacy plaintext ``llm.api_key`` into the vault.
+
+    Older builds persisted the key verbatim in ``settings.json``. Encrypt it
+    into ``provider_secrets`` and drop the plaintext field. If the vault is
+    unavailable the file is left untouched (better than losing the key) and a
+    warning is logged.
+    """
+    settings = _read_settings()
+    cfg = settings.get("llm")
+    if not isinstance(cfg, dict) or "api_key" not in cfg:
+        return
+    raw = str(cfg.get("api_key") or "").strip()
+    provider = str(cfg.get("provider") or "deepseek")
+    if raw:
+        try:
+            _store_llm_key(provider, raw)
+        except Exception as e:  # noqa: BLE001
+            log.warning("LLM api_key migration skipped: %s", e)
+            return
+        log.info("Migrated desktop LLM api_key into the vault (provider=%s)", provider)
+    cfg.pop("api_key", None)
+    settings["llm"] = cfg
+    try:
+        _write_settings(settings)
+    except OSError:
+        log.warning("Failed to rewrite settings after key migration", exc_info=True)
 
 
 def _bootstrap_llm_settings() -> None:
     """Apply persisted settings on startup (desktop mode only)."""
     if os.environ.get("YULEOSH_DESKTOP_MODE") != "1":
         return
+    _migrate_plaintext_llm_key()
     cfg = _read_settings().get("llm")
     if isinstance(cfg, dict) and cfg:
         _apply_llm_env(cfg)
@@ -202,8 +279,10 @@ def _effective_llm_config(cfg: dict) -> dict:
     default_model = PROVIDER_DEFAULT_MODELS.get(provider, "")
     model = str(cfg.get("model") or os.environ.get("LLM_MODEL") or "")
     base_url = str(cfg.get("base_url") or os.environ.get("LLM_BASE_URL") or "")
-    file_key = str(cfg.get("api_key") or "")
-    key_source = "settings" if file_key else ("env" if _llm_env_key_configured(provider) else "")
+    key_source = (
+        "vault" if _vault_key_configured(provider)
+        else ("env" if _llm_env_key_configured(provider) else "")
+    )
     return {
         "provider": provider,
         "model": model or default_model,
@@ -221,11 +300,11 @@ def _llm_settings_response() -> dict:
     saved = _read_settings().get("llm")
     cfg = saved if isinstance(saved, dict) else {}
     provider = str(cfg.get("provider") or os.environ.get("YULEOSH_LLM_PROVIDER") or "deepseek")
-    file_key = str(cfg.get("api_key") or "")
+    plaintext = _vault_key_plaintext(provider)
     model = str(cfg.get("model") or os.environ.get("LLM_MODEL") or "")
     base_url = str(cfg.get("base_url") or os.environ.get("LLM_BASE_URL") or "")
     key_configured = provider != "mock" and (
-        bool(file_key) or _llm_env_key_configured(provider)
+        bool(plaintext) or _llm_env_key_configured(provider)
     )
 
     return {
@@ -237,8 +316,11 @@ def _llm_settings_response() -> dict:
         "default_models": PROVIDER_DEFAULT_MODELS,
         "providers": list(LLM_PROVIDERS),
         "api_key_set": key_configured,
-        "api_key_masked": _mask_key(file_key),
-        "api_key_source": "settings" if file_key else ("env" if _llm_env_key_configured(provider) else ""),
+        "api_key_masked": _mask_key(plaintext),
+        "api_key_source": (
+            "vault" if plaintext
+            else ("env" if _llm_env_key_configured(provider) else "")
+        ),
         "effective": _effective_llm_config(cfg),
         "stats": _llm_stats(),
     }
@@ -269,10 +351,15 @@ def _update_llm_settings(body: Any) -> tuple:
     clear_key = bool(data.get("clear_api_key"))
     raw_key = data.get("api_key")
     if clear_key:
-        cfg["api_key"] = ""
+        _clear_llm_key(provider)
     elif isinstance(raw_key, str) and raw_key.strip():
-        cfg["api_key"] = raw_key.strip()
+        try:
+            _store_llm_key(provider, raw_key.strip())
+        except RuntimeError as e:
+            return _json({"ok": False, "error": str(e)}, 500)
 
+    # Plaintext never touches the settings file (S1).
+    cfg.pop("api_key", None)
     settings["llm"] = cfg
     try:
         _write_settings(settings)
@@ -415,7 +502,7 @@ def _test_llm_settings(body: Any) -> tuple:
     if isinstance(submitted_key, str) and submitted_key.strip():
         api_key = submitted_key.strip()
     else:
-        api_key = str(cfg.get("api_key") or "")
+        api_key = _vault_key_plaintext(provider)
         if not api_key:
             api_key = next(
                 (os.environ.get(env, "") for env in _LLM_KEY_ENVS.get(provider, ()) if os.environ.get(env)),
