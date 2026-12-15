@@ -72,6 +72,15 @@ docker run --rm -p 80:80 \
 产物落在 `deploy/ssl/live/$DOMAIN/{fullchain.pem,privkey.pem}`，nginx 已按该路径读取。
 续期由 compose 里的 `certbot` 服务（webroot 模式）每 12 小时自动执行。
 
+> **续期后必须 reload nginx**，否则容器里仍是旧证书（certbot 容器无法直接操作 nginx）。
+> 在宿主机加一条 cron 即可：
+>
+> ```bash
+> # 每周一 03:00 reload 一次
+> 0 3 * * 1 cd /opt/yuleosh && docker compose --env-file deploy/.env.staging \
+>   -f deploy/docker-compose.staging.yml exec -T nginx nginx -s reload
+> ```
+
 > 若 80 端口已被占用（例如已有 nginx 在跑），先停掉再签发。
 > 后续如改用 webroot 续期失败，可执行 `docker compose ... exec nginx nginx -s reload`。
 
