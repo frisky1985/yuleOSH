@@ -9,7 +9,10 @@
 #
 # 前置:
 #   - 在 GitHub 配置好 deploy-images.yml 所需的 REGISTRY_USERNAME /
-#     REGISTRY_PASSWORD，main 推送后镜像已推到 frisky1985/yuleosh[:latest]。
+#     REGISTRY_PASSWORD（ACR 访问凭证），main 推送后镜像已推到
+#     registry.cn-hangzhou.aliyuncs.com/yuleosh/yuleosh[:latest]。
+#   - ACR 已创建命名空间 yuleosh 及两个仓库；ECS 已 docker login 该 ACR
+#     （或在 ACR 控制台开启免密拉取插件）。
 #   - 已创建阿里云 RDS PostgreSQL 实例，并放通 staging ECS 的白名单。
 #   - 已 cp deploy/.env.staging.example deploy/.env.staging 并填好值。
 #
@@ -29,7 +32,7 @@ services:
   # ── yuleOSH Python Backend ──────────────────────────────────────
   yuleosh:
     container_name: yuleosh-staging-backend
-    image: frisky1985/yuleosh:${YULEOSH_TAG:-latest}
+    image: ${IMAGE_PREFIX:-registry.cn-hangzhou.aliyuncs.com/yuleosh}/yuleosh:${YULEOSH_TAG:-latest}
     pull_policy: always
     ports:
       - "127.0.0.1:8080:8080"   # internal — exposed via Nginx only
@@ -64,7 +67,7 @@ services:
   # ── Next.js Frontend ────────────────────────────────────────────
   frontend:
     container_name: yuleosh-staging-frontend
-    image: frisky1985/yuleosh-frontend:${FRONTEND_TAG:-latest}
+    image: ${IMAGE_PREFIX:-registry.cn-hangzhou.aliyuncs.com/yuleosh}/yuleosh-frontend:${FRONTEND_TAG:-latest}
     pull_policy: always
     environment:
       - NODE_ENV=production

@@ -6,13 +6,30 @@ Staging 用于在类生产环境验证 `main` 分支最新镜像与数据库迁�
 
 ## 0. 前置条件
 
+- [ ] 已准备阿里云 ACR：创建命名空间 `yuleosh`、仓库 `yuleosh` / `yuleosh-frontend`，
+      并在「访问凭证」设置固定密码。
 - [ ] CI/CD 流水线 [`.github/workflows/deploy-images.yml`](../.github/workflows/deploy-images.yml)
-      已在 GitHub 配置 `REGISTRY_USERNAME` / `REGISTRY_PASSWORD`（默认 Docker Hub，
-      即 `frisky1985` 的 access token），且 `main` 推送后镜像
-      `frisky1985/yuleosh:latest` 与 `frisky1985/yuleosh-frontend:latest` 已存在。
+      已在 GitHub 配置 `REGISTRY_USERNAME` / `REGISTRY_PASSWORD`（**ACR 访问凭证**，
+      不是阿里云 AK/SK），且 `main` 推送后镜像
+      `registry.cn-hangzhou.aliyuncs.com/yuleosh/yuleosh:latest` 与
+      `.../yuleosh-frontend:latest` 已存在。
+      > 仓库地址与命名空间可用仓库 Variable `REGISTRY` / `IMAGE_NAMESPACE` 覆盖，
+      > 默认即 `registry.cn-hangzhou.aliyuncs.com` / `yuleosh`。
 - [ ] 已创建阿里云 RDS PostgreSQL 16 实例（地域建议华东1/2，与 ECS 同 VPC 内网访问）。
 - [ ] RDS 白名单已放通 staging ECS 的内网 IP。
 - [ ] ECS 已安装 Docker + Compose 插件，并 clone 仓库到 `/opt/yuleosh`。
+
+## 0.1 ACR 拉取认证（部署侧）
+
+流水线推送需要凭据，**ECS 拉取同样需要**（ACR 私有仓库不允许匿名 pull）。二选一：
+
+```bash
+# 方式 A：ECS 上登录一次（凭据写入 ~/.docker/config.json）
+docker login registry.cn-hangzhou.aliyuncs.com -u <ACR用户名>
+# 方式 B：ACR 企业版 + 同 VPC，在控制台开启「免密拉取」插件后无需登录
+```
+
+若把仓库设为**公开**，可匿名拉取，但生产不建议。
 
 ## 1. RDS 初始化（首次）
 
@@ -29,6 +46,7 @@ Staging 用于在类生产环境验证 `main` 分支最新镜像与数据库迁�
 cd /opt/yuleosh
 cp deploy/.env.staging.example deploy/.env.staging
 # 编辑填入：RDS 连接、JWT secret（openssl rand -hex 32）、admin 密码等
+# IMAGE_PREFIX 需与流水线 vars.REGISTRY + vars.IMAGE_NAMESPACE 拼出的前缀一致
 vim deploy/.env.staging
 ```
 
