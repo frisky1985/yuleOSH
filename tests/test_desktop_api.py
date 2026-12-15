@@ -3059,6 +3059,109 @@ class TestLLMAgentKeys:
         assert secret_vault.resolve_agent_key("小克", "deepseek") != "mock"
 
 
+# ── P2: per-org LLM key API ──────────────────────────────────────────────
+
+
+@pytest.fixture
+def org_api(monkeypatch, llm_env):
+    """Enable auth and hand org handlers an explicit current_user."""
+    from yuleosh.api import middleware
+
+    monkeypatch.setattr(middleware, "AUTH_ENABLED", True)
+    return middleware
+
+
+class TestOrgLLMApi:
+    ORG_A = 1
+    ORG_B = 2
+
+    def test_missing_org_returns_403(self, org_api):
+        from yuleosh.api import usage
+
+        _, status = usage.handle_org("GET", "llm/agents", None, {}, current_user={})
+        assert status == 403
+
+    def test_org_key_put_get_delete(self, org_api):
+        from yuleosh import secret_vault
+        from yuleosh.api import usage
+
+        body, status = usage.handle_org(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-orga-1111"}, {},
+            current_user={"org_id": self.ORG_A},
+        )
+        assert status == 200 and body["ok"] is True
+        assert "sk-orga-1111" not in json.dumps(body)
+
+        body, status = usage.handle_org(
+            "GET", "llm/key", None, {}, current_user={"org_id": self.ORG_A},
+        )
+        assert status == 200
+        assert any(k["provider"] == "deepseek" for k in body["data"]["keys"])
+        assert "sk-orga-1111" not in json.dumps(body)
+
+        assert secret_vault.resolve_provider_api_key(
+            "deepseek", org_id=self.ORG_A) == "sk-orga-1111"
+        # Cross-org isolation: org B sees nothing.
+        assert secret_vault.resolve_provider_api_key(
+            "deepseek", org_id=self.ORG_B) == ""
+
+        body, status = usage.handle_org(
+            "DELETE", "llm/key", None, {"provider": "deepseek"},
+            current_user={"org_id": self.ORG_A},
+        )
+        assert status == 200
+        assert secret_vault.resolve_provider_api_key(
+            "deepseek", org_id=self.ORG_A) == ""
+
+    def test_org_agent_key_scoped(self, org_api):
+        from yuleosh import secret_vault
+        from yuleosh.api import usage
+
+        body, status = usage.handle_org(
+            "PUT", "llm/agents/小克", {"api_key": "sk-agent-a"}, {},
+            current_user={"org_id": self.ORG_A},
+        )
+        assert status == 200
+        assert "sk-agent-a" not in json.dumps(body)
+
+        body, _ = usage.handle_org(
+            "GET", "llm/agents", None, {}, current_user={"org_id": self.ORG_A},
+        )
+        data_a = {a["label"]: a for a in body["data"]["agents"]}
+        assert data_a["小克"]["api_key_set"] is True
+        assert data_a["小克"]["inherited"] is False
+
+        body, _ = usage.handle_org(
+            "GET", "llm/agents", None, {}, current_user={"org_id": self.ORG_B},
+        )
+        data_b = {a["label"]: a for a in body["data"]["agents"]}
+        assert data_b["小克"]["api_key_set"] is False
+        assert data_b["小克"]["inherited"] is True
+
+        assert secret_vault.resolve_agent_key(
+            "小克", "deepseek", org_id=self.ORG_A) == "sk-agent-a"
+        assert secret_vault.resolve_agent_key(
+            "小克", "deepseek", org_id=self.ORG_B) == ""
+
+    def test_org_key_requires_provider(self, org_api):
+        from yuleosh.api import usage
+
+        _, status = usage.handle_org(
+            "PUT", "llm/key", {"api_key": "sk-x"}, {},
+            current_user={"org_id": self.ORG_A},
+        )
+        assert status == 400
+
+    def test_unknown_subpath_404(self, org_api):
+        from yuleosh.api import usage
+
+        _, status = usage.handle_org(
+            "GET", "not-a-thing", None, {}, current_user={"org_id": self.ORG_A},
+        )
+        assert status == 404
+
+
 # ── Quality gate board (traceability / review / CI / test) ────────────────
 
 class TestQualityGates:

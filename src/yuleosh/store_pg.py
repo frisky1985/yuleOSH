@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from yuleosh.store_interface import AbstractStore
+from yuleosh.store_interface import GLOBAL_ORG_ID, AbstractStore
 
 
 class PostgresStore(AbstractStore):
@@ -85,7 +85,7 @@ class PostgresStore(AbstractStore):
     # Schema & Migration
     # ------------------------------------------------------------------
 
-    _MIGRATION_VERSION = 17  # v0.17: collab_messages.payload（ADR-003 P2 冲突 claims/裁决）
+    _MIGRATION_VERSION = 18  # v0.18: provider_secrets.org_id（P2 per-org key 隔离）
 
     def _ensure_schema(self):
         """Create all tables if they don't exist."""
@@ -219,7 +219,7 @@ class PostgresStore(AbstractStore):
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     last_used_at TEXT,
-                    UNIQUE(provider, key_name)
+                    org_id INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS spec_cache (
                     spec_path TEXT NOT NULL,
@@ -295,6 +295,17 @@ class PostgresStore(AbstractStore):
                     ON collab_messages (workspace_id, run_id, seq);
                 -- v17: 冲突 claims / 裁决 resolution（JSON 文本，可回放）
                 ALTER TABLE collab_messages ADD COLUMN IF NOT EXISTS payload TEXT;
+
+                -- v18: provider_secrets.org_id（P2 per-org key 隔离）。
+                -- 0 = 系统全局（GLOBAL_ORG_ID）。用 NOT NULL DEFAULT 0 而非可空，
+                -- 因为 NULL 在唯一约束下互不相等，会让全局 key 出现重复行。
+                -- 历史表的内联 UNIQUE(provider, key_name) 是跨 org 泄露面，先删。
+                ALTER TABLE provider_secrets
+                    ADD COLUMN IF NOT EXISTS org_id INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE provider_secrets
+                    DROP CONSTRAINT IF EXISTS provider_secrets_provider_key_name_key;
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_provider_secrets_org
+                    ON provider_secrets (org_id, provider, key_name);
             """)
             # reviews.task_name 是 save_review 的 ON CONFLICT 目标，必须有唯一
             # 索引，否则 PG 直接报 42P10（no unique or exclusion constraint
@@ -588,38 +599,52 @@ class PostgresStore(AbstractStore):
     # ── Encrypted provider secrets (SEC-PK) ────────────────────────────
 
     def set_provider_secret(self, provider: str, key_name: str,
-                            ciphertext: str) -> dict:
+                            ciphertext: str, org_id: int | None = None) -> dict:
+        org = GLOBAL_ORG_ID if org_id is None else int(org_id)
         now = datetime.now().isoformat()
         with self.conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO provider_secrets (provider, key_name, ciphertext, "
-                "created_at, updated_at) VALUES (%s, %s, %s, %s, %s) "
-                "ON CONFLICT(provider, key_name) DO UPDATE SET "
+                "created_at, updated_at, org_id) VALUES (%s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT(org_id, provider, key_name) DO UPDATE SET "
                 "ciphertext=EXCLUDED.ciphertext, updated_at=EXCLUDED.updated_at "
-                "RETURNING id, provider, key_name, created_at, updated_at, last_used_at",
-                (provider, key_name, ciphertext, now, now),
+                "RETURNING id, provider, key_name, created_at, updated_at, "
+                "last_used_at, org_id",
+                (provider, key_name, ciphertext, now, now, org),
             )
             row = cur.fetchone()
             record = self._row_to_dict(cur, row)
         self.conn.commit()
         return record
 
-    def get_provider_secret_ciphertext(self, provider: str,
-                                        key_name: str) -> Optional[str]:
+    def get_provider_secret_ciphertext(self, provider: str, key_name: str,
+                                        org_id: int | None = None) -> Optional[str]:
+        """Return ciphertext for the org's row, falling back to the global row."""
+        org = GLOBAL_ORG_ID if org_id is None else int(org_id)
         with self.conn.cursor() as cur:
             cur.execute(
-                "SELECT ciphertext FROM provider_secrets WHERE provider=%s AND key_name=%s",
-                (provider, key_name),
+                "SELECT ciphertext FROM provider_secrets "
+                "WHERE provider=%s AND key_name=%s AND org_id IN (%s, %s) "
+                "ORDER BY CASE org_id WHEN %s THEN 0 ELSE 1 END LIMIT 1",
+                (provider, key_name, org, GLOBAL_ORG_ID, org),
             )
             row = cur.fetchone()
             return row[0] if row else None
 
-    def list_provider_secrets(self) -> list[dict]:
+    def list_provider_secrets(self, org_id: int | None = None) -> list[dict]:
+        """List metadata. ``org_id=None`` lists every row (admin/cleanup use)."""
+        base = (
+            "SELECT id, provider, key_name, created_at, updated_at, last_used_at, org_id "
+            "FROM provider_secrets"
+        )
         with self.conn.cursor() as cur:
-            cur.execute(
-                "SELECT id, provider, key_name, created_at, updated_at, last_used_at "
-                "FROM provider_secrets ORDER BY provider, key_name"
-            )
+            if org_id is None:
+                cur.execute(base + " ORDER BY org_id, provider, key_name")
+            else:
+                cur.execute(
+                    base + " WHERE org_id=%s ORDER BY provider, key_name",
+                    (int(org_id),),
+                )
             return [self._row_to_dict(cur, r) for r in cur.fetchall()]
 
     def delete_provider_secret(self, secret_id: int) -> bool:
@@ -629,12 +654,15 @@ class PostgresStore(AbstractStore):
         self.conn.commit()
         return affected > 0
 
-    def touch_provider_secret_used(self, provider: str, key_name: str):
+    def touch_provider_secret_used(self, provider: str, key_name: str,
+                                   org_id: int | None = None):
+        org = GLOBAL_ORG_ID if org_id is None else int(org_id)
         now = datetime.now().isoformat()
         with self.conn.cursor() as cur:
             cur.execute(
-                "UPDATE provider_secrets SET last_used_at=%s WHERE provider=%s AND key_name=%s",
-                (now, provider, key_name),
+                "UPDATE provider_secrets SET last_used_at=%s "
+                "WHERE provider=%s AND key_name=%s AND org_id=%s",
+                (now, provider, key_name, org),
             )
         self.conn.commit()
 

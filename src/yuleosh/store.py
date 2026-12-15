@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from yuleosh.store_interface import AbstractStore
+from yuleosh.store_interface import AbstractStore, GLOBAL_ORG_ID
 
 log = logging.getLogger(__name__)
 
@@ -125,7 +125,7 @@ class Store(AbstractStore):
             del self._local.conn
 
     # Current migration version — bump to trigger new table creation
-    _MIGRATION_VERSION = 17  # v0.17: collab_messages.payload（ADR-003 P2 冲突 claims/裁决）
+    _MIGRATION_VERSION = 18  # v0.18: provider_secrets.org_id（P2 per-org key 隔离）
 
     def _migrate(self):
         # Create or update meta table for tracking migration version
@@ -278,7 +278,8 @@ class Store(AbstractStore):
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 last_used_at TEXT,
-                UNIQUE(provider, key_name)
+                org_id INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(org_id, provider, key_name)
             );
         """)
         self.conn.commit()
@@ -393,6 +394,8 @@ class Store(AbstractStore):
             self._run_migration_v16()
         if version < 17:
             self._run_migration_v17()
+        if version < 18:
+            self._run_migration_v18()
 
         # reviews.task_name 是 save_review 的冲突键（INSERT OR REPLACE），必须
         # 有唯一索引；历史库缺这条索引会让"替换"退化成"追加"。若已有重复行，
@@ -651,6 +654,45 @@ class Store(AbstractStore):
             self.conn.execute("ALTER TABLE collab_messages ADD COLUMN payload TEXT")
         except OperationalError:
             pass
+        self.conn.commit()
+
+    def _run_migration_v18(self):
+        """Migration v18: ``provider_secrets.org_id`` — per-org key isolation.
+
+        SQLite cannot ALTER a UNIQUE constraint, so the table is rebuilt with
+        ``org_id INTEGER NOT NULL DEFAULT 0`` and
+        ``UNIQUE(org_id, provider, key_name)``. Historical rows are backfilled
+        to ``0`` (``GLOBAL_ORG_ID``, i.e. system-global) and therefore keep
+        resolving for every tenant. Idempotent: skipped when the column exists.
+        """
+        cols = {
+            r["name"]
+            for r in self.conn.execute("PRAGMA table_info(provider_secrets)").fetchall()
+        }
+        if not cols or "org_id" in cols:
+            # Absent table is created with org_id by _migrate; existing column
+            # means an earlier run already rebuilt it.
+            return
+        self.conn.executescript("""
+            CREATE TABLE provider_secrets_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider TEXT NOT NULL,
+                key_name TEXT NOT NULL,
+                ciphertext TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_used_at TEXT,
+                org_id INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(org_id, provider, key_name)
+            );
+            INSERT INTO provider_secrets_new
+                (id, provider, key_name, ciphertext, created_at, updated_at,
+                 last_used_at, org_id)
+            SELECT id, provider, key_name, ciphertext, created_at, updated_at,
+                   last_used_at, 0 FROM provider_secrets;
+            DROP TABLE provider_secrets;
+            ALTER TABLE provider_secrets_new RENAME TO provider_secrets;
+        """)
         self.conn.commit()
 
     # ------------------------------------------------------------------
@@ -1410,37 +1452,49 @@ class Store(AbstractStore):
     # ── Encrypted provider secrets (SEC-PK) ────────────────────────────
 
     def set_provider_secret(self, provider: str, key_name: str,
-                            ciphertext: str) -> dict:
+                            ciphertext: str, org_id: int | None = None) -> dict:
+        org = GLOBAL_ORG_ID if org_id is None else int(org_id)
         now = datetime.now().isoformat()
         self.conn.execute(
             "INSERT INTO provider_secrets (provider, key_name, ciphertext, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?) "
-            "ON CONFLICT(provider, key_name) DO UPDATE SET "
+            "created_at, updated_at, org_id) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(org_id, provider, key_name) DO UPDATE SET "
             "ciphertext=excluded.ciphertext, updated_at=excluded.updated_at",
-            (provider, key_name, ciphertext, now, now),
+            (provider, key_name, ciphertext, now, now, org),
         )
         self.conn.commit()
         cur = self.conn.execute(
-            "SELECT id, provider, key_name, created_at, updated_at, last_used_at "
-            "FROM provider_secrets WHERE provider=? AND key_name=?",
-            (provider, key_name),
+            "SELECT id, provider, key_name, created_at, updated_at, last_used_at, org_id "
+            "FROM provider_secrets WHERE provider=? AND key_name=? AND org_id=?",
+            (provider, key_name, org),
         )
         return dict(cur.fetchone())
 
-    def get_provider_secret_ciphertext(self, provider: str,
-                                        key_name: str) -> Optional[str]:
+    def get_provider_secret_ciphertext(self, provider: str, key_name: str,
+                                        org_id: int | None = None) -> Optional[str]:
+        """Return ciphertext for the org's row, falling back to the global row."""
+        org = GLOBAL_ORG_ID if org_id is None else int(org_id)
         cur = self.conn.execute(
-            "SELECT ciphertext FROM provider_secrets WHERE provider=? AND key_name=?",
-            (provider, key_name),
+            "SELECT ciphertext FROM provider_secrets "
+            "WHERE provider=? AND key_name=? AND org_id IN (?, ?) "
+            "ORDER BY CASE org_id WHEN ? THEN 0 ELSE 1 END LIMIT 1",
+            (provider, key_name, org, GLOBAL_ORG_ID, org),
         )
         row = cur.fetchone()
         return row["ciphertext"] if row else None
 
-    def list_provider_secrets(self) -> list[dict]:
-        cur = self.conn.execute(
-            "SELECT id, provider, key_name, created_at, updated_at, last_used_at "
-            "FROM provider_secrets ORDER BY provider, key_name"
+    def list_provider_secrets(self, org_id: int | None = None) -> list[dict]:
+        """List metadata. ``org_id=None`` lists every row (admin/cleanup use)."""
+        base = (
+            "SELECT id, provider, key_name, created_at, updated_at, last_used_at, org_id "
+            "FROM provider_secrets"
         )
+        if org_id is None:
+            cur = self.conn.execute(base + " ORDER BY org_id, provider, key_name")
+        else:
+            cur = self.conn.execute(
+                base + " WHERE org_id=? ORDER BY provider, key_name", (int(org_id),)
+            )
         return [dict(r) for r in cur.fetchall()]
 
     def delete_provider_secret(self, secret_id: int) -> bool:
@@ -1450,11 +1504,14 @@ class Store(AbstractStore):
         self.conn.commit()
         return cur.rowcount > 0
 
-    def touch_provider_secret_used(self, provider: str, key_name: str):
+    def touch_provider_secret_used(self, provider: str, key_name: str,
+                                   org_id: int | None = None):
+        org = GLOBAL_ORG_ID if org_id is None else int(org_id)
         now = datetime.now().isoformat()
         self.conn.execute(
-            "UPDATE provider_secrets SET last_used_at=? WHERE provider=? AND key_name=?",
-            (now, provider, key_name),
+            "UPDATE provider_secrets SET last_used_at=? "
+            "WHERE provider=? AND key_name=? AND org_id=?",
+            (now, provider, key_name, org),
         )
         self.conn.commit()
 

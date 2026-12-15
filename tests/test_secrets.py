@@ -130,3 +130,120 @@ def test_openai_compat_vault_fallback(tmp_db, monkeypatch):
     # 清理其余
     vault.delete_provider_secret(base_rec["id"])
     vault.delete_provider_secret(key_rec["id"])
+
+
+# ── P2: per-org key isolation ────────────────────────────────────────────
+
+
+def test_provider_secret_org_isolation(tmp_db):
+    """A org 的 key 不能被 B org 解析；org 行优先、缺失回退全局行。"""
+    store = Store()
+    store.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "ct-a", org_id=1)
+    store.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "ct-b", org_id=2)
+    store.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "ct-global", org_id=0)
+
+    assert store.get_provider_secret_ciphertext(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=1) == "ct-a"
+    assert store.get_provider_secret_ciphertext(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=2) == "ct-b"
+    # 未配置的 org 回退系统全局行。
+    assert store.get_provider_secret_ciphertext(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=3) == "ct-global"
+    assert store.get_provider_secret_ciphertext(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=0) == "ct-global"
+
+    # 删除 A org 的行不影响 B org。
+    store.delete_provider_secret(
+        store.set_provider_secret("deepseek", "ONLY_A", "ct-x", org_id=1)["id"]
+    )
+    assert store.get_provider_secret_ciphertext("deepseek", "ONLY_A", org_id=2) is None
+
+
+def test_resolve_provider_api_key_org_then_global(tmp_db, monkeypatch):
+    """解析链：当前 org 行 > 系统全局行；ContextVar 与显式参数等价。"""
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+
+    vault.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "sk-org1", org_id=1)
+    vault.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "sk-global", org_id=0)
+
+    assert vault.resolve_provider_api_key("deepseek", org_id=1) == "sk-org1"
+    assert vault.resolve_provider_api_key("deepseek", org_id=2) == "sk-global"
+
+    vault.set_current_org_id(1)
+    try:
+        assert vault.resolve_provider_api_key("deepseek") == "sk-org1"
+    finally:
+        vault.set_current_org_id(None)
+
+    # 清空上下文 → 系统全局（org 0）。
+    assert vault.resolve_provider_api_key("deepseek") == "sk-global"
+
+
+def test_agent_key_is_org_scoped(tmp_db, monkeypatch):
+    """agent 覆盖同样是 org 维度：A org 的 agent key 不泄漏给 B org。"""
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+
+    vault.set_agent_key("小克", "deepseek", "sk-a-agent", org_id=1)
+    vault.set_agent_key("小克", "deepseek", "sk-b-agent", org_id=2)
+    vault.set_provider_secret("deepseek", "DEEPSEEK_API_KEY", "sk-global", org_id=0)
+
+    assert vault.resolve_agent_key("小克", "deepseek", org_id=1) == "sk-a-agent"
+    assert vault.resolve_agent_key("小克", "deepseek", org_id=2) == "sk-b-agent"
+    # 未配置 agent key 的 org 回退全局链。
+    assert vault.resolve_agent_key("小克", "deepseek", org_id=3) == "sk-global"
+
+
+def test_migration_v18_adds_org_id_and_backfills(tmp_path, monkeypatch):
+    """v17 旧库升级到 v18：重建 provider_secrets 且历史行回填 org_id=0。"""
+    import sqlite3
+
+    db_path = tmp_path / ".yuleosh" / "store.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    legacy = sqlite3.connect(str(db_path))
+    legacy.executescript("""
+        CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
+        INSERT INTO _meta (key, value) VALUES ('migration_version', '17');
+        CREATE TABLE provider_secrets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            key_name TEXT NOT NULL,
+            ciphertext TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            last_used_at TEXT,
+            UNIQUE(provider, key_name)
+        );
+        INSERT INTO provider_secrets
+            (provider, key_name, ciphertext, created_at, updated_at)
+        VALUES ('deepseek', 'DEEPSEEK_API_KEY', 'legacy-ct', '2026-01-01', '2026-01-01');
+    """)
+    legacy.commit()
+    legacy.close()
+
+    monkeypatch.setenv("YULEOSH_JWT_SECRET", "test-master-secret-do-not-use")
+    monkeypatch.setenv("OSH_HOME", str(tmp_path))
+    monkeypatch.setenv("YULEOSH_DB", str(db_path))
+    Store.reset()
+    try:
+        store = Store()
+        assert store.get_migration_version() == 18
+        cols = {
+            r["name"]
+            for r in store.conn.execute("PRAGMA table_info(provider_secrets)").fetchall()
+        }
+        assert "org_id" in cols
+
+        rows = store.list_provider_secrets()
+        assert len(rows) == 1
+        assert rows[0]["org_id"] == 0            # 历史行 = 系统全局
+        # 历史密文在重建后仍可读取（metadata 列表按设计不含 ciphertext）。
+        assert store.get_provider_secret_ciphertext(
+            "deepseek", "DEEPSEEK_API_KEY", org_id=0) == "legacy-ct"
+
+        # 幂等：重复执行不重建、不丢数据。
+        store._run_migration_v18()
+        assert len(store.list_provider_secrets()) == 1
+    finally:
+        Store.reset()

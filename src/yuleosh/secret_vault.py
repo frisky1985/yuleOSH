@@ -31,6 +31,8 @@ from typing import Optional
 
 from cryptography.fernet import Fernet
 
+from yuleosh.store_interface import GLOBAL_ORG_ID
+
 log = logging.getLogger("yuleosh.secret_vault")
 
 # Provider -> ordered list of env-var names that may carry its API key.
@@ -104,8 +106,34 @@ def decrypt_secret(ciphertext: str) -> str:
 # Store is imported lazily to avoid import cycles (providers import this
 # module; the Store imports nothing from llm).
 
+# Request-scoped org context (P2 per-org key isolation). Set by
+# ``api/middleware`` from the authenticated user's org_id; consumed here so
+# provider calls are scoped to the caller's org without threading org_id
+# through every call site. Default None → system-global (GLOBAL_ORG_ID).
+_current_org_id: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "yuleosh_current_org_id", default=None
+)
 
-def set_provider_secret(provider: str, key_name: str, value: str) -> dict:
+
+def set_current_org_id(org_id: int | None) -> None:
+    """Bind (or clear) the org context used by the resolve chain."""
+    _current_org_id.set(org_id)
+
+
+def get_current_org_id() -> int | None:
+    return _current_org_id.get()
+
+
+def _eff_org_id(org_id: int | None) -> int:
+    """Explicit argument > request context > system-global (0)."""
+    if org_id is not None:
+        return int(org_id)
+    current = _current_org_id.get()
+    return GLOBAL_ORG_ID if current is None else int(current)
+
+
+def set_provider_secret(provider: str, key_name: str, value: str,
+                        org_id: int | None = None) -> dict:
     """Encrypt ``value`` and upsert into the vault. Returns metadata (no value)."""
     if key_name not in ALLOWED_KEY_NAMES:
         raise ValueError(f"key_name {key_name!r} is not allowed")
@@ -113,16 +141,22 @@ def set_provider_secret(provider: str, key_name: str, value: str) -> dict:
     from yuleosh.store import Store
 
     store = Store()
-    return store.set_provider_secret(provider, key_name, ciphertext)
+    return store.set_provider_secret(provider, key_name, ciphertext,
+                                     org_id=_eff_org_id(org_id))
 
 
-def get_provider_secret(provider: str, key_name: str) -> Optional[str]:
-    """Return decrypted secret, or None if absent/unavailable."""
+def get_provider_secret(provider: str, key_name: str,
+                        org_id: int | None = None) -> Optional[str]:
+    """Return decrypted secret, or None if absent/unavailable.
+
+    Looks in the active org first, then falls back to the system-global row.
+    """
     try:
         from yuleosh.store import Store
 
         store = Store()
-        ct = store.get_provider_secret_ciphertext(provider, key_name)
+        ct = store.get_provider_secret_ciphertext(provider, key_name,
+                                                   org_id=_eff_org_id(org_id))
     except Exception as e:  # vault unavailable / db error -> treat as absent
         log.debug("get_provider_secret failed: %s", e)
         return None
@@ -135,11 +169,12 @@ def get_provider_secret(provider: str, key_name: str) -> Optional[str]:
         return None
 
 
-def list_provider_secrets() -> list[dict]:
+def list_provider_secrets(org_id: int | None = None) -> list[dict]:
+    """List key metadata. ``org_id=None`` lists every row (admin/cleanup use)."""
     from yuleosh.store import Store
 
     store = Store()
-    return store.list_provider_secrets()
+    return store.list_provider_secrets(org_id=org_id)
 
 
 def delete_provider_secret(secret_id: int) -> bool:
@@ -149,21 +184,25 @@ def delete_provider_secret(secret_id: int) -> bool:
     return store.delete_provider_secret(secret_id)
 
 
-def touch_provider_secret_used(provider: str, key_name: str) -> None:
+def touch_provider_secret_used(provider: str, key_name: str,
+                               org_id: int | None = None) -> None:
     try:
         from yuleosh.store import Store
 
-        Store().touch_provider_secret_used(provider, key_name)
+        Store().touch_provider_secret_used(provider, key_name,
+                                           org_id=_eff_org_id(org_id))
     except Exception as e:  # best-effort
         log.debug("touch_provider_secret_used failed: %s", e)
 
 
-def resolve_api_key(*env_names: str, provider: Optional[str] = None) -> str:
+def resolve_api_key(*env_names: str, provider: Optional[str] = None,
+                    org_id: int | None = None) -> str:
     """Resolve an API key: env vars first, vault fallback. Returns '' if unset.
 
     ``env_names`` are the candidate environment variable names (checked in
     order). When ``provider`` is given and env yields nothing, the vault is
-    consulted for each env name under that provider.
+    consulted for each env name under that provider, scoped to ``org_id``
+    (falling back to the system-global row).
     """
     for n in env_names:
         v = os.environ.get(n)
@@ -171,25 +210,28 @@ def resolve_api_key(*env_names: str, provider: Optional[str] = None) -> str:
             return v
     if provider:
         for n in env_names:
-            secret = get_provider_secret(provider, n)
+            secret = get_provider_secret(provider, n, org_id=org_id)
             if secret:
-                touch_provider_secret_used(provider, n)
+                touch_provider_secret_used(provider, n, org_id=org_id)
                 return secret
     return ""
 
 
-def resolve_provider_api_key(provider: str) -> str:
+def resolve_provider_api_key(provider: str, org_id: int | None = None) -> str:
     """Convenience: resolve a provider's API key via its known env names.
 
     P1: when an agent context is active (``set_current_agent``), that agent's
-    own key wins; otherwise the global chain (env > vault) applies.
+    own key wins; otherwise the global chain (env > vault) applies. P2: the
+    vault lookup is scoped to ``org_id`` (explicit) or the request context,
+    falling back to the system-global row.
     """
     label = _current_agent.get()
     if label:
-        own = get_agent_key(label, provider)
+        own = get_agent_key(label, provider, org_id=org_id)
         if own:
             return own
-    return resolve_api_key(*PROVIDER_KEY_ENV.get(provider, ()), provider=provider)
+    return resolve_api_key(*PROVIDER_KEY_ENV.get(provider, ()), provider=provider,
+                           org_id=org_id)
 
 
 # ── Per-agent key overrides (P1) ─────────────────────────────────────────
@@ -220,47 +262,55 @@ def agent_provider(label: str) -> str:
     return f"{AGENT_PROVIDER_PREFIX}{label}"
 
 
-def delete_provider_secret_by_name(provider: str, key_name: str) -> bool:
-    """Delete a vault row by (provider, key_name). True if one was removed."""
+def delete_provider_secret_by_name(provider: str, key_name: str,
+                                   org_id: int | None = None) -> bool:
+    """Delete a vault row by (provider, key_name) within the effective org."""
     from yuleosh.store import Store
 
     store = Store()
-    for row in store.list_provider_secrets():
+    org = _eff_org_id(org_id)
+    for row in store.list_provider_secrets(org_id=org):
         if row.get("provider") == provider and row.get("key_name") == key_name:
             return store.delete_provider_secret(int(row["id"]))
     return False
 
 
-def get_agent_key(label: str, provider: str) -> str:
+def get_agent_key(label: str, provider: str,
+                  org_id: int | None = None) -> str:
     """Return the agent's own key only (no global fallback); '' if unset."""
     for key_name in PROVIDER_KEY_ENV.get(provider, ()):
-        secret = get_provider_secret(agent_provider(label), key_name)
+        secret = get_provider_secret(agent_provider(label), key_name, org_id=org_id)
         if secret:
             return secret
     return ""
 
 
-def set_agent_key(label: str, provider: str, value: str) -> dict:
+def set_agent_key(label: str, provider: str, value: str,
+                  org_id: int | None = None) -> dict:
     """Encrypt an agent-specific key. Raises if the vault is unavailable."""
     env_names = PROVIDER_KEY_ENV.get(provider)
     if not env_names:
         raise ValueError(f"provider {provider!r} is not supported")
-    return set_provider_secret(agent_provider(label), env_names[0], value)
+    return set_provider_secret(agent_provider(label), env_names[0], value,
+                               org_id=org_id)
 
 
-def delete_agent_key(label: str, provider: str) -> bool:
+def delete_agent_key(label: str, provider: str,
+                     org_id: int | None = None) -> bool:
     env_names = PROVIDER_KEY_ENV.get(provider)
     if not env_names:
         return False
-    return delete_provider_secret_by_name(agent_provider(label), env_names[0])
+    return delete_provider_secret_by_name(agent_provider(label), env_names[0],
+                                          org_id=org_id)
 
 
-def resolve_agent_key(label: str, provider: str) -> str:
+def resolve_agent_key(label: str, provider: str,
+                      org_id: int | None = None) -> str:
     """Agent key first, then the global chain (env > vault)."""
-    own = get_agent_key(label, provider)
+    own = get_agent_key(label, provider, org_id=org_id)
     if own:
         return own
-    return resolve_provider_api_key(provider)
+    return resolve_provider_api_key(provider, org_id=org_id)
 
 
 def _resolve_one(env_names: tuple[str, ...], vault_providers: tuple[str, ...]) -> str:

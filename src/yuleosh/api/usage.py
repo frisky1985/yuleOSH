@@ -57,18 +57,18 @@ def handle_me(method: str, path_tail: str, body: Optional[dict], query: dict,
     return json_ok(summary)
 
 
-@require_auth
-def handle_org(method: str, path_tail: str, body: Optional[dict], query: dict,
-               handler: Any = None, **kwargs) -> Optional[tuple[dict, int]]:
+def _provider_key_name(provider: str) -> str:
+    """Vault key_name for a provider (its first env alias)."""
+    from yuleosh import secret_vault
+
+    env_names = secret_vault.PROVIDER_KEY_ENV.get(provider)
+    if not env_names:
+        raise ValueError(f"provider {provider!r} is not supported")
+    return env_names[0]
+
+
+def _org_llm_config(method: str, body: dict | None, org_id: int) -> tuple[dict, int]:
     """GET/PUT /api/v1/org/llm-config — org-pinned LLM provider/model."""
-    current_user = kwargs.get("current_user") or {}
-    org_id = current_user.get("org_id")
-    if org_id is None:
-        return json_error("无法识别当前用户组织 (org_id 缺失)", 403)
-
-    if path_tail != "llm-config":
-        return json_error(f"Unknown org sub-path: {path_tail}", 404)
-
     store = Store()
 
     if method == "GET":
@@ -86,3 +86,119 @@ def handle_org(method: str, path_tail: str, body: Optional[dict], query: dict,
         return json_ok(cfg)
 
     return json_error(f"不支持的方法: {method}", 405)
+
+
+def _org_llm_key(method: str, body: dict | None, query: dict,
+                 org_id: int) -> tuple[dict, int]:
+    """GET/PUT/DELETE /api/v1/org/llm/key — org-scoped provider key."""
+    from yuleosh import secret_vault
+
+    if method == "GET":
+        keys = [
+            {
+                "provider": r.get("provider"),
+                "key_name": r.get("key_name"),
+                "created_at": r.get("created_at"),
+                "updated_at": r.get("updated_at"),
+                "last_used_at": r.get("last_used_at"),
+            }
+            for r in secret_vault.list_provider_secrets(org_id=org_id)
+            if not str(r.get("provider") or "").startswith(
+                secret_vault.AGENT_PROVIDER_PREFIX
+            )
+        ]
+        return json_ok({"keys": keys})
+
+    provider = str(
+        (body or {}).get("provider") or (query or {}).get("provider") or ""
+    ).strip().lower()
+    if not provider:
+        return json_error("provider 不能为空", 400)
+
+    if method == "PUT":
+        api_key = (body or {}).get("api_key")
+        if not isinstance(api_key, str) or not api_key.strip():
+            return json_error("api_key 不能为空", 400)
+        try:
+            secret_vault.set_provider_secret(
+                provider, _provider_key_name(provider), api_key.strip(), org_id=org_id
+            )
+        except (RuntimeError, ValueError) as e:
+            return json_error(str(e), 400)
+        return json_ok({"provider": provider, "api_key_set": True})
+
+    if method == "DELETE":
+        secret_vault.delete_provider_secret_by_name(
+            provider, _provider_key_name(provider), org_id=org_id
+        )
+        return json_ok({"provider": provider, "api_key_set": False})
+
+    return json_error(f"不支持的方法: {method}", 405)
+
+
+def _org_llm_agents(method: str, label: str | None, body: dict | None,
+                    org_id: int) -> tuple[dict, int]:
+    """GET /api/v1/org/llm/agents and PUT|DELETE .../agents/{label}."""
+    from yuleosh import secret_vault
+    from yuleosh.llm.client import AGENT_MODEL_ROUTES
+
+    if label is None:
+        if method != "GET":
+            return json_error(f"不支持的方法: {method}", 405)
+        agents = []
+        for name, route in AGENT_MODEL_ROUTES.items():
+            provider = str(route.get("provider") or "deepseek")
+            own = secret_vault.get_agent_key(name, provider, org_id=org_id)
+            agents.append({
+                "label": name,
+                "provider": provider,
+                "model": str(route.get("model") or ""),
+                "risk_level": str(route.get("risk_level") or ""),
+                "api_key_set": bool(own),
+                "inherited": not own,
+            })
+        return json_ok({"agents": agents})
+
+    route = AGENT_MODEL_ROUTES.get(label)
+    if route is None:
+        return json_error(f"未知 agent: {label}", 404)
+    provider = str((body or {}).get("provider") or route.get("provider") or "deepseek")
+
+    if method == "PUT":
+        api_key = (body or {}).get("api_key")
+        if not isinstance(api_key, str) or not api_key.strip():
+            return json_error("api_key 不能为空", 400)
+        try:
+            secret_vault.set_agent_key(label, provider, api_key.strip(), org_id=org_id)
+        except (RuntimeError, ValueError) as e:
+            return json_error(str(e), 400)
+        return json_ok({"label": label, "provider": provider, "api_key_set": True})
+
+    if method == "DELETE":
+        secret_vault.delete_agent_key(label, provider, org_id=org_id)
+        return json_ok({"label": label, "provider": provider, "api_key_set": False})
+
+    return json_error(f"不支持的方法: {method}", 405)
+
+
+@require_auth
+def handle_org(method: str, path_tail: str, body: Optional[dict], query: dict,
+               handler: Any = None, **kwargs) -> Optional[tuple[dict, int]]:
+    """Org-scoped endpoints: llm-config + per-org LLM keys / agent overrides."""
+    current_user = kwargs.get("current_user") or {}
+    org_id = current_user.get("org_id")
+    if org_id is None:
+        return json_error("无法识别当前用户组织 (org_id 缺失)", 403)
+
+    tail = (path_tail or "").strip("/")
+
+    if tail == "llm-config":
+        return _org_llm_config(method, body, org_id)
+    if tail == "llm/key":
+        return _org_llm_key(method, body, query, org_id)
+    if tail == "llm/agents":
+        return _org_llm_agents(method, None, body, org_id)
+    if tail.startswith("llm/agents/"):
+        return _org_llm_agents(method, tail[len("llm/agents/"):], body, org_id)
+
+    return json_error(f"Unknown org sub-path: {path_tail}", 404)

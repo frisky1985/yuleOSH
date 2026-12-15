@@ -160,11 +160,9 @@ def _clear_llm_key(provider: str) -> bool:
     """Remove the provider key from the vault. True if a row was deleted."""
     from yuleosh import secret_vault
 
-    target = _llm_vault_key_name(provider)
-    for row in secret_vault.list_provider_secrets():
-        if row.get("provider") == provider and row.get("key_name") == target:
-            return secret_vault.delete_provider_secret(int(row["id"]))
-    return False
+    return secret_vault.delete_provider_secret_by_name(
+        provider, _llm_vault_key_name(provider)
+    )
 
 
 def _llm_env_key_configured(provider: str) -> bool:
