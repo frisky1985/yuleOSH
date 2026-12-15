@@ -118,9 +118,15 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # nginx 镜像只对 /etc/nginx/templates/*.template 做 envsubst，
+      # 直接挂到 conf.d 会让 ${DOMAIN} 原样保留导致配置失效。
+      - ./deploy/nginx.conf:/etc/nginx/templates/default.conf.template:ro
       - ./deploy/ssl:/etc/nginx/ssl:ro
+      - certbot_www:/var/www/certbot
       - nginx_logs:/var/log/nginx
+    environment:
+      DOMAIN: ${DOMAIN:-yuleosh.io}
+      NGINX_ENVSUBST_FILTER: ^DOMAIN$
     depends_on:
       - frontend
       - yuleosh

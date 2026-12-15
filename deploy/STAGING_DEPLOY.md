@@ -52,7 +52,30 @@ vim deploy/.env.staging
 
 `deploy/.env.staging` 已被 `.gitignore` 忽略，切勿提交。
 
-## 3. 部署与验证
+关键变量：`DOMAIN`（nginx 用它做 server_name 与证书路径）、`IMAGE_PREFIX`（ACR 前缀）、
+`STAGING_PG_*`（RDS 连接）、`YULEOSH_JWT_SECRET`（`openssl rand -hex 32`）。
+
+## 3. 首次签发证书（必须在 `up -d` 之前）
+
+nginx 启动时必须能读到证书，否则容器直接退出。首次用 certbot **standalone** 占 80 端口签发：
+
+```bash
+cd /opt/yuleosh
+set -a; . deploy/.env.staging; set +a
+
+docker run --rm -p 80:80 \
+  -v "$PWD/deploy/ssl:/etc/letsencrypt" \
+  certbot/certbot certonly --standalone \
+  -d "$DOMAIN" -m "$CERT_EMAIL" --agree-tos --non-interactive
+```
+
+产物落在 `deploy/ssl/live/$DOMAIN/{fullchain.pem,privkey.pem}`，nginx 已按该路径读取。
+续期由 compose 里的 `certbot` 服务（webroot 模式）每 12 小时自动执行。
+
+> 若 80 端口已被占用（例如已有 nginx 在跑），先停掉再签发。
+> 后续如改用 webroot 续期失败，可执行 `docker compose ... exec nginx nginx -s reload`。
+
+## 4. 部署与验证
 
 ```bash
 cd /opt/yuleosh
@@ -60,13 +83,23 @@ docker compose --env-file deploy/.env.staging \
   -f deploy/docker-compose.staging.yml up -d
 
 # 确认迁移完成、服务健康
+docker compose --env-file deploy/.env.staging -f deploy/docker-compose.staging.yml ps
 docker compose --env-file deploy/.env.staging -f deploy/docker-compose.staging.yml logs -f yuleosh
-curl -k https://staging.yuleosh.io/api/health
+curl -I https://staging.yuleosh.io/api/health
 ```
 
-预期：后端日志出现迁移至 `migration_version=19`、`/api/health` 返回 200。
+预期：`ps` 中 backend / frontend / nginx / certbot 均为 running；后端日志出现
+`migration_version=19`；`/api/health` 返回 200。
 
-## 4. 前端 API 地址说明（重要）
+## 4.1 nginx 配置机制（改动说明）
+
+- 挂载的是 `/etc/nginx/templates/default.conf.template`，由 nginx 镜像启动时做 envsubst；
+  `NGINX_ENVSUBST_FILTER=^DOMAIN$` 限定只替换 `DOMAIN`，不会误伤 `$host`、`$remote_addr`。
+- 上游改为 compose 服务名：`proxy_pass` / upstream 指向 `yuleosh:8080`（不再用
+  `backend`），staging 与 prod 服务名一致，换环境不会 502。
+- 证书路径统一为 `/etc/nginx/ssl/live/${DOMAIN}/…`。
+
+## 5. 前端 API 地址说明（重要）
 
 Next.js 的 `NEXT_PUBLIC_API_BASE_URL` 在**镜像构建期**注入，无法在运行时改。
 让 staging 前端浏览器调用指向 staging 后端：
