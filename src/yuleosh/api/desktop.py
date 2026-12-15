@@ -662,6 +662,15 @@ def handle_desktop(method: str, path_tail: str, body: Any, query: dict,
             if action == "agents":
                 label = parts[3] if len(parts) > 3 else ""
                 return _handle_llm_agents(method, label, body)
+            if action == "audit":
+                if method == "GET":
+                    from yuleosh.store import Store
+                    return _json(
+                        {"ok": True,
+                         "audit": Store().list_provider_secret_audit(org_id=0)},
+                        200,
+                    )
+                return _json({"ok": False, "error": "Method not allowed"}, 405)
             if action:
                 return _json({"ok": False, "error": f"Unknown llm action: {action}"}, 404)
             if method == "GET":

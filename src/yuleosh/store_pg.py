@@ -85,7 +85,7 @@ class PostgresStore(AbstractStore):
     # Schema & Migration
     # ------------------------------------------------------------------
 
-    _MIGRATION_VERSION = 18  # v0.18: provider_secrets.org_id 多租户隔离（SEC-PK P2）
+    _MIGRATION_VERSION = 19  # v0.19: provider_secret_audit 审计表（SEC-PK P3）
 
     def _ensure_schema(self):
         """Create all tables if they don't exist."""
@@ -306,6 +306,20 @@ class PostgresStore(AbstractStore):
                 ALTER TABLE provider_secrets DROP CONSTRAINT IF EXISTS provider_secrets_provider_key_name_key;
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_provider_secrets_org
                     ON provider_secrets (org_id, provider, key_name);
+
+                -- v19: provider key 审计（SEC-PK P3）：仅标识符 + 动作，
+                -- 绝不存明文/密文。两条语句均幂等。
+                CREATE TABLE IF NOT EXISTS provider_secret_audit (
+                    id SERIAL PRIMARY KEY,
+                    actor TEXT NOT NULL,
+                    org_id INTEGER NOT NULL DEFAULT 0,
+                    provider TEXT NOT NULL,
+                    key_name TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    changed_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_secret_audit_org
+                    ON provider_secret_audit (org_id, changed_at);
             """)
             # reviews.task_name 是 save_review 的 ON CONFLICT 目标，必须有唯一
             # 索引，否则 PG 直接报 42P10（no unique or exclusion constraint
@@ -669,6 +683,45 @@ class PostgresStore(AbstractStore):
                 (now, provider, key_name, org_id),
             )
         self.conn.commit()
+
+    def add_provider_secret_audit(self, actor: str, org_id: int,
+                                  provider: str, key_name: str,
+                                  action: str) -> dict:
+        """Append one audit row (identifiers + action; never the secret)."""
+        now = datetime.now().isoformat()  # noqa: DTZ005 — 与同文件其余时间戳一致
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO provider_secret_audit "
+                "(actor, org_id, provider, key_name, action, changed_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s) "
+                "RETURNING id, actor, org_id, provider, key_name, action, changed_at",
+                (str(actor), int(org_id), str(provider), str(key_name),
+                 str(action), now),
+            )
+            row = cur.fetchone()
+            record = self._row_to_dict(cur, row)
+        self.conn.commit()
+        return record
+
+    def list_provider_secret_audit(self, org_id: int | None = None) -> list[dict]:
+        """Most recent audit rows (newest first), org-scoped or all.
+
+        Never returns plaintext or ciphertext — the table stores none.
+        """
+        with self.conn.cursor() as cur:
+            if org_id is None:
+                cur.execute(
+                    "SELECT id, actor, org_id, provider, key_name, action, changed_at "
+                    "FROM provider_secret_audit ORDER BY changed_at DESC LIMIT 200"
+                )
+            else:
+                cur.execute(
+                    "SELECT id, actor, org_id, provider, key_name, action, changed_at "
+                    "FROM provider_secret_audit WHERE org_id=%s "
+                    "ORDER BY changed_at DESC LIMIT 200",
+                    (int(org_id),),
+                )
+            return [self._row_to_dict(cur, r) for r in cur.fetchall()]
 
     # ------------------------------------------------------------------
     # Pipelines

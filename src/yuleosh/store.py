@@ -125,7 +125,7 @@ class Store(AbstractStore):
             del self._local.conn
 
     # Current migration version — bump to trigger new table creation
-    _MIGRATION_VERSION = 18  # v0.18: provider_secrets.org_id 多租户隔离（SEC-PK P2）
+    _MIGRATION_VERSION = 19  # v0.19: provider_secret_audit 审计表（SEC-PK P3）
 
     def _migrate(self):
         # Create or update meta table for tracking migration version
@@ -284,6 +284,21 @@ class Store(AbstractStore):
         """)
         self.conn.commit()
 
+        # Provider-secret audit log (SEC-PK P3): identifiers + action only —
+        # never plaintext or ciphertext. CREATE IF NOT EXISTS → idempotent.
+        self.conn.executescript("""
+            CREATE TABLE IF NOT EXISTS provider_secret_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                actor TEXT NOT NULL,
+                org_id INTEGER NOT NULL DEFAULT 0,
+                provider TEXT NOT NULL,
+                key_name TEXT NOT NULL,
+                action TEXT NOT NULL,
+                changed_at TEXT NOT NULL
+            );
+        """)
+        self.conn.commit()
+
         # Spec parsing cache table (v5)
         self.conn.executescript("""
             CREATE TABLE IF NOT EXISTS spec_cache (
@@ -396,6 +411,8 @@ class Store(AbstractStore):
             self._run_migration_v17()
         if version < 18:
             self._run_migration_v18()
+        if version < 19:
+            self._run_migration_v19()
 
         # reviews.task_name 是 save_review 的冲突键（INSERT OR REPLACE），必须
         # 有唯一索引；历史库缺这条索引会让"替换"退化成"追加"。若已有重复行，
@@ -691,6 +708,26 @@ class Store(AbstractStore):
             DROP TABLE provider_secrets;
             ALTER TABLE provider_secrets_new RENAME TO provider_secrets;
         """)
+        self.conn.commit()
+
+    def _run_migration_v19(self):
+        """Migration v19: provider_secret_audit 审计表（SEC-PK P3）。
+
+        只记录标识符 + 动作（actor/org_id/provider/key_name/action），
+        绝不落明文或密文。新库主 schema 已建表；此 hook 保证历史库升级
+        时补建并推进版本号。CREATE IF NOT EXISTS → 幂等。
+        """
+        from sqlite3 import OperationalError
+        try:
+            self.conn.execute(
+                "CREATE TABLE IF NOT EXISTS provider_secret_audit ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " actor TEXT NOT NULL, org_id INTEGER NOT NULL DEFAULT 0,"
+                " provider TEXT NOT NULL, key_name TEXT NOT NULL,"
+                " action TEXT NOT NULL, changed_at TEXT NOT NULL)"
+            )
+        except OperationalError:
+            pass
         self.conn.commit()
 
     # ------------------------------------------------------------------
@@ -1519,6 +1556,48 @@ class Store(AbstractStore):
             (now, provider, key_name, org_id),
         )
         self.conn.commit()
+
+    def add_provider_secret_audit(self, actor: str, org_id: int,
+                                  provider: str, key_name: str,
+                                  action: str) -> dict:
+        """Append one audit row (identifiers + action; never the secret)."""
+        now = datetime.now().isoformat()  # noqa: DTZ005 — 与同文件其余时间戳一致
+        cur = self.conn.execute(
+            "INSERT INTO provider_secret_audit "
+            "(actor, org_id, provider, key_name, action, changed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (str(actor), int(org_id), str(provider), str(key_name),
+             str(action), now),
+        )
+        self.conn.commit()
+        return {
+            "id": cur.lastrowid,
+            "actor": str(actor),
+            "org_id": int(org_id),
+            "provider": str(provider),
+            "key_name": str(key_name),
+            "action": str(action),
+            "changed_at": now,
+        }
+
+    def list_provider_secret_audit(self, org_id: int | None = None) -> list[dict]:
+        """Most recent audit rows (newest first), org-scoped or all.
+
+        Never returns plaintext or ciphertext — the table stores none.
+        """
+        if org_id is None:
+            cur = self.conn.execute(
+                "SELECT id, actor, org_id, provider, key_name, action, changed_at "
+                "FROM provider_secret_audit ORDER BY changed_at DESC LIMIT 200"
+            )
+        else:
+            cur = self.conn.execute(
+                "SELECT id, actor, org_id, provider, key_name, action, changed_at "
+                "FROM provider_secret_audit WHERE org_id=? "
+                "ORDER BY changed_at DESC LIMIT 200",
+                (int(org_id),),
+            )
+        return [dict(r) for r in cur.fetchall()]
 
     def get_migration_version(self) -> int:
         cur = self.conn.execute("SELECT value FROM _meta WHERE key='migration_version'")

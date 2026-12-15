@@ -193,6 +193,7 @@ def handle_org(method: str, path_tail: str, body: dict | None, query: dict,
         llm-config   — GET/PUT org's pinned LLM provider/model
         llm/key      — GET/PUT/DELETE org's provider API key
         llm/agents   — GET list / PUT|DELETE {label} per-agent keys
+        llm/audit    — GET org-scoped key-change audit log
 
     All routes fail closed (403) when no org context is present. Key writes
     are rejected (503) when the vault is unavailable — never silently dropped
@@ -228,5 +229,11 @@ def handle_org(method: str, path_tail: str, body: dict | None, query: dict,
         if rest and rest[0] == "agents":
             label = "/".join(rest[1:])
             return _org_llm_agents(method, label, body, org_id)
+        if rest == ["audit"]:
+            if method == "GET":
+                return json_ok(
+                    {"audit": Store().list_provider_secret_audit(org_id=org_id)}
+                )
+            return json_error(f"不支持的方法: {method}", 405)
 
     return json_error(f"Unknown org sub-path: {path_tail}", 404)

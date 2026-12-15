@@ -123,6 +123,52 @@ def _eff_org_id(org_id: int | None) -> int:
     return get_current_org_id()
 
 
+# ── Audit actor context (P3: who changed a key) ──────────────────────
+#
+# Every key write/delete records an audit row carrying the actor (email or
+# user_id) so the trail is attributable. Bound by the auth middleware
+# (_apply_org_llm_override); CLI/worker paths fall back to "system".
+
+_current_actor: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "yuleosh_current_actor", default="system"
+)
+
+
+def set_current_actor(actor: str | None) -> None:
+    """Bind the actor for the current call chain (None/empty → "system")."""
+    _current_actor.set(str(actor) if actor else "system")
+
+
+def get_current_actor() -> str:
+    return _current_actor.get() or "system"
+
+
+def reset_current_actor() -> None:
+    _current_actor.set("system")
+
+
+def _audit_key_change(provider: str, key_name: str, action: str,
+                      org_id: int | None = None) -> None:
+    """Best-effort audit write — must never break the key write/delete.
+
+    Records only identifiers + action (actor/org_id/provider/key_name);
+    never plaintext or ciphertext. Swallows all errors so an audit failure
+    can never block a key operation.
+    """
+    try:
+        from yuleosh.store import Store
+
+        Store().add_provider_secret_audit(
+            actor=get_current_actor(),
+            org_id=_eff_org_id(org_id),
+            provider=provider,
+            key_name=key_name,
+            action=action,
+        )
+    except Exception:
+        log.debug("provider_secret audit write failed", exc_info=True)
+
+
 def provider_key_name(provider: str) -> str:
     """First env alias (canonical vault key_name) for a provider."""
     envs = PROVIDER_KEY_ENV.get(provider, ())
@@ -200,9 +246,11 @@ def set_provider_secret(provider: str, key_name: str, value: str,
     from yuleosh.store import Store
 
     store = Store()
-    return store.set_provider_secret(
+    record = store.set_provider_secret(
         provider, key_name, ciphertext, org_id=_eff_org_id(org_id)
     )
+    _audit_key_change(provider, key_name, "set", org_id=org_id)
+    return record
 
 
 def get_provider_secret(provider: str, key_name: str,
@@ -267,6 +315,7 @@ def delete_provider_secret_by_name(provider: str, key_name: str,
         if row.get("provider") == provider and row.get("key_name") == key_name:
             try:
                 delete_provider_secret(int(row["id"]))
+                _audit_key_change(provider, key_name, "delete", org_id=eff)
                 deleted = True
             except Exception:  # best-effort per-row delete
                 log.debug("row delete failed in delete-by-name", exc_info=True)

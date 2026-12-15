@@ -2577,6 +2577,7 @@ class TestLLMSettings:
             try:
                 conn = Store().conn
                 conn.execute("DELETE FROM provider_secrets")
+                conn.execute("DELETE FROM provider_secret_audit")
                 conn.commit()
             except Exception:  # noqa: BLE001,S110 — best-effort vault purge between tests
                 pass
@@ -2974,6 +2975,7 @@ class TestLLMAgentKeys:
             try:
                 conn = Store().conn
                 conn.execute("DELETE FROM provider_secrets")
+                conn.execute("DELETE FROM provider_secret_audit")
                 conn.commit()
             except Exception:  # noqa: BLE001,S110 — best-effort vault purge
                 pass
@@ -3742,6 +3744,7 @@ class TestOrgLLMApi:
             try:
                 conn = Store().conn
                 conn.execute("DELETE FROM provider_secrets")
+                conn.execute("DELETE FROM provider_secret_audit")
                 conn.commit()
             except Exception:  # noqa: BLE001,S110 — best-effort vault purge
                 pass
@@ -3922,3 +3925,64 @@ class TestOrgLLMApi:
         # nothing persisted
         resp, _ = self._call("GET", "llm/key", query={"provider": "deepseek"})
         assert resp["data"]["api_key_set"] is False
+
+    def test_org_audit_endpoint_lists_org_scoped_rows(self, desktop_api, llm_env):
+        from yuleosh import secret_vault as vault
+
+        vault.reset_current_actor()
+        self._call(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-org-audit-1111111111"},
+            org_id=5,
+        )
+        self._call(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-org7-audit-2222222222"},
+            org_id=7,
+        )
+        resp, status = self._call("GET", "llm/audit", org_id=5)
+        assert status == 200 and resp["ok"] is True
+        rows = resp["data"]["audit"]
+        assert len(rows) == 1
+        assert rows[0]["org_id"] == 5
+        assert rows[0]["action"] == "set"
+        # plaintext / ciphertext must never appear in the audit payload
+        blob = json.dumps(resp)
+        assert "sk-org-audit-1111111111" not in blob
+        assert "sk-org7-audit-2222222222" not in blob
+        assert "ciphertext" not in blob
+
+    def test_desktop_audit_endpoint_lists_global_rows(self, desktop_api, llm_env):
+        from yuleosh import secret_vault as vault
+
+        vault.reset_current_org_id()
+        vault.reset_current_actor()
+        desktop_api.handle_desktop(
+            "PUT", "settings/llm",
+            _body({"provider": "deepseek", "api_key": "sk-desktop-audit-3333"}),
+            {},
+        )
+        resp, status = desktop_api.handle_desktop(
+            "GET", "settings/llm/audit", None, {}
+        )
+        assert status == 200 and resp["ok"] is True
+        rows = resp["audit"]
+        assert rows
+        assert all(r["org_id"] == 0 for r in rows)
+        assert any(r["action"] == "set" for r in rows)
+        assert "sk-desktop-audit-3333" not in json.dumps(resp)
+
+    def test_audit_rows_never_contain_plaintext_or_ciphertext(self, desktop_api, llm_env):
+        from yuleosh import secret_vault as vault
+        from yuleosh.store import Store
+
+        vault.reset_current_actor()
+        vault.set_provider_secret(
+            "deepseek", "DEEPSEEK_API_KEY", "sk-leak-check-9999", org_id=5
+        )
+        rows = Store().list_provider_secret_audit(org_id=5)
+        assert rows
+        forbidden = {"ciphertext", "plaintext", "value"}
+        for r in rows:
+            assert "sk-leak-check-9999" not in json.dumps(r)
+            assert not (set(r) & forbidden)

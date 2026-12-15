@@ -374,3 +374,86 @@ def test_org_context_binding_isolation(tmp_db, monkeypatch):
         assert vault.resolve_provider_api_key("deepseek") == "sk-org-7"
     finally:
         vault.reset_current_org_id()
+
+
+# ── P3: LLM key audit trail ────────────────────────────────────────────
+
+
+def test_set_writes_audit_row_without_plaintext(tmp_db, monkeypatch):
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+    vault.reset_current_org_id()
+    vault.reset_current_actor()
+
+    vault.set_current_actor("auditor@example.com")
+    vault.set_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", "sk-audit-secret-123", org_id=5
+    )
+
+    rows = Store().list_provider_secret_audit(org_id=5)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["actor"] == "auditor@example.com"
+    assert row["org_id"] == 5
+    assert row["provider"] == "deepseek"
+    assert row["key_name"] == "DEEPSEEK_API_KEY"
+    assert row["action"] == "set"
+    assert row.get("changed_at")
+    # audit must never carry plaintext or ciphertext
+    blob = repr(row)
+    assert "sk-audit-secret-123" not in blob
+    assert "ciphertext" not in row
+    assert "api_key" not in row
+
+
+def test_delete_writes_audit_row(tmp_db, monkeypatch):
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+    vault.reset_current_org_id()
+    vault.reset_current_actor()
+
+    vault.set_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", "sk-audit-del-456", org_id=5
+    )
+    vault.set_current_actor("cleaner@example.com")
+    assert vault.delete_provider_secret_by_name(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=5
+    ) is True
+
+    rows = Store().list_provider_secret_audit(org_id=5)
+    actions = [r["action"] for r in rows]
+    assert "set" in actions
+    assert "delete" in actions
+    del_row = next(r for r in rows if r["action"] == "delete")
+    assert del_row["actor"] == "cleaner@example.com"
+    assert del_row["org_id"] == 5
+    assert "sk-audit-del-456" not in repr(del_row)
+
+
+def test_actor_context_binding_reflected_in_audit(tmp_db, monkeypatch):
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+    vault.reset_current_org_id()
+    vault.reset_current_actor()
+
+    vault.set_current_actor("actor-a@example.com")
+    vault.set_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", "sk-ctx-a", org_id=0
+    )
+    vault.reset_current_actor()
+    vault.set_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", "sk-ctx-b", org_id=9
+    )
+
+    rows_0 = Store().list_provider_secret_audit(org_id=0)
+    assert len(rows_0) == 1
+    assert rows_0[0]["actor"] == "actor-a@example.com"
+
+    rows_9 = Store().list_provider_secret_audit(org_id=9)
+    assert len(rows_9) == 1
+    # default actor after reset is "system" (CLI/worker fallback)
+    assert rows_9[0]["actor"] == "system"
+
+    # rows are org-scoped: org 99 sees nothing; all-org list sees both
+    assert Store().list_provider_secret_audit(org_id=99) == []
+    assert len(Store().list_provider_secret_audit(org_id=None)) == 2
