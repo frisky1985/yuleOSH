@@ -116,11 +116,11 @@ jobs:
         # Prevent new store modules outside ADR-001 registered subsystems.
         # Registered paths (see docs/adr/ADR-001-knowledge-subsystem-responsibilities.md):
         #   knowledge_graph/{store,store_pg}.py
-        #   kb/store.py, memory/store.py, knowledge_management/store.py
+        #   kb/store.py, memory/{store,store_pg}.py, knowledge_management/store.py
         #   top-level store.py, store_pg.py, store_interface.py (multi-tenant)
         # 注意: 该列表必须保持单行/同缩进。此前用 heredoc 写多行且顶格，
         # 会在 YAML 块标量中提前结束 → workflow 解析失败（0 jobs startup failure）。
-        ALLOWED="src/yuleosh/store.py src/yuleosh/store_pg.py src/yuleosh/store_interface.py src/yuleosh/knowledge_graph/store.py src/yuleosh/knowledge_graph/store_pg.py src/yuleosh/kb/store.py src/yuleosh/memory/store.py src/yuleosh/knowledge_management/store.py"
+        ALLOWED="src/yuleosh/store.py src/yuleosh/store_pg.py src/yuleosh/store_interface.py src/yuleosh/knowledge_graph/store.py src/yuleosh/knowledge_graph/store_pg.py src/yuleosh/kb/store.py src/yuleosh/memory/store.py src/yuleosh/memory/store_pg.py src/yuleosh/knowledge_management/store.py"
         FOUND=$(find src/yuleosh -name 'store*.py' -type f)
         UNREGISTERED=""
         while IFS= read -r f; do
