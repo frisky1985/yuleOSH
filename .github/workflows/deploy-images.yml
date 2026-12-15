@@ -22,6 +22,19 @@
 #   REGISTRY_PASSWORD — ACR「访问凭证」的固定密码
 # Optional repo variable:
 #   NEXT_PUBLIC_API_BASE_URL — 前端构建时注入的后端地址（默认 https://yuleosh.io）
+#
+# ── 部署到 Staging（deploy-staging job，默认关闭，需显式开启）──────────────────
+# 开启: 仓库 Variable DEPLOY_STAGING=true（仅 main 推送时触发）。
+# Required secrets（SSH 到 ECS；不要在聊天/代码里出现明文，只存 GitHub Secrets）:
+#   ECS_HOST       — staging ECS 公网 IP 或域名
+#   ECS_USER       — SSH 登录用户（需对 /opt/yuleosh 有写权限且在 docker 组）
+#   ECS_SSH_KEY    — 部署用私钥（对应公钥已加到 ECS 的 ~/.ssh/authorized_keys）
+# Optional secrets:
+#   ECS_PORT       — SSH 端口（默认 22）
+# Optional repo variables:
+#   ECS_DEPLOY_PATH — 仓库在 ECS 上的路径（默认 /opt/yuleosh）
+#   STAGING_DOMAIN  — 健康检查用的域名（默认 staging.yuleosh.io）
+# 安全组需放通 GitHub runner 出口 IP 访问 22 端口（或用跳板机）。
 # =============================================================================
 name: yuleOSH Container Images
 
@@ -149,3 +162,58 @@ jobs:
           provenance: true
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,scope=frontend,mode=max
+
+  # ── 部署到 Staging ECS（可选；设置 Variable DEPLOY_STAGING=true 后，main 推送时触发）
+  deploy-staging:
+    needs: build-and-push
+    if: vars.DEPLOY_STAGING == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # environment 可在 GitHub 上配置「部署前人工审批」等保护规则（可选，不配置也能跑）。
+    environment: staging
+    # 同一时刻只允许一个 staging 部署，避免并发 up -d 互相踩踏。
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    steps:
+      - name: Validate deploy secrets
+        id: inputs
+        run: |
+          if [ -z "${{ secrets.ECS_HOST }}" ]; then echo "::error::secret ECS_HOST 未配置"; exit 1; fi
+          if [ -z "${{ secrets.ECS_USER }}" ]; then echo "::error::secret ECS_USER 未配置"; exit 1; fi
+          if [ -z "${{ secrets.ECS_SSH_KEY }}" ]; then echo "::error::secret ECS_SSH_KEY 未配置"; exit 1; fi
+          echo "port=${{ secrets.ECS_PORT || 22 }}" >> "$GITHUB_OUTPUT"
+          echo "path=${{ vars.ECS_DEPLOY_PATH || '/opt/yuleosh' }}" >> "$GITHUB_OUTPUT"
+          echo "domain=${{ vars.STAGING_DOMAIN || 'staging.yuleosh.io' }}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure SSH key
+        env:
+          ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$ECS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${{ steps.inputs.outputs.port }}" "${{ secrets.ECS_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Run staging-up.sh on ECS
+        run: |
+          ssh -i ~/.ssh/deploy_key \
+              -p "${{ steps.inputs.outputs.port }}" \
+              -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+              "${{ secrets.ECS_USER }}@${{ secrets.ECS_HOST }}" \
+              "cd '${{ steps.inputs.outputs.path }}' && deploy/scripts/staging-up.sh up"
+
+      - name: Verify staging health from runner
+        run: |
+          url="https://${{ steps.inputs.outputs.domain }}/api/health"
+          echo "验证 $url …"
+          for i in $(seq 1 25); do
+            code=$(curl -k -s -o /dev/null -w '%{http_code}' --max-time 10 "$url" || echo 000)
+            if [ "$code" = "200" ]; then
+              echo "::notice::staging 健康检查通过 $url → 200"
+              exit 0
+            fi
+            echo "  等待 ($i/25) HTTP $code"; sleep 3
+          done
+          echo "::error::staging 健康检查失败: $url 未返回 200"
+          exit 1
