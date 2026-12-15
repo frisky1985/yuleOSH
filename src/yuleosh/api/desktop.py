@@ -471,6 +471,67 @@ def _llm_test_request(provider: str, model: str, base_url: str, api_key: str,
     return True, (reply or "").strip(), ""
 
 
+def _agent_llm_response() -> dict:
+    """Per-agent key metadata (never the plaintext)."""
+    from yuleosh import secret_vault
+    from yuleosh.llm.client import AGENT_MODEL_ROUTES
+
+    agents = []
+    for label, route in AGENT_MODEL_ROUTES.items():
+        provider = str(route.get("provider") or "deepseek")
+        own = secret_vault.get_agent_key(label, provider)
+        agents.append({
+            "label": label,
+            "provider": provider,
+            "model": str(route.get("model") or ""),
+            "risk_level": str(route.get("risk_level") or ""),
+            "api_key_set": bool(own),
+            "api_key_masked": _mask_key(own),
+            # True → this agent inherits the global key chain (env > vault).
+            "inherited": not own,
+        })
+    return {"ok": True, "agents": agents}
+
+
+def _update_agent_key(label: str, body: Any) -> tuple:
+    """Set an agent-specific key (sparse override)."""
+    from yuleosh import secret_vault
+    from yuleosh.llm.client import AGENT_MODEL_ROUTES
+
+    route = AGENT_MODEL_ROUTES.get(label)
+    if route is None:
+        return _json({"ok": False, "error": f"未知 agent: {label}"}, 404)
+
+    data = body if isinstance(body, dict) else {}
+    provider = str(data.get("provider") or route.get("provider") or "deepseek")
+    raw_key = data.get("api_key")
+    if not isinstance(raw_key, str) or not raw_key.strip():
+        return _json({"ok": False, "error": "api_key 不能为空"}, 400)
+    try:
+        secret_vault.set_agent_key(label, provider, raw_key.strip())
+    except (RuntimeError, ValueError) as e:
+        return _json({"ok": False, "error": str(e)}, 500)
+
+    log.info("Desktop LLM agent key updated: label=%s provider=%s", label, provider)
+    return _json(_agent_llm_response(), 200)
+
+
+def _delete_agent_key(label: str, body: Any) -> tuple:
+    """Remove an agent-specific key so the agent falls back to the global chain."""
+    from yuleosh import secret_vault
+    from yuleosh.llm.client import AGENT_MODEL_ROUTES
+
+    route = AGENT_MODEL_ROUTES.get(label)
+    if route is None:
+        return _json({"ok": False, "error": f"未知 agent: {label}"}, 404)
+
+    data = body if isinstance(body, dict) else {}
+    provider = str(data.get("provider") or route.get("provider") or "deepseek")
+    secret_vault.delete_agent_key(label, provider)
+    log.info("Desktop LLM agent key removed: label=%s provider=%s", label, provider)
+    return _json(_agent_llm_response(), 200)
+
+
 def _test_llm_settings(body: Any) -> tuple:
     """Test the config currently in the form (falls back to saved values)."""
     from yuleosh.llm.client import PROVIDER_DEFAULT_MODELS
@@ -558,6 +619,9 @@ def handle_desktop(method: str, path_tail: str, body: Any, query: dict,
       projects/{id}/artifacts/*  → read artifact file (GET)
       projects/{id}/sync         → sync to cloud (POST)
       settings/llm             → LLM config (GET) / update (PUT)
+      settings/llm/test        → connection test (POST)
+      settings/llm/agents      → per-agent key metadata (GET)
+      settings/llm/agents/{label} → set (PUT) / remove (DELETE) agent key
     """
     parts = (path_tail or "").strip("/").split("/")
     resource = parts[0] if parts else ""
@@ -575,6 +639,17 @@ def handle_desktop(method: str, path_tail: str, body: Any, query: dict,
             if action == "test":
                 if method in ("POST", "PUT"):
                     return _test_llm_settings(body)
+                return _json({"ok": False, "error": "Method not allowed"}, 405)
+            if action == "agents":
+                label = parts[3] if len(parts) > 3 else ""
+                if not label:
+                    if method == "GET":
+                        return _json(_agent_llm_response(), 200)
+                    return _json({"ok": False, "error": "Method not allowed"}, 405)
+                if method in ("PUT", "POST"):
+                    return _update_agent_key(label, body)
+                if method == "DELETE":
+                    return _delete_agent_key(label, body)
                 return _json({"ok": False, "error": "Method not allowed"}, 405)
             if action:
                 return _json({"ok": False, "error": f"Unknown llm action: {action}"}, 404)

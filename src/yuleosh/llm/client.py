@@ -418,6 +418,13 @@ class LLMClient:
         Returns:
             LLMResponse with content, model, usage, cost.
         """
+        # P1: bind the agent context so per-agent key overrides apply to every
+        # provider call made below. Non-agent task types clear it, so a reused
+        # worker thread never inherits a stale label.
+        from yuleosh.secret_vault import set_current_agent
+
+        set_current_agent(task_type if task_type in AGENT_MODEL_ROUTES else None)
+
         # 1. Resolve config
         resolved_config = resolve_config(prompt, system_prompt, task_type, config)
 

@@ -23,6 +23,7 @@ design (re-set the keys after rotation).
 from __future__ import annotations
 
 import base64
+import contextvars
 import hashlib
 import logging
 import os
@@ -178,8 +179,88 @@ def resolve_api_key(*env_names: str, provider: Optional[str] = None) -> str:
 
 
 def resolve_provider_api_key(provider: str) -> str:
-    """Convenience: resolve a provider's API key via its known env names."""
+    """Convenience: resolve a provider's API key via its known env names.
+
+    P1: when an agent context is active (``set_current_agent``), that agent's
+    own key wins; otherwise the global chain (env > vault) applies.
+    """
+    label = _current_agent.get()
+    if label:
+        own = get_agent_key(label, provider)
+        if own:
+            return own
     return resolve_api_key(*PROVIDER_KEY_ENV.get(provider, ()), provider=provider)
+
+
+# ── Per-agent key overrides (P1) ─────────────────────────────────────────
+#
+# An agent may carry its own key, stored under ``provider="agent:<label>"``.
+# When absent, resolution falls back to the global chain (env > vault), which
+# keeps the override *sparse*: nothing is copied and the effective key always
+# traces back to exactly one source layer.
+
+AGENT_PROVIDER_PREFIX = "agent:"
+
+_current_agent: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "yuleosh_current_agent", default=None
+)
+
+
+def set_current_agent(label: str | None) -> None:
+    """Bind (or clear) the agent label used by the resolve chain."""
+    _current_agent.set(label)
+
+
+def get_current_agent() -> str | None:
+    return _current_agent.get()
+
+
+def agent_provider(label: str) -> str:
+    """Vault ``provider`` value holding an agent's own key."""
+    return f"{AGENT_PROVIDER_PREFIX}{label}"
+
+
+def delete_provider_secret_by_name(provider: str, key_name: str) -> bool:
+    """Delete a vault row by (provider, key_name). True if one was removed."""
+    from yuleosh.store import Store
+
+    store = Store()
+    for row in store.list_provider_secrets():
+        if row.get("provider") == provider and row.get("key_name") == key_name:
+            return store.delete_provider_secret(int(row["id"]))
+    return False
+
+
+def get_agent_key(label: str, provider: str) -> str:
+    """Return the agent's own key only (no global fallback); '' if unset."""
+    for key_name in PROVIDER_KEY_ENV.get(provider, ()):
+        secret = get_provider_secret(agent_provider(label), key_name)
+        if secret:
+            return secret
+    return ""
+
+
+def set_agent_key(label: str, provider: str, value: str) -> dict:
+    """Encrypt an agent-specific key. Raises if the vault is unavailable."""
+    env_names = PROVIDER_KEY_ENV.get(provider)
+    if not env_names:
+        raise ValueError(f"provider {provider!r} is not supported")
+    return set_provider_secret(agent_provider(label), env_names[0], value)
+
+
+def delete_agent_key(label: str, provider: str) -> bool:
+    env_names = PROVIDER_KEY_ENV.get(provider)
+    if not env_names:
+        return False
+    return delete_provider_secret_by_name(agent_provider(label), env_names[0])
+
+
+def resolve_agent_key(label: str, provider: str) -> str:
+    """Agent key first, then the global chain (env > vault)."""
+    own = get_agent_key(label, provider)
+    if own:
+        return own
+    return resolve_provider_api_key(provider)
 
 
 def _resolve_one(env_names: tuple[str, ...], vault_providers: tuple[str, ...]) -> str:

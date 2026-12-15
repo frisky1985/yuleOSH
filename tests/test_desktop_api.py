@@ -2560,12 +2560,14 @@ _LLM_ENV_VARS = (
 
 
 def _purge_llm_vault_keys() -> None:
-    """Drop LLM provider keys from the vault so each test starts clean."""
+    """Drop LLM provider keys (global + agent-scoped) so each test starts clean."""
     try:
         from yuleosh import secret_vault
 
+        secret_vault.set_current_agent(None)
         for row in secret_vault.list_provider_secrets():
-            if row.get("provider") in ("deepseek", "openai", "anthropic"):
+            provider = str(row.get("provider") or "")
+            if provider in ("deepseek", "openai", "anthropic") or provider.startswith("agent:"):
                 secret_vault.delete_provider_secret(int(row["id"]))
     except Exception:  # noqa: BLE001, S110 - vault may be unavailable here
         pass
@@ -2954,6 +2956,107 @@ class TestLLMSettings:
         _, status = desktop_api.handle_desktop("GET", "settings/llm/test", None, {})
         assert status == 405
 
+
+
+# ── Per-agent key overrides (P1) ──────────────────────────────────────────
+
+
+class TestLLMAgentKeys:
+    def test_lists_all_agents_inheriting_global(self, desktop_api, llm_env):
+        resp, status = desktop_api.handle_desktop("GET", "settings/llm/agents", None, {})
+
+        assert status == 200
+        labels = [a["label"] for a in resp["agents"]]
+        assert labels == ["小明", "小克", "小马", "Hermes", "Claude", "Codex", "小仓", "QEMU"]
+        assert all(a["inherited"] is True for a in resp["agents"])
+        assert all(a["api_key_set"] is False for a in resp["agents"])
+        assert all(a["api_key_masked"] == "" for a in resp["agents"])
+
+    def test_set_agent_key_is_sparse_over_global(self, desktop_api, llm_env):
+        from yuleosh import secret_vault
+
+        desktop_api.handle_desktop("PUT", "settings/llm", _body({
+            "provider": "deepseek", "api_key": "sk-global-1111",
+        }), {})
+
+        resp, status = desktop_api.handle_desktop("PUT", "settings/llm/agents/小克", _body({
+            "api_key": "sk-agent-2222",
+        }), {})
+
+        assert status == 200
+        data = {a["label"]: a for a in resp["agents"]}
+        assert data["小克"]["inherited"] is False
+        assert data["小克"]["api_key_masked"] == "••••2222"
+        # Other agents keep inheriting the global key.
+        assert data["小明"]["inherited"] is True
+
+        assert secret_vault.resolve_agent_key("小克", "deepseek") == "sk-agent-2222"
+        assert secret_vault.resolve_agent_key("小明", "deepseek") == "sk-global-1111"
+
+        # Plaintext never echoed through the API.
+        assert "sk-agent-2222" not in json.dumps(resp)
+
+    def test_agent_context_overrides_global_resolution(self, desktop_api, llm_env):
+        from yuleosh import secret_vault
+
+        desktop_api.handle_desktop("PUT", "settings/llm", _body({
+            "provider": "deepseek", "api_key": "sk-global-3333",
+        }), {})
+        desktop_api.handle_desktop("PUT", "settings/llm/agents/小马", _body({
+            "api_key": "sk-agent-4444",
+        }), {})
+
+        secret_vault.set_current_agent("小马")
+        try:
+            assert secret_vault.resolve_provider_api_key("deepseek") == "sk-agent-4444"
+        finally:
+            secret_vault.set_current_agent(None)
+
+        assert secret_vault.resolve_provider_api_key("deepseek") == "sk-global-3333"
+
+    def test_delete_agent_key_restores_inheritance(self, desktop_api, llm_env):
+        from yuleosh import secret_vault
+
+        desktop_api.handle_desktop("PUT", "settings/llm", _body({
+            "provider": "deepseek", "api_key": "sk-global-5555",
+        }), {})
+        desktop_api.handle_desktop("PUT", "settings/llm/agents/小仓", _body({
+            "api_key": "sk-agent-6666",
+        }), {})
+
+        resp, status = desktop_api.handle_desktop(
+            "DELETE", "settings/llm/agents/小仓", None, {},
+        )
+
+        assert status == 200
+        data = {a["label"]: a for a in resp["agents"]}
+        assert data["小仓"]["inherited"] is True
+        assert secret_vault.resolve_agent_key("小仓", "deepseek") == "sk-global-5555"
+
+    def test_unknown_agent_rejected(self, desktop_api, llm_env):
+        resp, status = desktop_api.handle_desktop(
+            "PUT", "settings/llm/agents/不存在的agent", _body({"api_key": "sk-x"}), {},
+        )
+        assert status == 404
+        assert resp["ok"] is False
+
+    def test_agent_key_requires_non_empty_value(self, desktop_api, llm_env):
+        resp, status = desktop_api.handle_desktop(
+            "PUT", "settings/llm/agents/小克", _body({"api_key": "   "}), {},
+        )
+        assert status == 400
+        assert resp["ok"] is False
+
+    def test_agents_collection_method_not_allowed(self, desktop_api, llm_env):
+        _, status = desktop_api.handle_desktop("POST", "settings/llm/agents", None, {})
+        assert status == 405
+
+    def test_l4_agent_without_any_key_is_not_mocked(self, desktop_api, llm_env):
+        """红线：缺 key 的 L4 agent 解析为空串，不得静默降级为 mock。"""
+        from yuleosh import secret_vault
+
+        assert secret_vault.resolve_agent_key("小克", "deepseek") == ""
+        assert secret_vault.resolve_agent_key("小克", "deepseek") != "mock"
 
 
 # ── Quality gate board (traceability / review / CI / test) ────────────────
