@@ -21,7 +21,7 @@ creating confusion about where knowledge storage belongs.
 |-----------|------|----------------|---------|
 | knowledge_graph | `src/yuleosh/knowledge_graph/` | Traceability graph: requirement ↔ code ↔ test edges, impact analysis, merge gate | SQLite (default) + PostgreSQL (`YULEOSH_DB_URL`) |
 | kb | `src/yuleosh/kb/` | RAG vector + FTS5 retrieval: articles, lessons, FMEA entries | SQLite only (`YULEOSH_KB_DB`) |
-| memory | `src/yuleosh/memory/` | LLM session memory: fact store, distill/reflect/feedback loop | SQLite only (`YULEOSH_MEMORY_DB`) |
+| memory | `src/yuleosh/memory/` | LLM session memory: fact store, distill/reflect/feedback loop | SQLite (default, `YULEOSH_MEMORY_DB`) + PostgreSQL (`YULEOSH_DB_URL`) |
 
 **Rule**: No new `store_*.py` may be created outside these three subsystems.
 CI gate (P1-2f) will block new store modules not registered in this matrix.
@@ -53,9 +53,11 @@ lifecycle management; `KbArticle` remains the read-path for RAG retrieval.
 Both are **live and tested** (SQLite via `test_knowledge_graph.py`,
 PostgreSQL via `test_kg_store_pg_unit.py`).
 
-`kb/` and `memory/` are **SQLite-only by design** — no `_pg` variants exist
-and none are planned. The top-level `Store`/`PostgresStore` pair
-(`src/yuleosh/store*.py`) is a separate multi-tenant concern.
+`kb/` is **SQLite-only by design** — no `_pg` variant exists or is planned.
+`memory/` additionally ships a PostgreSQL backend (`store_pg.py`,
+`MemoryStorePG`), auto-selected when `YULEOSH_DB_URL` is a `postgresql://`
+DSN for SaaS / multi-tenant deployments. The top-level `Store`/`PostgresStore`
+pair (`src/yuleosh/store*.py`) is a separate multi-tenant concern.
 
 **Decision**: Keep the dual backend. Dead `_pg` private re-exports in
 `__init__.py` (aliased with `_` prefix, never imported externally) have been
