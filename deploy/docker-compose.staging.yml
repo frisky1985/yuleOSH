@@ -1,0 +1,146 @@
+# =============================================================================
+# yuleOSH — Staging Docker Compose (managed RDS, registry-pulled images)
+# =============================================================================
+# 与 deploy/docker-compose.prod.yml 的区别:
+#   1. 不含本地 postgres 服务 —— 直连阿里云托管 RDS（YULEOSH_DB_URL）。
+#   2. 不含 build: 块 —— 只从镜像仓库拉取 CI 推送的 :latest / 版本镜像，
+#      确保 staging 运行的就是流水线产出的镜像（验证发布链路）。
+#   3. YULEOSH_ENV=staging，独立网络 yuleosh_staging_net。
+#
+# 前置:
+#   - 在 GitHub 配置好 deploy-images.yml 所需的 REGISTRY_USERNAME /
+#     REGISTRY_PASSWORD（ACR 访问凭证），main 推送后镜像已推到
+#     registry.cn-hangzhou.aliyuncs.com/yuleosh/yuleosh[:latest]。
+#   - ACR 已创建命名空间 yuleosh 及两个仓库；ECS 已 docker login 该 ACR
+#     （或在 ACR 控制台开启免密拉取插件）。
+#   - 已创建阿里云 RDS PostgreSQL 实例，并放通 staging ECS 的白名单。
+#   - 已 cp deploy/.env.staging.example deploy/.env.staging 并填好值。
+#
+# 部署:
+#   cd /opt/yuleosh   # 仓库 clone 到此处
+#   cp deploy/.env.staging.example deploy/.env.staging  # 填值
+#   docker compose --env-file deploy/.env.staging -f deploy/docker-compose.staging.yml up -d
+#   docker compose --env-file deploy/.env.staging -f deploy/docker-compose.staging.yml logs -f yuleosh
+#
+# 注意: 前端 NEXT_PUBLIC_API_BASE_URL 是构建期注入（Next.js 限制）。
+#   让 staging 前端指向 staging 后端：在 GitHub 仓库变量设置
+#   NEXT_PUBLIC_API_BASE_URL=https://staging.yuleosh.io 后重新构建推送镜像。
+#   Nginx 会把同域 /api/* 反代到后端容器，故同域调用也可工作。
+# =============================================================================
+
+services:
+  # ── yuleOSH Python Backend ──────────────────────────────────────
+  yuleosh:
+    container_name: yuleosh-staging-backend
+    image: ${IMAGE_PREFIX:-registry.cn-hangzhou.aliyuncs.com/yuleosh}/yuleosh:${YULEOSH_TAG:-latest}
+    pull_policy: always
+    ports:
+      - "127.0.0.1:8080:8080"   # internal — exposed via Nginx only
+    environment:
+      YULEOSH_DB_URL: postgresql://${STAGING_PG_USER}:${STAGING_PG_PASSWORD}@${STAGING_PG_HOST}:${STAGING_PG_PORT:-5432}/${STAGING_PG_DB}
+      YULEOSH_JWT_SECRET: ${YULEOSH_JWT_SECRET:?YULEOSH_JWT_SECRET is required}
+      YULEOSH_ADMIN_PASSWORD: ${YULEOSH_ADMIN_PASSWORD:-}
+      YULEOSH_API_KEY: ${YULEOSH_API_KEY:-}
+      YULEOSH_BASE_URL: ${YULEOSH_BASE_URL:-https://staging.yuleosh.io}
+      YULEOSH_ENV: staging
+      YULEOSH_LOG_LEVEL: ${YULEOSH_LOG_LEVEL:-info}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      YULEOSH_NOTIFY_FEISHU_URL: ${YULEOSH_NOTIFY_FEISHU_URL:-}
+      YULEOSH_NOTIFY_EMAIL_SMTP: ${YULEOSH_NOTIFY_EMAIL_SMTP:-}
+      YULEOSH_NOTIFY_EMAIL_USER: ${YULEOSH_NOTIFY_EMAIL_USER:-}
+      YULEOSH_NOTIFY_EMAIL_PASS: ${YULEOSH_NOTIFY_EMAIL_PASS:-}
+      OSH_HOME: /app/.yuleosh
+    volumes:
+      - yuleosh_data:/app/.yuleosh
+    restart: unless-stopped
+    networks:
+      - yuleosh_net
+    healthcheck:
+      test: ["CMD", "python3", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # ── Next.js Frontend ────────────────────────────────────────────
+  frontend:
+    container_name: yuleosh-staging-frontend
+    image: ${IMAGE_PREFIX:-registry.cn-hangzhou.aliyuncs.com/yuleosh}/yuleosh-frontend:${FRONTEND_TAG:-latest}
+    pull_policy: always
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      # Next.js internal API proxy target (private backend)
+      - NEXT_API_PROXY=http://yuleosh:8080
+    depends_on:
+      - yuleosh
+    restart: unless-stopped
+    networks:
+      - yuleosh_net
+    healthcheck:
+      test: ["CMD", "node", "-e",
+             "http=require('http');http.get('http://127.0.0.1:3000/api/health',r=>process.exit(r.statusCode===200?0:1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # ── Nginx (SSL Reverse Proxy) ────────────────────────────────────
+  nginx:
+    container_name: yuleosh-staging-nginx
+    image: nginx:1.27-alpine
+    pull_policy: always
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # nginx 镜像会对 /etc/nginx/templates/*.template 做 envsubst；
+      # 只替换 DOMAIN，避免误伤 $host/$remote_addr 等 nginx 变量。
+      DOMAIN: ${DOMAIN:-staging.yuleosh.io}
+      NGINX_ENVSUBST_FILTER: ^DOMAIN$
+    volumes:
+      # 路径相对本文件所在目录（deploy/），不要写成 ./deploy/...
+      - ./nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      - ./ssl:/etc/nginx/ssl:ro
+      - certbot_www:/var/www/certbot
+      - nginx_logs:/var/log/nginx
+    depends_on:
+      - frontend
+      - yuleosh
+    restart: unless-stopped
+    networks:
+      - yuleosh_net
+
+  # ── Certbot (证书续期；首次签发见 STAGING_DEPLOY.md) ─────────────
+  certbot:
+    container_name: yuleosh-staging-certbot
+    image: certbot/certbot
+    volumes:
+      - ./ssl:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+    entrypoint: >
+      sh -c "
+        trap exit TERM;
+        while true; do
+          certbot renew --webroot --webroot-path=/var/www/certbot --quiet;
+          sleep 12h;
+        done
+      "
+    restart: unless-stopped
+    networks:
+      - yuleosh_net
+
+networks:
+  yuleosh_net:
+    driver: bridge
+    name: yuleosh_staging_net
+
+volumes:
+  yuleosh_data:
+    driver: local
+  nginx_logs:
+    driver: local
+  certbot_www:
+    driver: local

@@ -2568,6 +2568,24 @@ def llm_env(monkeypatch):
 
 
 class TestLLMSettings:
+    @pytest.fixture(autouse=True)
+    def _purge_vault(self):
+        """Vault keys live in the singleton Store — purge before/after each test."""
+        from yuleosh.store import Store
+
+        def _purge():
+            try:
+                conn = Store().conn
+                conn.execute("DELETE FROM provider_secrets")
+                conn.execute("DELETE FROM provider_secret_audit")
+                conn.commit()
+            except Exception:  # noqa: BLE001,S110 — best-effort vault purge between tests
+                pass
+
+        _purge()
+        yield
+        _purge()
+
     def test_get_defaults(self, desktop_api, llm_env):
         resp, status = desktop_api.handle_desktop("GET", "settings/llm", None, {})
 
@@ -2592,20 +2610,22 @@ class TestLLMSettings:
         assert status == 200
         assert resp["api_key_set"] is True
         assert resp["api_key_masked"] == "••••3456"
-        assert resp["api_key_source"] == "settings"
+        assert resp["api_key_source"] == "vault"
         # The plaintext key must never leak through the API response.
         assert "sk-test-123456" not in json.dumps(resp)
 
-        # Applied to the process env (read per-call by the LLM providers).
+        # Non-sensitive config is mirrored to the process env, but the API key
+        # is NOT (P0: keys live only in the encrypted vault).
         assert os.environ["YULEOSH_LLM_PROVIDER"] == "openai"
         assert os.environ["LLM_MODEL"] == "qwen2.5-coder"
         assert os.environ["LLM_BASE_URL"] == "http://127.0.0.1:11434/v1"
-        assert os.environ["OPENAI_API_KEY"] == "sk-test-123456"
+        assert "OPENAI_API_KEY" not in os.environ
+        assert "LLM_API_KEY" not in os.environ
 
-        # Persisted privately on disk.
+        # Persisted privately on disk — but the API key is NOT written there.
         path = desktop_api._settings_path()
         assert path.exists()
-        assert json.loads(path.read_text(encoding="utf-8"))["llm"]["api_key"] == "sk-test-123456"
+        assert "api_key" not in json.loads(path.read_text(encoding="utf-8"))["llm"]
         assert (path.stat().st_mode & 0o777) == 0o600
 
     def test_omitted_key_keeps_previous(self, desktop_api, llm_env):
@@ -2619,13 +2639,18 @@ class TestLLMSettings:
 
         assert status == 200
         assert resp["api_key_masked"] == "••••9999"
-        assert os.environ["DEEPSEEK_API_KEY"] == "sk-keep-9999"
+        # Key retained in the vault, not the process env.
+        from yuleosh import secret_vault
+        assert secret_vault.get_provider_secret("deepseek", "DEEPSEEK_API_KEY") == "sk-keep-9999"
+        assert "DEEPSEEK_API_KEY" not in os.environ
 
     def test_clear_api_key(self, desktop_api, llm_env):
         desktop_api.handle_desktop("PUT", "settings/llm", _body({
             "provider": "openai", "api_key": "sk-clear-8888",
         }), {})
-        assert os.environ["OPENAI_API_KEY"] == "sk-clear-8888"
+        from yuleosh import secret_vault
+        assert secret_vault.get_provider_secret("openai", "OPENAI_API_KEY") == "sk-clear-8888"
+        assert "OPENAI_API_KEY" not in os.environ
 
         resp, status = desktop_api.handle_desktop("PUT", "settings/llm", _body({
             "provider": "openai", "clear_api_key": True,
@@ -2634,6 +2659,8 @@ class TestLLMSettings:
         assert status == 200
         assert resp["api_key_set"] is False
         assert resp["api_key_masked"] == ""
+        # Cleared from the vault; any legacy env leftovers are scrubbed too.
+        assert not secret_vault.get_provider_secret("openai", "OPENAI_API_KEY")
         assert "OPENAI_API_KEY" not in os.environ
         assert "LLM_API_KEY" not in os.environ
 
@@ -2703,7 +2730,10 @@ class TestLLMSettings:
         assert os.environ["YULEOSH_LLM_PROVIDER"] == "anthropic"
         assert os.environ["LLM_MODEL"] == "claude-4-sonnet"
         assert os.environ["LLM_BASE_URL"] == "https://api.anthropic.com"
-        assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-1111"
+        # Bootstrap restores non-sensitive env; the key stays in the vault.
+        from yuleosh import secret_vault
+        assert secret_vault.get_provider_secret("anthropic", "ANTHROPIC_API_KEY") == "sk-ant-1111"
+        assert "ANTHROPIC_API_KEY" not in os.environ
 
     def test_bootstrap_skipped_outside_desktop_mode(self, desktop_api, llm_env):
         desktop_api.handle_desktop("PUT", "settings/llm", _body({
@@ -2756,7 +2786,7 @@ class TestLLMSettings:
         assert effective["base_url"] == "http://127.0.0.1:11434/v1"
         assert effective["base_url_is_default"] is False
         assert effective["api_key_set"] is True
-        assert effective["api_key_source"] == "settings"
+        assert effective["api_key_source"] == "vault"
 
     def test_mock_effective_config_needs_no_key(self, desktop_api, llm_env):
         desktop_api.handle_desktop("PUT", "settings/llm", _body({"provider": "mock"}), {})
@@ -2890,6 +2920,188 @@ class TestLLMSettings:
         _, status = desktop_api.handle_desktop("GET", "settings/llm/test", None, {})
         assert status == 405
 
+    # ── P0: vault-backed key storage guarantees ───────────────────────────
+
+    def test_key_never_in_process_env(self, desktop_api, llm_env):
+        desktop_api.handle_desktop("PUT", "settings/llm", _body({
+            "provider": "deepseek", "api_key": "sk-env-guard-1",
+        }), {})
+        for env in ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+            assert env not in os.environ
+
+    def test_vault_unavailable_rejects_write(self, desktop_api, llm_env):
+        def _boom(*_a, **_k):
+            raise RuntimeError("vault master key missing")
+
+        llm_env.setattr(desktop_api, "_store_llm_key", _boom)
+        resp, status = desktop_api.handle_desktop("PUT", "settings/llm", _body({
+            "provider": "openai", "api_key": "sk-no-vault-3",
+        }), {})
+        assert status == 503
+        assert resp["ok"] is False
+        # No plaintext fallback to disk.
+        path = desktop_api._settings_path()
+        if path.exists():
+            assert "api_key" not in json.loads(
+                path.read_text(encoding="utf-8")
+            ).get("llm", {})
+
+    def test_migrate_plaintext_legacy_key(self, desktop_api, llm_env):
+        # Simulate an old settings.json that still carries a plaintext key.
+        settings = desktop_api._read_settings()
+        settings["llm"] = {"provider": "deepseek", "api_key": "sk-legacy-4"}
+        desktop_api._write_settings(settings)
+
+        desktop_api._migrate_plaintext_llm_key()
+
+        from yuleosh import secret_vault
+        assert secret_vault.get_provider_secret("deepseek", "DEEPSEEK_API_KEY") == "sk-legacy-4"
+        on_disk = json.loads(desktop_api._settings_path().read_text(encoding="utf-8"))
+        assert "api_key" not in on_disk["llm"]
+
+        # Idempotent: a second run is a no-op and does not raise.
+        desktop_api._migrate_plaintext_llm_key()
+        assert secret_vault.get_provider_secret("deepseek", "DEEPSEEK_API_KEY") == "sk-legacy-4"
+
+
+class TestLLMAgentKeys:
+    """Per-agent LLM API key overrides (P1) — desktop settings endpoints."""
+
+    @pytest.fixture(autouse=True)
+    def _purge_vault(self):
+        from yuleosh.store import Store
+
+        def _purge():
+            try:
+                conn = Store().conn
+                conn.execute("DELETE FROM provider_secrets")
+                conn.execute("DELETE FROM provider_secret_audit")
+                conn.commit()
+            except Exception:  # noqa: BLE001,S110 — best-effort vault purge
+                pass
+
+        _purge()
+        yield
+        _purge()
+
+    def test_list_agents_defaults(self, desktop_api, llm_env):
+        resp, status = desktop_api.handle_desktop(
+            "GET", "settings/llm/agents", None, {}
+        )
+        assert status == 200
+        assert resp["ok"] is True
+        labels = [a["label"] for a in resp["agents"]]
+        assert labels == [
+            "小明", "小克", "小马", "Hermes", "Claude", "Codex", "小仓", "QEMU",
+        ]
+        for agent in resp["agents"]:
+            assert agent["api_key_set"] is False
+            assert agent["inherited"] is True
+            assert agent["api_key_masked"] == ""
+            assert agent["provider"] == "deepseek"
+
+    def test_set_agent_key_masks_and_lists(self, desktop_api, llm_env):
+        resp, status = desktop_api.handle_desktop(
+            "PUT", "settings/llm/agents/小明",
+            _body({"api_key": "sk-agent-0001"}), {},
+        )
+        assert status == 200
+        assert resp["ok"] is True
+        assert resp["agent"]["label"] == "小明"
+        assert resp["agent"]["api_key_set"] is True
+        assert resp["agent"]["inherited"] is False
+        assert resp["agent"]["api_key_masked"].endswith("0001")
+        # plaintext must never leak through the API response
+        assert "sk-agent-0001" not in json.dumps(resp)
+
+        listed, _ = desktop_api.handle_desktop("GET", "settings/llm/agents", None, {})
+        by_label = {a["label"]: a for a in listed["agents"]}
+        assert by_label["小明"]["api_key_set"] is True
+        assert by_label["小克"]["api_key_set"] is False
+        assert by_label["小克"]["inherited"] is True
+
+    def test_agent_key_never_on_disk_or_env(self, desktop_api, llm_env):
+        desktop_api.handle_desktop(
+            "PUT", "settings/llm/agents/小明",
+            _body({"api_key": "sk-agent-0002"}), {},
+        )
+        path = desktop_api._settings_path()
+        if path.exists():
+            assert "api_key" not in json.loads(path.read_text(encoding="utf-8")).get("llm", {})
+        assert "DEEPSEEK_API_KEY" not in os.environ
+        assert "LLM_API_KEY" not in os.environ
+
+    def test_delete_agent_key(self, desktop_api, llm_env):
+        desktop_api.handle_desktop(
+            "PUT", "settings/llm/agents/小明",
+            _body({"api_key": "sk-agent-0003"}), {},
+        )
+        from yuleosh import secret_vault
+        assert secret_vault.get_agent_key("小明") == "sk-agent-0003"
+
+        resp, status = desktop_api.handle_desktop(
+            "DELETE", "settings/llm/agents/小明", None, {}
+        )
+        assert status == 200
+        assert resp["agent"]["api_key_set"] is False
+        assert resp["agent"]["inherited"] is True
+        assert secret_vault.get_agent_key("小明") is None
+
+    def test_agent_key_isolated_from_global(self, desktop_api, llm_env):
+        from yuleosh import secret_vault
+
+        desktop_api.handle_desktop(
+            "PUT", "settings/llm",
+            _body({"provider": "deepseek", "api_key": "sk-global"}), {},
+        )
+        desktop_api.handle_desktop(
+            "PUT", "settings/llm/agents/小明",
+            _body({"api_key": "sk-agent-iso"}), {},
+        )
+        # global key untouched by the agent override
+        assert secret_vault.get_provider_secret(
+            "deepseek", "DEEPSEEK_API_KEY"
+        ) == "sk-global"
+        # agent key stored separately
+        assert secret_vault.get_agent_key("小明") == "sk-agent-iso"
+
+        secret_vault.reset_current_agent()
+        assert secret_vault.resolve_provider_api_key("deepseek") == "sk-global"
+        secret_vault.set_current_agent("小明")
+        try:
+            assert secret_vault.resolve_provider_api_key("deepseek") == "sk-agent-iso"
+        finally:
+            secret_vault.reset_current_agent()
+
+    def test_set_agent_key_invalid_label_404(self, desktop_api, llm_env):
+        _, status = desktop_api.handle_desktop(
+            "PUT", "settings/llm/agents/nope",
+            _body({"api_key": "sk-x"}), {},
+        )
+        assert status == 404
+
+    def test_set_agent_key_empty_400(self, desktop_api, llm_env):
+        _, status = desktop_api.handle_desktop(
+            "PUT", "settings/llm/agents/小明",
+            _body({"api_key": "   "}), {},
+        )
+        assert status == 400
+
+    def test_vault_unavailable_rejects_agent_key(self, desktop_api, llm_env,
+                                                 monkeypatch):
+        from yuleosh import secret_vault
+
+        monkeypatch.delenv("YULEOSH_JWT_SECRET", raising=False)
+        monkeypatch.delenv("YULEOSH_MASTER_KEY", raising=False)
+        assert secret_vault.vault_available() is False
+
+        _, status = desktop_api.handle_desktop(
+            "PUT", "settings/llm/agents/小明",
+            _body({"api_key": "sk-agent-nope"}), {},
+        )
+        assert status == 503
+        # nothing was persisted (fail closed — never falls back to plaintext)
+        assert secret_vault.get_agent_key("小明") is None
 
 
 # ── Quality gate board (traceability / review / CI / test) ────────────────
@@ -3519,3 +3731,258 @@ class TestArtifactTreeMtime:
         assert node is not None
         assert isinstance(node["mtime"], (int, float))
         assert node["mtime"] > 0
+
+
+class TestOrgLLMApi:
+    """Per-org multi-tenant LLM key management (P2) — /api/v1/org/llm/*."""
+
+    @pytest.fixture(autouse=True)
+    def _purge_vault(self):
+        from yuleosh.store import Store
+
+        def _purge():
+            try:
+                conn = Store().conn
+                conn.execute("DELETE FROM provider_secrets")
+                conn.execute("DELETE FROM provider_secret_audit")
+                conn.commit()
+            except Exception:  # noqa: BLE001,S110 — best-effort vault purge
+                pass
+
+        _purge()
+        yield
+        _purge()
+        from yuleosh import secret_vault as _vault
+
+        _vault.reset_current_org_id()
+        _vault.reset_current_agent()
+
+    @staticmethod
+    def _call(method, path_tail, body=None, query=None, org_id=5):
+        from yuleosh.api import usage
+
+        return usage.handle_org(
+            method,
+            path_tail,
+            body,
+            query or {},
+            current_user={
+                "user_id": 1,
+                "org_id": org_id,
+                "email": "u@t.com",
+                "role": "member",
+            },
+        )
+
+    def test_org_llm_key_lifecycle(self, desktop_api, llm_env):
+        key = "sk-org-5-lifecycle-0000000000"
+        resp, status = self._call(
+            "PUT", "llm/key", {"provider": "deepseek", "api_key": key}
+        )
+        assert status == 200 and resp["ok"] is True
+        data = resp["data"]
+        assert data["api_key_set"] is True
+        assert data["inherited"] is False
+        assert key not in json.dumps(resp)  # plaintext never echoed
+
+        resp, status = self._call("GET", "llm/key", query={"provider": "deepseek"})
+        assert status == 200
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is False
+
+        resp, status = self._call(
+            "DELETE", "llm/key", query={"provider": "deepseek"}
+        )
+        assert status == 200
+        assert resp["data"]["api_key_set"] is False
+        # no own key, relies on global (empty) -> inherited
+        assert resp["data"]["inherited"] is True
+
+    def test_org_key_isolated_between_orgs(self, desktop_api, llm_env):
+        self._call(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-org-5-key-aaaaaaaaaaaa"},
+            org_id=5,
+        )
+        # org 7 must not see org 5's key
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=7
+        )
+        assert resp["data"]["api_key_set"] is False
+        assert resp["data"]["inherited"] is True
+        # org 5 sees its own
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is False
+        # org 7 sets its own distinct key
+        self._call(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-org-7-key-bbbbbbbbbbbb"},
+            org_id=7,
+        )
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=7
+        )
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is False
+        # deleting org 7 leaves org 5 intact
+        self._call(
+            "DELETE", "llm/key", query={"provider": "deepseek"}, org_id=7
+        )
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        assert resp["data"]["api_key_set"] is True
+
+    def test_org_key_inherits_global(self, desktop_api, llm_env):
+        from yuleosh import secret_vault as vault
+
+        vault.reset_current_org_id()
+        vault.set_provider_secret(
+            "deepseek", "DEEPSEEK_API_KEY", "sk-global-zzzzzzzzzz", org_id=0
+        )
+        # org 5 has no own -> inherits global
+        resp, status = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        assert status == 200
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is True
+        # org 5 sets own -> overrides global
+        self._call(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-org-5-own-yyyyyyyyyyyy"},
+            org_id=5,
+        )
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is False
+        # delete org 5 own -> falls back to global again
+        self._call(
+            "DELETE", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is True
+
+    def test_org_agents_endpoint(self, desktop_api, llm_env):
+        resp, status = self._call("GET", "llm/agents", org_id=5)
+        assert status == 200 and resp["ok"] is True
+        labels = [a["label"] for a in resp["data"]["agents"]]
+        assert "小明" in labels
+        for a in resp["data"]["agents"]:
+            assert a["api_key_set"] is False
+            assert a["inherited"] is True  # no agent key set for this org
+        # set an agent key for org 5
+        resp, status = self._call(
+            "PUT", "llm/agents/小明",
+            {"api_key": "sk-agent-org5-cccccccccccc"},
+            org_id=5,
+        )
+        assert status == 200
+        assert resp["data"]["agent"]["api_key_set"] is True
+        assert resp["data"]["agent"]["inherited"] is False
+        # org 7 must not inherit org 5's agent key
+        resp, _ = self._call("GET", "llm/agents", org_id=7)
+        ming = next(a for a in resp["data"]["agents"] if a["label"] == "小明")
+        assert ming["api_key_set"] is False and ming["inherited"] is True
+        # delete org 5's agent key -> back to unset
+        resp, _ = self._call("DELETE", "llm/agents/小明", org_id=5)
+        assert resp["data"]["agent"]["api_key_set"] is False
+
+    def test_org_llm_key_fail_closed(self, desktop_api, llm_env):
+        from yuleosh import secret_vault as vault
+        from yuleosh.api import usage
+
+        # missing org_id -> 403 (fail closed, never resolves a key)
+        resp, status = usage.handle_org(
+            "GET", "llm/key", None, {}, current_user={"user_id": 1}
+        )
+        assert status == 403
+        # unknown sub-path -> 404
+        resp, status = self._call("GET", "llm/nope")
+        assert status == 404
+        # empty api_key -> 400
+        resp, status = self._call(
+            "PUT", "llm/key", {"provider": "deepseek", "api_key": ""}
+        )
+        assert status == 400
+        # vault down -> 503, write rejected, no plaintext fallback
+        with patch.object(
+            vault, "set_provider_secret", side_effect=RuntimeError("boom")
+        ):
+            resp, status = self._call(
+                "PUT", "llm/key",
+                {"provider": "deepseek", "api_key": "sk-down-1234567890"},
+            )
+        assert status == 503
+        # nothing persisted
+        resp, _ = self._call("GET", "llm/key", query={"provider": "deepseek"})
+        assert resp["data"]["api_key_set"] is False
+
+    def test_org_audit_endpoint_lists_org_scoped_rows(self, desktop_api, llm_env):
+        from yuleosh import secret_vault as vault
+
+        vault.reset_current_actor()
+        self._call(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-org-audit-1111111111"},
+            org_id=5,
+        )
+        self._call(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-org7-audit-2222222222"},
+            org_id=7,
+        )
+        resp, status = self._call("GET", "llm/audit", org_id=5)
+        assert status == 200 and resp["ok"] is True
+        rows = resp["data"]["audit"]
+        assert len(rows) == 1
+        assert rows[0]["org_id"] == 5
+        assert rows[0]["action"] == "set"
+        # plaintext / ciphertext must never appear in the audit payload
+        blob = json.dumps(resp)
+        assert "sk-org-audit-1111111111" not in blob
+        assert "sk-org7-audit-2222222222" not in blob
+        assert "ciphertext" not in blob
+
+    def test_desktop_audit_endpoint_lists_global_rows(self, desktop_api, llm_env):
+        from yuleosh import secret_vault as vault
+
+        vault.reset_current_org_id()
+        vault.reset_current_actor()
+        desktop_api.handle_desktop(
+            "PUT", "settings/llm",
+            _body({"provider": "deepseek", "api_key": "sk-desktop-audit-3333"}),
+            {},
+        )
+        resp, status = desktop_api.handle_desktop(
+            "GET", "settings/llm/audit", None, {}
+        )
+        assert status == 200 and resp["ok"] is True
+        rows = resp["audit"]
+        assert rows
+        assert all(r["org_id"] == 0 for r in rows)
+        assert any(r["action"] == "set" for r in rows)
+        assert "sk-desktop-audit-3333" not in json.dumps(resp)
+
+    def test_audit_rows_never_contain_plaintext_or_ciphertext(self, desktop_api, llm_env):
+        from yuleosh import secret_vault as vault
+        from yuleosh.store import Store
+
+        vault.reset_current_actor()
+        vault.set_provider_secret(
+            "deepseek", "DEEPSEEK_API_KEY", "sk-leak-check-9999", org_id=5
+        )
+        rows = Store().list_provider_secret_audit(org_id=5)
+        assert rows
+        forbidden = {"ciphertext", "plaintext", "value"}
+        for r in rows:
+            assert "sk-leak-check-9999" not in json.dumps(r)
+            assert not (set(r) & forbidden)

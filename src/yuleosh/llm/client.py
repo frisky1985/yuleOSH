@@ -408,16 +408,44 @@ class LLMClient:
     ) -> LLMResponse:
         """Make a unified LLM call — the single entry point for all modules.
 
+        Binds the per-agent key context around the actual call so an agent's
+        own API key (if set) takes priority over the global one, and always
+        clears it in ``finally``. A reused thread/event-loop can therefore
+        never leak one agent's key into another agent's call.
+
         Args:
             prompt: The user prompt / request text.
             system_prompt: Optional system-level instructions.
-            task_type: Task category (for routing / budgeting).
+            task_type: Task category (for routing / budgeting). When this is a
+                known agent label (a key of ``AGENT_MODEL_ROUTES``) that
+                agent's own key is given priority during key resolution.
             config: Explicit LLMConfig (auto-resolve if None).
             messages: Pre-built message list (overrides prompt+system).
 
         Returns:
             LLMResponse with content, model, usage, cost.
         """
+        from yuleosh import secret_vault
+
+        agent = task_type if task_type in AGENT_MODEL_ROUTES else None
+        try:
+            secret_vault.set_current_agent(agent)
+            return await cls._call_impl(
+                prompt, system_prompt, task_type, config, messages
+            )
+        finally:
+            secret_vault.reset_current_agent()
+
+    @classmethod
+    async def _call_impl(
+        cls,
+        prompt: str,
+        system_prompt: str | None = None,
+        task_type: str | None = None,
+        config: LLMConfig | None = None,
+        messages: list[dict[str, str]] | None = None,
+    ) -> LLMResponse:
+        """Internal implementation of :meth:`call` (context binding lives there)."""
         # 1. Resolve config
         resolved_config = resolve_config(prompt, system_prompt, task_type, config)
 

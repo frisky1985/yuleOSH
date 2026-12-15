@@ -44,6 +44,9 @@ Thumbs.db
 
 # Environment
 .env
+# 真实的分环境密钥文件（绝不能入库）；对应的 *.example 模板需要跟踪
+deploy/.env.production
+deploy/.env.staging
 .venv/
 venv/
 .venv312/
