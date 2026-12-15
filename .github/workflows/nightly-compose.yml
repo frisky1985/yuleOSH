@@ -31,6 +31,7 @@ jobs:
         PG_PASSWORD: ci-test-password
         YULEOSH_JWT_SECRET: ci-test-jwt-secret
         YULEOSH_DB_PASSWORD: ci-test-password
+        YULEOSH_ADMIN_PASSWORD: ci-test-admin-password
       run: |
         set -euo pipefail
         docker compose -f deploy/docker-compose.prod.yml config > /tmp/prod-render.yml
@@ -52,6 +53,7 @@ jobs:
       env:
         PG_PASSWORD: ci-test-password
         YULEOSH_JWT_SECRET: ci-test-jwt-secret
+        YULEOSH_ADMIN_PASSWORD: ci-test-admin-password
       run: |
         set -euo pipefail
         cleanup() { docker compose -f deploy/docker-compose.prod.yml down -v --remove-orphans >/dev/null 2>&1 || true; }

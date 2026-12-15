@@ -1,5 +1,14 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-03T11:57:18.589Z",
-  "files": {}
+  "generatedAt": "2026-12-15T23:37:38.105Z",
+  "files": {
+    "src/components/workspace/collab-conflicts.tsx": {
+      "errors": 1,
+      "warnings": 0
+    },
+    "src/components/workspace/collab-questions.tsx": {
+      "errors": 1,
+      "warnings": 0
+    }
+  }
 }

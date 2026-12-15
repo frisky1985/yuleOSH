@@ -300,7 +300,7 @@ export function applyWorkspaceFrame(state: WorkspaceState, frame: RealtimeFrame)
     steps: c.steps.map((s) => ({ ...s })),
     artifacts: c.artifacts.map((a) => ({ ...a })),
   }));
-  let newRun: ActiveRun | null = activeRun ? { ...activeRun } : null;
+  const newRun: ActiveRun | null = activeRun ? { ...activeRun } : null;
   const newWs = state.workspace ? { ...state.workspace } : null;
 
   if (kind === "stage_start" || kind === "stage_end") {
