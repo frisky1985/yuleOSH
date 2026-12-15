@@ -7,6 +7,11 @@ enabling polymorphic usage across the codebase.
 from abc import ABC, abstractmethod
 from typing import Optional
 
+# Sentinel org_id for the shared / global namespace. Per-org keys are stored
+# under their own org_id; resolution falls back to GLOBAL_ORG_ID when an org
+# has no own key (multi-tenant inheritance, SEC-PK P2).
+GLOBAL_ORG_ID = 0
+
 
 class AbstractStore(ABC):
     """Abstract interface for persistent storage backends.
@@ -102,16 +107,18 @@ class AbstractStore(ABC):
 
     @abstractmethod
     def set_provider_secret(self, provider: str, key_name: str,
-                            ciphertext: str) -> dict: ...
+                            ciphertext: str, org_id: int = 0) -> dict: ...
     @abstractmethod
-    def get_provider_secret_ciphertext(self, provider: str,
-                                        key_name: str) -> Optional[str]: ...
+    def get_provider_secret_ciphertext(self, provider: str, key_name: str,
+                                        org_id: int = 0,
+                                        fallback: bool = True) -> Optional[str]: ...
     @abstractmethod
-    def list_provider_secrets(self) -> list[dict]: ...
+    def list_provider_secrets(self, org_id: int | None = None) -> list[dict]: ...
     @abstractmethod
     def delete_provider_secret(self, secret_id: int) -> bool: ...
     @abstractmethod
-    def touch_provider_secret_used(self, provider: str, key_name: str): ...
+    def touch_provider_secret_used(self, provider: str, key_name: str,
+                                   org_id: int = 0): ...
 
     # ── Pipelines ──────────────────────────────────────────────────────
 

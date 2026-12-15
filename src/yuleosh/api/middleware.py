@@ -31,10 +31,15 @@ def _apply_org_llm_override(user: dict) -> None:
     the request.
     """
     try:
-        from yuleosh.llm.client import set_org_llm_override
+        from yuleosh import secret_vault
         org_id = user.get("org_id")
+        # Bind the org context for vault key resolution BEFORE the early
+        # return: a reused thread must always get a fresh org binding (even
+        # 0 / global), so one request's org can never leak into the next.
+        secret_vault.set_current_org_id(org_id or 0)
         if not org_id:
             return
+        from yuleosh.llm.client import set_org_llm_override
         from yuleosh.store import Store
         cfg = Store().get_org_llm_config(org_id)
         set_org_llm_override(cfg.get("provider"), cfg.get("model"))

@@ -3729,3 +3729,196 @@ class TestArtifactTreeMtime:
         assert node is not None
         assert isinstance(node["mtime"], (int, float))
         assert node["mtime"] > 0
+
+
+class TestOrgLLMApi:
+    """Per-org multi-tenant LLM key management (P2) — /api/v1/org/llm/*."""
+
+    @pytest.fixture(autouse=True)
+    def _purge_vault(self):
+        from yuleosh.store import Store
+
+        def _purge():
+            try:
+                conn = Store().conn
+                conn.execute("DELETE FROM provider_secrets")
+                conn.commit()
+            except Exception:  # noqa: BLE001,S110 — best-effort vault purge
+                pass
+
+        _purge()
+        yield
+        _purge()
+        from yuleosh import secret_vault as _vault
+
+        _vault.reset_current_org_id()
+        _vault.reset_current_agent()
+
+    @staticmethod
+    def _call(method, path_tail, body=None, query=None, org_id=5):
+        from yuleosh.api import usage
+
+        return usage.handle_org(
+            method,
+            path_tail,
+            body,
+            query or {},
+            current_user={
+                "user_id": 1,
+                "org_id": org_id,
+                "email": "u@t.com",
+                "role": "member",
+            },
+        )
+
+    def test_org_llm_key_lifecycle(self, desktop_api, llm_env):
+        key = "sk-org-5-lifecycle-0000000000"
+        resp, status = self._call(
+            "PUT", "llm/key", {"provider": "deepseek", "api_key": key}
+        )
+        assert status == 200 and resp["ok"] is True
+        data = resp["data"]
+        assert data["api_key_set"] is True
+        assert data["inherited"] is False
+        assert key not in json.dumps(resp)  # plaintext never echoed
+
+        resp, status = self._call("GET", "llm/key", query={"provider": "deepseek"})
+        assert status == 200
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is False
+
+        resp, status = self._call(
+            "DELETE", "llm/key", query={"provider": "deepseek"}
+        )
+        assert status == 200
+        assert resp["data"]["api_key_set"] is False
+        # no own key, relies on global (empty) -> inherited
+        assert resp["data"]["inherited"] is True
+
+    def test_org_key_isolated_between_orgs(self, desktop_api, llm_env):
+        self._call(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-org-5-key-aaaaaaaaaaaa"},
+            org_id=5,
+        )
+        # org 7 must not see org 5's key
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=7
+        )
+        assert resp["data"]["api_key_set"] is False
+        assert resp["data"]["inherited"] is True
+        # org 5 sees its own
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is False
+        # org 7 sets its own distinct key
+        self._call(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-org-7-key-bbbbbbbbbbbb"},
+            org_id=7,
+        )
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=7
+        )
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is False
+        # deleting org 7 leaves org 5 intact
+        self._call(
+            "DELETE", "llm/key", query={"provider": "deepseek"}, org_id=7
+        )
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        assert resp["data"]["api_key_set"] is True
+
+    def test_org_key_inherits_global(self, desktop_api, llm_env):
+        from yuleosh import secret_vault as vault
+
+        vault.reset_current_org_id()
+        vault.set_provider_secret(
+            "deepseek", "DEEPSEEK_API_KEY", "sk-global-zzzzzzzzzz", org_id=0
+        )
+        # org 5 has no own -> inherits global
+        resp, status = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        assert status == 200
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is True
+        # org 5 sets own -> overrides global
+        self._call(
+            "PUT", "llm/key",
+            {"provider": "deepseek", "api_key": "sk-org-5-own-yyyyyyyyyyyy"},
+            org_id=5,
+        )
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is False
+        # delete org 5 own -> falls back to global again
+        self._call(
+            "DELETE", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        resp, _ = self._call(
+            "GET", "llm/key", query={"provider": "deepseek"}, org_id=5
+        )
+        assert resp["data"]["api_key_set"] is True
+        assert resp["data"]["inherited"] is True
+
+    def test_org_agents_endpoint(self, desktop_api, llm_env):
+        resp, status = self._call("GET", "llm/agents", org_id=5)
+        assert status == 200 and resp["ok"] is True
+        labels = [a["label"] for a in resp["data"]["agents"]]
+        assert "小明" in labels
+        for a in resp["data"]["agents"]:
+            assert a["api_key_set"] is False
+            assert a["inherited"] is True  # no agent key set for this org
+        # set an agent key for org 5
+        resp, status = self._call(
+            "PUT", "llm/agents/小明",
+            {"api_key": "sk-agent-org5-cccccccccccc"},
+            org_id=5,
+        )
+        assert status == 200
+        assert resp["data"]["agent"]["api_key_set"] is True
+        assert resp["data"]["agent"]["inherited"] is False
+        # org 7 must not inherit org 5's agent key
+        resp, _ = self._call("GET", "llm/agents", org_id=7)
+        ming = next(a for a in resp["data"]["agents"] if a["label"] == "小明")
+        assert ming["api_key_set"] is False and ming["inherited"] is True
+        # delete org 5's agent key -> back to unset
+        resp, _ = self._call("DELETE", "llm/agents/小明", org_id=5)
+        assert resp["data"]["agent"]["api_key_set"] is False
+
+    def test_org_llm_key_fail_closed(self, desktop_api, llm_env):
+        from yuleosh import secret_vault as vault
+        from yuleosh.api import usage
+
+        # missing org_id -> 403 (fail closed, never resolves a key)
+        resp, status = usage.handle_org(
+            "GET", "llm/key", None, {}, current_user={"user_id": 1}
+        )
+        assert status == 403
+        # unknown sub-path -> 404
+        resp, status = self._call("GET", "llm/nope")
+        assert status == 404
+        # empty api_key -> 400
+        resp, status = self._call(
+            "PUT", "llm/key", {"provider": "deepseek", "api_key": ""}
+        )
+        assert status == 400
+        # vault down -> 503, write rejected, no plaintext fallback
+        with patch.object(
+            vault, "set_provider_secret", side_effect=RuntimeError("boom")
+        ):
+            resp, status = self._call(
+                "PUT", "llm/key",
+                {"provider": "deepseek", "api_key": "sk-down-1234567890"},
+            )
+        assert status == 503
+        # nothing persisted
+        resp, _ = self._call("GET", "llm/key", query={"provider": "deepseek"})
+        assert resp["data"]["api_key_set"] is False

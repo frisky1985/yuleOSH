@@ -261,3 +261,116 @@ def test_llmclient_call_binds_and_clears_agent_context(tmp_db, monkeypatch):
         loop.close()
     assert captured.get("agent_during_call") is None
     assert secret_vault.get_current_agent() is None
+
+
+# ── P2: per-org multi-tenant key isolation ──────────────────────────────
+
+
+def test_org_key_isolation(tmp_db, monkeypatch):
+    """Org A's key is never resolvable by Org B (fail closed, no leak)."""
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+    vault.reset_current_org_id()
+
+    vault.set_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", "sk-org-5", org_id=5
+    )
+
+    # org 5 sees its own key
+    assert vault.get_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=5, fallback=False
+    ) == "sk-org-5"
+    # org 7 must NOT see org 5's key — exact lookup or with global fallback
+    assert vault.get_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=7, fallback=False
+    ) is None
+    assert vault.get_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=7, fallback=True
+    ) is None
+    assert vault.resolve_provider_api_key("deepseek", org_id=7) == ""
+
+    # metadata row is org-scoped and never carries ciphertext
+    rows = vault.list_provider_secrets(org_id=5)
+    assert len(rows) == 1
+    assert rows[0]["org_id"] == 5
+    assert "ciphertext" not in rows[0]
+    assert vault.list_provider_secrets(org_id=7) == []
+
+
+def test_org_key_falls_back_to_global(tmp_db, monkeypatch):
+    """Org with no own key inherits the shared global key (org_id=0)."""
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+    vault.reset_current_org_id()
+
+    vault.set_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", "sk-global", org_id=0
+    )
+
+    # org 5 has no own key -> resolves global via fallback
+    assert vault.resolve_provider_api_key("deepseek", org_id=5) == "sk-global"
+    # exact-org lookup (fallback=False) reports nothing -> "inherited"
+    assert vault.get_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=5, fallback=False
+    ) is None
+    assert vault.get_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=5, fallback=True
+    ) == "sk-global"
+
+
+def test_delete_org_key_preserves_global(tmp_db, monkeypatch):
+    """Clearing one org's key must not erase another org's or the global key."""
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+    vault.reset_current_org_id()
+
+    vault.set_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", "sk-global", org_id=0
+    )
+    vault.set_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", "sk-org-5", org_id=5
+    )
+    assert vault.resolve_provider_api_key("deepseek", org_id=5) == "sk-org-5"
+
+    assert vault.delete_provider_secret_by_name(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=5
+    ) is True
+
+    # org 5 now falls back to global; global key untouched
+    assert vault.resolve_provider_api_key("deepseek", org_id=5) == "sk-global"
+    assert vault.get_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", org_id=0, fallback=False
+    ) == "sk-global"
+
+
+def test_org_context_binding_isolation(tmp_db, monkeypatch):
+    """set_current_org_id drives resolution (middleware path); no cross-org leak."""
+    _clear_key_envs(monkeypatch)
+    vault.reset_current_agent()
+    vault.reset_current_org_id()
+
+    vault.set_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", "sk-org-5", org_id=5
+    )
+    vault.set_provider_secret(
+        "deepseek", "DEEPSEEK_API_KEY", "sk-org-7", org_id=7
+    )
+
+    # bind org 5 -> resolve uses context (no explicit org_id arg)
+    vault.set_current_org_id(5)
+    try:
+        assert vault.get_current_org_id() == 5
+        assert vault.resolve_provider_api_key("deepseek") == "sk-org-5"
+    finally:
+        vault.reset_current_org_id()
+
+    # after reset -> global namespace (0), nothing set there
+    assert vault.get_current_org_id() == 0
+    assert vault.resolve_provider_api_key("deepseek") == ""
+
+    # bind org 7 -> its own key, never org 5's
+    vault.set_current_org_id(7)
+    try:
+        assert vault.resolve_provider_api_key("deepseek") == "sk-org-7"
+    finally:
+        vault.reset_current_org_id()
