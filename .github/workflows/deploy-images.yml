@@ -1,0 +1,128 @@
+# =============================================================================
+# yuleOSH — Container Images: Build & Push
+# =============================================================================
+# 补齐生产链路缺口：deploy/docker-compose.prod.yml 引用 frisky1985/yuleosh 与
+# frisky1985/yuleosh-frontend，但此前没有任何 job 构建并推送这两个镜像。
+#
+# 触发:
+#   - push 到 main（仅当相关路径变更）→ 推 :latest 与 :sha-<短哈希>
+#   - push tag v*                              → 推版本 tag（如 v3.12.2）+ :latest
+#   - workflow_dispatch                        → 手动触发
+#
+# Registry: 默认 Docker Hub（IMAGE_REPO=frisky1985，与 compose 一致）。
+#   切换到 ACR / GHCR 只需设置 env.REGISTRY 并配对应凭据，无需改本文件：
+#     REGISTRY=registry.cn-hangzhou.aliyuncs.com/   （阿里云 ACR，带尾部斜杠）
+#     REGISTRY=ghcr.io/                             （GitHub GHCR，带尾部斜杠）
+#
+# Required secrets:
+#   REGISTRY_USERNAME — Docker Hub 用户名（或 ACR 用户名 / GHCR 用户名）
+#   REGISTRY_PASSWORD — Docker Hub access token（或 ACR 密码 / GHCR PAT）
+# Optional repo variable:
+#   NEXT_PUBLIC_API_BASE_URL — 前端构建时注入的后端地址（默认 https://yuleosh.io）
+# =============================================================================
+name: yuleOSH Container Images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'frontend/**'
+      - 'Dockerfile'
+      - 'frontend/Dockerfile'
+      - 'deploy/**'
+      - 'pyproject.toml'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - '.dockerignore'
+      - '.github/workflows/deploy-images.yml'
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ""            # 空 = Docker Hub；ACR/GHCR 设为 "<login-server>/"
+  IMAGE_REPO: "frisky1985"
+  BACKEND_IMAGE: "yuleosh"
+  FRONTEND_IMAGE: "yuleosh-frontend"
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    # 只有配置了推送凭据才推送；未配置时仍构建（便于在 fork/未配密匙时验证可构建性）。
+    steps:
+      - name: Resolve push credentials
+        id: creds
+        run: |
+          if [ -n "${{ secrets.REGISTRY_PASSWORD }}" ] && [ -n "${{ secrets.REGISTRY_USERNAME }}" ]; then
+            echo "push=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::REGISTRY_USERNAME / REGISTRY_PASSWORD 未配置 → 仅构建不推送"
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to registry
+        if: steps.creds.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      # ── 后端镜像 ────────────────────────────────────────────────────
+      - name: Extract backend metadata (tags/labels)
+        id: meta-backend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}${{ env.IMAGE_REPO }}/${{ env.BACKEND_IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push backend
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: ${{ steps.creds.outputs.push == 'true' }}
+          tags: ${{ steps.meta-backend.outputs.tags }}
+          labels: ${{ steps.meta-backend.outputs.labels }}
+          provenance: true
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      # ── 前端镜像 ────────────────────────────────────────────────────
+      - name: Extract frontend metadata (tags/labels)
+        id: meta-frontend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}${{ env.IMAGE_REPO }}/${{ env.FRONTEND_IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: ${{ steps.creds.outputs.push == 'true' }}
+          build-args: |
+            NEXT_PUBLIC_API_BASE_URL=${{ vars.NEXT_PUBLIC_API_BASE_URL || 'https://yuleosh.io' }}
+          tags: ${{ steps.meta-frontend.outputs.tags }}
+          labels: ${{ steps.meta-frontend.outputs.labels }}
+          provenance: true
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
