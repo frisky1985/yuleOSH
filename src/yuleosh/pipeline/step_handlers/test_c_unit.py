@@ -674,6 +674,9 @@ def _parse_ctest_counts(output: str) -> tuple[int, int]:
     ctest prints a final summary like::
 
         100% tests passed, 0 tests failed out of 1
+
+    CI 上偶发过「rc=0 但解析出 0 个用例」：并行/被截断的输出里汇总行可能缺失，
+    因此补一个按单测结果行统计的兜底（``1/1 Test #1: app_tests ... Passed``）。
     """
     passed = 0
     failed = 0
@@ -685,4 +688,12 @@ def _parse_ctest_counts(output: str) -> tuple[int, int]:
         total_m = re.search(r"out of\s+(\d+)", output)
         if total_m:
             passed = int(total_m.group(1)) - failed
+        return passed, failed
+    for line in output.splitlines():
+        if not re.search(r"Test\s+#\d+:", line):
+            continue
+        if re.search(r"\bPassed\b", line):
+            passed += 1
+        elif re.search(r"\b(?:\*\*\*)?Failed\b", line):
+            failed += 1
     return passed, failed

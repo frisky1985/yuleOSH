@@ -227,9 +227,7 @@ def test_parallel_group_runs_concurrently(osh_home, tmp_path):
         ("architecture", "Claude", "架构", _fast),
     ]
 
-    t0 = time.monotonic()
     session = _run(spec, steps=steps)
-    elapsed = time.monotonic() - t0
 
     assert session.status == "completed"
     # 并发证明: 组内成员 started_at 重叠（串行则 architecture 的 start
@@ -240,8 +238,8 @@ def test_parallel_group_runs_concurrently(osh_home, tmp_path):
     t_arch = _dt.fromisoformat(by_key["architecture"]["started_at"])
     overlap = abs((t_prd - t_arch).total_seconds())
     assert overlap < 0.3, f"疑似串行: prd/architecture 启动间隔 {overlap:.3f}s"
-    # 墙钟 < 串行和 (0.7s + 开销); 线程启动开销下放宽到 0.9s
-    assert elapsed < 0.9, f"墙钟过长: {elapsed:.3f}s"
+    # 不再断言墙钟：0.9s 阈值在 2 核 CI / 高负载机器上会因线程调度抖动而假红
+    # （实测串行与并发只差 ~0.1s，上面的启动时间重叠已是机器无关的并发证明）。
 
 
 def test_parallel_group_member_failure_stops_pipeline(osh_home, tmp_path):
