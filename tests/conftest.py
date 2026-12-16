@@ -38,7 +38,27 @@ def _repair_std_fds() -> list[int]:
             repaired.append(fd)
         except OSError:
             pass
+    if repaired:
+        _STD_FD_REPAIRS.append(
+            (os.environ.get("PYTEST_CURRENT_TEST", "<unknown>"), list(repaired))
+        )
     return repaired
+
+
+_STD_FD_REPAIRS: list[tuple[str, list[int]]] = []
+
+
+def _report_std_fd_repairs() -> None:
+    """会话末尾报告「哪些用例把标准 fd 关了」，方便后续从源头修掉。"""
+    if not _STD_FD_REPAIRS:
+        return
+    print("\n" + "=" * 78)
+    print(f"[std-fd-guard] 本次共恢复标准 fd {len(_STD_FD_REPAIRS)} 次：")
+    for where, fds in _STD_FD_REPAIRS:
+        print(f"  - fd {fds} @ {where}")
+    print("  说明：有代码在用例内关闭了 stdout/stderr，已用启动副本恢复；"
+          "CI 的 terminalwriter INTERNALERROR 即由此引发。")
+    print("=" * 78)
 
 
 _ORIG_OS_CLOSE = os.close
@@ -82,6 +102,28 @@ def _install_std_fd_close_guard() -> None:
 
 
 _install_std_fd_close_guard()
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_logreport(report):
+    """在 terminal 打印前修复标准 fd。
+
+    CI 实测崩溃点：某个用例在 call 阶段关掉了 fd 1 → 紧接着
+    ``call_and_report`` → ``terminal.pytest_runtest_logreport`` → ``flush()``
+    抛 ``OSError: [Errno 9] Bad file descriptor``，整轮 INTERNALERROR。
+    tryfirst 保证本钩子先于 terminal 插件执行。
+    """
+    repaired = _repair_std_fds()
+    if repaired:
+        try:
+            warnings.warn(
+                f"标准 fd {repaired} 在 {report.nodeid} 的 {report.when} 报告前已被关闭，"
+                "已从启动副本恢复；请定位并修复关闭方",
+                RuntimeWarning,
+                stacklevel=1,
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @pytest.hookimpl(wrapper=True)
@@ -374,6 +416,7 @@ def _sweep_mock_path_pollution() -> int:
 def pytest_sessionfinish(session, exitstatus):
     """Drop the throwaway sessions root once the run is over."""
     _repair_std_fds()  # 先修复标准 fd，否则下面的诊断也写不出去
+    _report_std_fd_repairs()
     _report_mock_path_hits()
     swept = _sweep_mock_path_pollution()
     if swept:
