@@ -9,6 +9,7 @@
 """
 
 import json
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -272,8 +273,12 @@ class TestPool:
         pool = DevicePool(alloc, max_workers=2)
 
         def run(dev):
+            # barrier 保证两个任务同时持有设备：否则先完成的任务会立刻释放，
+            # 后一个任务合法地复用同一台设备，断言「两台不同设备」就会偶发红。
+            barrier.wait(timeout=5)
             return {"device": dev.name}
 
+        barrier = threading.Barrier(2)
         results = pool.run([
             {"platform": "s32k", "job_id": "t1", "fn": run},
             {"platform": "s32k", "job_id": "t2", "fn": run},

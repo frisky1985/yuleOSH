@@ -41,6 +41,49 @@ def _repair_std_fds() -> list[int]:
     return repaired
 
 
+_ORIG_OS_CLOSE = os.close
+
+
+def _install_std_fd_close_guard() -> None:
+    """拒绝关闭 0/1/2，并把调用栈记到临时日志。
+
+    CI 两次在 pytest 退出时死于 ``sys.stdout.flush(): [Errno 9] Bad file
+    descriptor``（整轮汇总丢失、job 判红）。恢复（dup2）能救「已经关掉」的
+    情况，但若关闭发生在某次 logreport flush 之前仍会崩；最稳的是不让它被关。
+    """
+    if getattr(os.close, "_yuleosh_std_fd_guard", False):
+        return
+
+    def _close(fd, _orig=_ORIG_OS_CLOSE):
+        if fd in (0, 1, 2):
+            try:
+                log_path = Path(tempfile.gettempdir()) / "yuleosh-pytest-std-fd.log"
+                with log_path.open("a", encoding="utf-8") as fh:
+                    import traceback
+
+                    fh.write(f"=== os.close({fd}) blocked ===\n")
+                    fh.write("".join(traceback.format_stack()[-8:]))
+            except OSError:
+                pass
+            try:
+                warnings.warn(
+                    f"有代码尝试 os.close({fd})（标准 fd），已拒绝；"
+                    f"调用栈见 {tempfile.gettempdir()}/yuleosh-pytest-std-fd.log",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            return None
+        return _orig(fd)
+
+    _close._yuleosh_std_fd_guard = True
+    os.close = _close
+
+
+_install_std_fd_close_guard()
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_protocol(item, nextitem):
     """跑完每个用例后修复被误关的标准 fd，并把肇事用例报成 warning。"""
@@ -330,6 +373,7 @@ def _sweep_mock_path_pollution() -> int:
 
 def pytest_sessionfinish(session, exitstatus):
     """Drop the throwaway sessions root once the run is over."""
+    _repair_std_fds()  # 先修复标准 fd，否则下面的诊断也写不出去
     _report_mock_path_hits()
     swept = _sweep_mock_path_pollution()
     if swept:
@@ -339,6 +383,11 @@ def pytest_sessionfinish(session, exitstatus):
         print(f"[evidence-leak] 已自动清扫 {len(leaked)} 个漏进仓库的证据包：" + ", ".join(leaked))
     if _SESSIONS_TMP:
         shutil.rmtree(_SESSIONS_TMP, ignore_errors=True)
+
+
+def pytest_unconfigure(config):
+    """会话收尾：pytest 在 ``_console_main`` 里 flush stdout，先确保 fd 可用。"""
+    _repair_std_fds()
 
 
 @pytest.fixture(autouse=True)
