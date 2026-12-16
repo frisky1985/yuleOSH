@@ -116,8 +116,12 @@ class TestRestoreChangeset:
         # Should not raise
         _restore_llm_changeset(session, {})
 
-    def test_missing_project_dir_degrades_gracefully(self, session):
-        session.project_dir = "/nonexistent/dir"
+    def test_missing_project_dir_degrades_gracefully(self, session, tmp_path):
+        # 父路径是普通文件 → 写入必然失败（确定的 OSError）；不写
+        # /nonexistent/dir，否则会真建目录污染后续以「路径不存在」为前提的用例。
+        blocker = tmp_path / "blocker"
+        blocker.write_text("not a dir")
+        session.project_dir = str(blocker / "project")
         cs = {".yuleosh/artifacts/x.json": b"{}"}
         # Should not raise — just log warnings
         _restore_llm_changeset(session, cs)

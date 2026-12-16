@@ -324,6 +324,12 @@ class TestStepTestQualification:
 
         spec_file = tmp_path / "spec.md"
         spec_file.write_text("nothing")
+        # 2026-08-12 fail-fast: 无系统级测试文件时提前判 INCOMPLETE，不会进入
+        # Phase 3；这里必须提供一个系统级测试文件才能验证「异常向上传播」。
+        system_dir = tmp_path / "tests" / "system"
+        system_dir.mkdir(parents=True)
+        (system_dir / "test_acceptance_system.py").write_text(
+            "def test_ok():\n    assert True\n")
         session = PipelineSession("test-qual-3", str(spec_file))
         session.session_dir = tmp_path / "sessions" / "test-qual-3"
         session.session_dir.mkdir(parents=True, exist_ok=True)

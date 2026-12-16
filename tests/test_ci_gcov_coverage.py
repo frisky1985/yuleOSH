@@ -13,8 +13,10 @@ from yuleosh.ci.gcov_coverage import (
 
 
 class TestRunGcovCoverage:
-    def test_build_dir_not_found(self):
-        result = run_gcov_coverage(build_dir="/nonexistent")
+    def test_build_dir_not_found(self, tmp_path):
+        # 不要用 "/nonexistent"：该目录可能被其它用例/工具真的建出来，
+        # 断言会变成环境依赖。
+        result = run_gcov_coverage(build_dir=str(tmp_path / "no_such_build"))
         assert result["success"] is False
         assert "not found" in result["error"]
 

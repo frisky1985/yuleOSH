@@ -4,9 +4,61 @@ import os
 import shutil
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 
 import pytest
+
+# ---------------------------------------------------------------------------
+# Standard-fd guard (2026-12-16)
+# ---------------------------------------------------------------------------
+# CI 上出现过 ``pytest ... INTERNALERROR: OSError [Errno 9] Bad file descriptor``
+# 直接终止整轮（terminalwriter.flush 时 fd 1 已被某个测试关掉，42% 处丢汇总）。
+# 这里保留 fd 1/2 的启动副本：每个测试结束后若发现标准 fd 已被关闭，立即用
+# 副本恢复，并把肇事用例名作为 warning 报出来（pytest 能继续跑完并给出汇总）。
+_STD_FD_BACKUP: dict[int, int] = {}
+for _fd in (1, 2):
+    try:
+        _STD_FD_BACKUP[_fd] = os.dup(_fd)
+    except OSError:
+        pass
+
+
+def _repair_std_fds() -> list[int]:
+    """恢复被测试误关的标准 fd，返回实际修复的 fd 列表。"""
+    repaired = []
+    for fd, backup in _STD_FD_BACKUP.items():
+        try:
+            os.fstat(fd)
+            continue
+        except OSError:
+            pass
+        try:
+            os.dup2(backup, fd)
+            repaired.append(fd)
+        except OSError:
+            pass
+    return repaired
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    """跑完每个用例后修复被误关的标准 fd，并把肇事用例报成 warning。"""
+    try:
+        return (yield)
+    finally:
+        repaired = _repair_std_fds()
+        if repaired:
+            try:
+                warnings.warn(
+                    f"标准 fd {repaired} 在 {item.nodeid} 后被关闭，已从启动副本恢复；"
+                    "请定位并修复关闭方（否则 CI terminalwriter.flush 会 INTERNALERROR）",
+                    RuntimeWarning,
+                    stacklevel=1,
+                )
+            except Exception:  # noqa: BLE001 — 诊断输出绝不能再让会话崩溃
+                pass
+
 
 # Require a test JWT secret so auth modules don't raise at import time.
 # The exact value is irrelevant for tests; any non-empty string works.
@@ -22,10 +74,9 @@ os.environ.setdefault("YULEOSH_JWT_SECRET", "test-jwt-secret-for-ci-only-not-for
 # the first to import the server module (random order), AUTH_ENABLED stays
 # False for the whole session and every later "expect 401" test sees 200.
 # Import the module here — before any test module — with the env neutralised.
+# 注意：不再在此做 sys.path 引导（pytest.ini 已有 pythonpath=src，重复
+# bootstrap 会被 test_v380_a5_cli_split 的残留守卫判红）。
 os.environ.pop("YULEOSH_AUTH_DISABLED", None)
-_SRC_DIR = Path(__file__).resolve().parent.parent / "src"
-if str(_SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(_SRC_DIR))
 import yuleosh.ui.auth  # noqa: E402,F401  — freeze AUTH_ENABLED=True baseline
 
 # 基线 API_KEY：autouse fixture 用它把 auth 模块恢复到会话初始值。
@@ -61,6 +112,23 @@ if not os.environ.get("OSH_SESSIONS_DIR", "").strip():
         Path(_SESSIONS_TMP) / "project" / ".osh" / "sessions"
     )
     Path(os.environ["OSH_SESSIONS_DIR"]).mkdir(parents=True, exist_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# Store DB isolation (2026-12-16)
+# ---------------------------------------------------------------------------
+# ``Store`` 默认把 SQLite 放在 ``<OSH_HOME>/.yuleosh/store.db``，而测试进程的
+# OSH_HOME 会被 test_api.py 在模块导入期钉到仓库根（进程级）。结果是一次
+# 跑测就把 provider 密钥类数据写进**仓库**的数据库，并跨文件互相污染：实测
+# test_secrets / test_desktop_api 写入的 OpenAI 兼容端点配置，让后续
+# provider_fallback 单测把 openai 当成「已配置可用」而绕过 mock 兜底
+# （pytest-randomly 乱序时表现为随机红）。
+#
+# 这里把**默认** DB 指向会话级临时文件；显式 monkeypatch.setenv("YULEOSH_DB")
+# 的测试不受影响（结束后自动恢复为这里设置的值）。
+if not os.environ.get("YULEOSH_DB", "").strip():
+    _STORE_TMP = tempfile.mkdtemp(prefix="yuleosh-pytest-store-")
+    os.environ["YULEOSH_DB"] = str(Path(_STORE_TMP) / "store.db")
 
 
 # ---------------------------------------------------------------------------

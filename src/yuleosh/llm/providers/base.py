@@ -54,7 +54,13 @@ _DEFAULT_LLM_TIMEOUT_S = int(os.environ.get("YULEOSH_LLM_TIMEOUT", "1800"))
 # 本地 ollama 默认 context 窗口（ollama 服务默认仅 4096，真实 step 输入常超限
 # 触发 400 exceed_context_size_error）。通过 YULEOSH_LLM_CONTEXT_WINDOW 可覆盖。
 # 仅对本地端点透传 num_ctx；0 表示不发送（留给云端自行管理）。
-_DEFAULT_LLM_CONTEXT_WINDOW = int(os.environ.get("YULEOSH_LLM_CONTEXT_WINDOW", "32768"))
+#
+# 读取时机放在实例化时（default_factory）而非模块导入时：模块级快照会让
+# 「改 env 后重新构造 LLMConfig」不生效，也会逼测试用 importlib.reload 去
+# 重建整个 providers.base（reload 会产生新的 LLMFatalError 类对象，导致
+# 其它模块持有的旧类引用与 isinstance 判断失配）。
+def _default_context_window() -> int:
+    return int(os.environ.get("YULEOSH_LLM_CONTEXT_WINDOW", "32768"))
 
 
 @dataclass
@@ -72,7 +78,7 @@ class LLMConfig:
     # 本地 ollama 透传的 context 窗口（num_ctx）。默认 32768；>0 时仅对本地
     # 端点注入请求体，避免把无效参数发给真实 DeepSeek/OpenAI 云端。
     # 0 = 不发送 num_ctx。可用 YULEOSH_LLM_CONTEXT_WINDOW 覆盖。
-    context_window: int = _DEFAULT_LLM_CONTEXT_WINDOW
+    context_window: int = field(default_factory=_default_context_window)
 
     # Reproducibility (H1-1): seed for deterministic output; penalties to
     # reduce repetition/fixation. Supported by DeepSeek, Anthropic, OpenAI.

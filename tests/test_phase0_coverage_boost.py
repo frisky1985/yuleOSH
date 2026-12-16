@@ -54,11 +54,11 @@ class TestPreviewAnalyzer:
         desc = " ".join(r["description"] for r in risks)
         assert "No OpenSpec specification" not in desc
 
-    def test_analyze_not_found(self):
+    def test_analyze_not_found(self, tmp_path):
         from yuleosh.preview.analyzer import analyze_directory
         import pytest
         with pytest.raises(FileNotFoundError):
-            analyze_directory("/nonexistent")
+            analyze_directory(tmp_path / "missing_dir")
 
     def test_coverage_predictor(self):
         from yuleosh.preview.coverage_predictor import _predict_coverage

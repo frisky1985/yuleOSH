@@ -2561,10 +2561,22 @@ _LLM_ENV_VARS = (
 
 @pytest.fixture
 def llm_env(monkeypatch):
-    """Isolate LLM-related env vars so tests see a deterministic state."""
+    """Isolate LLM-related env vars so tests see a deterministic state.
+
+    注意：``monkeypatch.delenv`` 对「本来就不存在」的变量不会登记撤销动作，
+    被测代码随后直接写 ``os.environ`` 的值会泄漏到后续用例（实测导致
+    test_llm_routing / test_llm_streaming 在整跑时随机红）。这里显式快照并
+    在结束后恢复。
+    """
+    saved = {k: os.environ.get(k) for k in _LLM_ENV_VARS}
     for env in _LLM_ENV_VARS:
         monkeypatch.delenv(env, raising=False)
-    return monkeypatch
+    yield monkeypatch
+    for env, value in saved.items():
+        if value is None:
+            os.environ.pop(env, None)
+        else:
+            os.environ[env] = value
 
 
 class TestLLMSettings:

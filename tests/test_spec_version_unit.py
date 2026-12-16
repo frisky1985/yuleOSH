@@ -228,9 +228,13 @@ class TestWriteSpecVersion:
             assert result is True
             assert os.path.exists(os.path.join(tmpdir, "custom.json"))
 
-    def test_write_readonly_fails(self):
+    def test_write_readonly_fails(self, tmp_path):
+        # 用「父路径是普通文件」制造确定的 OSError（NotADirectoryError），
+        # 不依赖目录权限 —— root 身份下只读目录仍可写，原断言会假失败。
+        blocker = tmp_path / "blocker"
+        blocker.write_text("not a dir")
         sv = SpecVersion(version="1.0.0")
-        result = write_spec_version(sv, project_dir="/nonexistent_dir_xyz")
+        result = write_spec_version(sv, project_dir=str(blocker))
         assert result is False
 
 

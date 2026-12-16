@@ -400,7 +400,7 @@ class TestCoverageGateStep:
         out = json.loads(Path(result_path).read_text())
         assert out["skipped"] is True
         assert out["gate_passed"] is False
-        assert "No C/C++ sources" in out["reason"]
+        assert "No deployed C/C++ sources" in out["reason"]
 
     def test_has_c_sources_true_for_c_project(self, tmp_path):
         from yuleosh.pipeline.step_handlers import c_coverage_gate as ccg
@@ -439,6 +439,9 @@ class TestCoverageGateStep:
         # 老测试语义 = C 项目流程; 2026-08-21 B: 无 C 源码项目走 skip 分支, 需种子文件
         (tmp_path / "src").mkdir(parents=True, exist_ok=True)
         (tmp_path / "src" / "main.c").write_text("int main(void){return 0;}\n")
+        # AUD-ASPICE-001 F-01: 无 CMakeLists.txt 时 gate 记 skipped，不进入真实流程
+        (tmp_path / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.10)\nproject(demo C)\n")
         session = _make_session(tmp_path, name="cg-pass")
         phases = self._phase_dicts()
         with mock.patch.object(ccg, "_phase_build_coverage", return_value=phases["build"]), \
@@ -455,6 +458,9 @@ class TestCoverageGateStep:
         # 老测试语义 = C 项目流程; 2026-08-21 B: 无 C 源码项目走 skip 分支, 需种子文件
         (tmp_path / "src").mkdir(parents=True, exist_ok=True)
         (tmp_path / "src" / "main.c").write_text("int main(void){return 0;}\n")
+        # AUD-ASPICE-001 F-01: 无 CMakeLists.txt 时 gate 记 skipped，不进入真实流程
+        (tmp_path / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.10)\nproject(demo C)\n")
         session = _make_session(tmp_path, name="cg-buildfail")
         with mock.patch.object(ccg, "_phase_build_coverage",
                                return_value={"success": False, "error": "Build failed"}), \
@@ -467,6 +473,9 @@ class TestCoverageGateStep:
         # 老测试语义 = C 项目流程; 2026-08-21 B: 无 C 源码项目走 skip 分支, 需种子文件
         (tmp_path / "src").mkdir(parents=True, exist_ok=True)
         (tmp_path / "src" / "main.c").write_text("int main(void){return 0;}\n")
+        # AUD-ASPICE-001 F-01: 无 CMakeLists.txt 时 gate 记 skipped，不进入真实流程
+        (tmp_path / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.10)\nproject(demo C)\n")
         session = _make_session(tmp_path, name="cg-gcovrfail")
         phases = self._phase_dicts()
         phases["gcovr"] = {"success": False, "error": "gcovr broken"}
@@ -482,6 +491,9 @@ class TestCoverageGateStep:
         # 老测试语义 = C 项目流程; 2026-08-21 B: 无 C 源码项目走 skip 分支, 需种子文件
         (tmp_path / "src").mkdir(parents=True, exist_ok=True)
         (tmp_path / "src" / "main.c").write_text("int main(void){return 0;}\n")
+        # AUD-ASPICE-001 F-01: 无 CMakeLists.txt 时 gate 记 skipped，不进入真实流程
+        (tmp_path / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.10)\nproject(demo C)\n")
         session = _make_session(tmp_path, name="cg-gatefail")
         phases = self._phase_dicts()
         phases["gate"] = {"success": False, "error": "line rate 50 < 70"}
@@ -497,6 +509,9 @@ class TestCoverageGateStep:
         from yuleosh.pipeline.step_handlers import c_coverage_gate as ccg
         (tmp_path / "src").mkdir(parents=True, exist_ok=True)
         (tmp_path / "src" / "main.c").write_text("int main(void){return 0;}\n")
+        # AUD-ASPICE-001 F-01: 无 CMakeLists.txt 时 gate 记 skipped，不进入真实流程
+        (tmp_path / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.10)\nproject(demo C)\n")
         session = _make_session(tmp_path, name="cg-exc")
         with mock.patch.object(ccg, "_phase_build_coverage",
                                side_effect=RuntimeError("boom")), \
@@ -895,13 +910,14 @@ class TestCoverageGateConfig:
         assert ccg._get_fail_under(str(tmp_path)) == 80
 
     def test_get_fail_under_default(self, tmp_path):
+        """无配置时按 ASIL 默认策略（QM 行覆盖率 80%，AUD-ASPICE-001 NC-06）。"""
         from yuleosh.pipeline.step_handlers import c_coverage_gate as ccg
-        assert ccg._get_fail_under(str(tmp_path)) == 70
+        assert ccg._get_fail_under(str(tmp_path)) == 80
 
     def test_get_fail_under_bad_yaml(self, tmp_path):
         from yuleosh.pipeline.step_handlers import c_coverage_gate as ccg
         (tmp_path / ".yuleosh.yaml").write_text("coverage: [unclosed\n")
-        assert ccg._get_fail_under(str(tmp_path)) == 70
+        assert ccg._get_fail_under(str(tmp_path)) == 80
 
     def test_write_results(self, tmp_path):
         from yuleosh.pipeline.step_handlers import c_coverage_gate as ccg

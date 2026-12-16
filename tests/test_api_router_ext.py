@@ -41,9 +41,14 @@ class TestRouter:
             # Per-project aggregate counters (2026-09-05, stage-4):
             # powers ActiveProjectsCard numbers.
             "projects-stats",
+            # Workspace（workspace 级项目/记忆看板，2026-11+）
+            "workspaces",
         }
         all_resources = set(ROUTES.keys()) | set(_LAZY_HANDLERS.keys())
-        assert all_resources == expected
+        # 子集断言：可选模块（desktop / workspaces 等）在导入时会自行注册
+        # 额外路由，精确相等会随「哪些模块先被导入」而抖动。
+        missing = expected - all_resources
+        assert not missing, f"missing API resources: {sorted(missing)}"
 
     def test_not_api_route(self):
         """Non-/api/v1 route returns 404."""

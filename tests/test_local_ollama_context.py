@@ -5,19 +5,10 @@ knowledge injection）常超 4096 → 400 exceed_context_size_error。同时本�
 不在 PRICING_TABLE 时预算检查判失败、统一入口会把调用降级到云端备用 provider。
 两处修复后，本地端点请求须自带 num_ctx，且本地 tag 须过预算检查、不误回退。
 """
-import importlib
-
 import pytest
 
 from yuleosh.llm.providers.base import LLMConfig, PRICING_TABLE
 from yuleosh.llm.providers.deepseek import DeepSeekProvider
-
-
-def _reload_base():
-    """PRICING_TABLE / _DEFAULT_LLM_CONTEXT_WINDOW 在 import 时读 env，需干净重载。"""
-    import yuleosh.llm.providers.base as base
-
-    return importlib.reload(base)
 
 
 def test_local_endpoint_detection():
@@ -30,18 +21,14 @@ def test_local_endpoint_detection():
 
 
 def test_context_window_default_32768(monkeypatch):
+    # 默认值在 LLMConfig 实例化时读取 env（无需 reload 模块）
     monkeypatch.delenv("YULEOSH_LLM_CONTEXT_WINDOW", raising=False)
-    base = _reload_base()
-    assert base.LLMConfig().context_window == 32768
-    # 恢复模块（避免影响其它测试）
-    _reload_base()
+    assert LLMConfig().context_window == 32768
 
 
 def test_context_window_env_override(monkeypatch):
     monkeypatch.setenv("YULEOSH_LLM_CONTEXT_WINDOW", "65536")
-    base = _reload_base()
-    assert base.LLMConfig().context_window == 65536
-    _reload_base()
+    assert LLMConfig().context_window == 65536
 
 
 def test_local_model_pricing_registered_no_fallback():

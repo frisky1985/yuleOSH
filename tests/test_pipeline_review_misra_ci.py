@@ -367,7 +367,12 @@ class TestCheckReportStaleness:
         session_dir = tmp_path / ".yuleosh" / "sessions" / "test-session"
         session_dir.mkdir(parents=True, exist_ok=True)
         session.session_dir = session_dir
-        with patch.dict("os.environ", {"OSH_HOME": str(tmp_path)}, clear=True):
+        # 2026-08-20 起 stale 报告会触发自动重扫；cppcheck 可用的环境下重扫成功
+        # 会把报告刷新成「新鲜」，本类验证的是重扫失败时的 fail-safe 语义
+        # （warning/failed），因此显式模拟重扫失败。
+        with patch.dict("os.environ", {"OSH_HOME": str(tmp_path)}, clear=True), \
+             patch("yuleosh.ci.stages.review_misra.run_misra_check",
+                   return_value=False):
             step_review_misra_ci(session)
         return json.loads((session_dir / "misra-review.json").read_text())
 

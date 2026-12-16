@@ -70,6 +70,17 @@ class DSAPCEAutomationDeskAdapter:
     def __init__(self, namespace: str = _AUTODESK_NS):
         self._namespace = namespace
 
+    def _serialize(self, root: ET.Element) -> str:
+        """序列化 XML，并在调用时重新绑定默认命名空间前缀。
+
+        ``ET.register_namespace`` 是**进程级全局**状态：第三方库会改写空前缀
+        （weasyprint.pdf.metadata 模块导入时注册 ``('', '')``），使本适配器的
+        标签退化为 ``ns0:`` —— 表现为「单独跑通过、全量乱序跑失败」。序列化前
+        重新注册可让输出与导入顺序无关。
+        """
+        ET.register_namespace("", self._namespace)
+        return _XML_DECLARATION + ET.tostring(root, encoding="unicode")
+
     # ── Public API ────────────────────────────────────────
 
     def convert(self, test_cases: List[TestCase], output_dir: str) -> str:
@@ -220,7 +231,7 @@ class DSAPCEAutomationDeskAdapter:
             test_set.append(step_xml)
 
         _indent(root)
-        return _XML_DECLARATION + ET.tostring(root, encoding="unicode")
+        return self._serialize(root)
 
     def generate_test_step(self, test_case: TestCase) -> ET.Element:
         """生成单个 AutomationDesk TestStep XML 元素。
@@ -419,7 +430,7 @@ class DSAPCEAutomationDeskAdapter:
             )
 
         _indent(root)
-        return _XML_DECLARATION + ET.tostring(root, encoding="unicode")
+        return self._serialize(root)
 
     def generate_model_ref(self, model_name: str) -> str:
         """生成 Simulink Model 引用配置 XML。
@@ -484,7 +495,7 @@ class DSAPCEAutomationDeskAdapter:
         ).text = "Auto"
 
         _indent(root)
-        return _XML_DECLARATION + ET.tostring(root, encoding="unicode")
+        return self._serialize(root)
 
     # ── Internal helpers ──────────────────────────────────
 
@@ -552,7 +563,7 @@ class DSAPCEAutomationDeskAdapter:
             )
 
         _indent(root)
-        return _XML_DECLARATION + ET.tostring(root, encoding="unicode")
+        return self._serialize(root)
 
     def _generate_parameter_config(
         self, parameters: List[Dict[str, Any]]
@@ -580,7 +591,7 @@ class DSAPCEAutomationDeskAdapter:
             )
 
         _indent(root)
-        return _XML_DECLARATION + ET.tostring(root, encoding="unicode")
+        return self._serialize(root)
 
     @staticmethod
     def _collect_parameters(test_cases: List[TestCase]) -> List[Dict[str, Any]]:
