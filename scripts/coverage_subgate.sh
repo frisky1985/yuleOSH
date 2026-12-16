@@ -22,14 +22,15 @@ run_subgate \
   "tests/test_sandbox_security_deep.py tests/test_plugins.py tests/test_plugins_smoke.py" \
   85
 
-run_subgate \
-  "src/yuleosh/sil/adapter.py" \
-  "tests/test_sil_adapter_deep.py tests/test_sil.py" \
-  80
+# 原 "src/yuleosh/sil/adapter.py (>= 80%)" 一项已删除：pyproject 的
+# [tool.coverage.run].omit 明确排除 "src/yuleosh/sil/*"（依赖真实 SIL Kit
+# 运行时，CI 无法覆盖，见 P1-3b），该子门禁在 coverage 里恒为
+# "No data to report." 并被 --fail-under 判失败 —— 即整条子门禁从未可能通过。
+# 若将来补上硬件 mock，再按 omit 调整恢复。
 
 run_subgate \
   "src/yuleosh/llm/client.py" \
-  "tests/test_llm_client.py" \
+  "tests/test_llm_*.py" \
   70
 
 if [ $fail -eq 1 ]; then
