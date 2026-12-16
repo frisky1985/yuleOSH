@@ -65,17 +65,28 @@ _ORIG_OS_CLOSE = os.close
 
 
 def _install_std_fd_close_guard() -> None:
-    """拒绝关闭 0/1/2，并把调用栈记到临时日志。
+    """拒绝关闭「真正的」0/1/2，并把调用栈记到临时日志。
 
-    CI 两次在 pytest 退出时死于 ``sys.stdout.flush(): [Errno 9] Bad file
-    descriptor``（整轮汇总丢失、job 判红）。恢复（dup2）能救「已经关掉」的
+    CI 三次死于 ``OSError: [Errno 9] Bad file descriptor``（terminalwriter /
+    sys.stdout.flush，整轮汇总丢失、job 判红）。恢复（dup2）能救「已经关掉」的
     情况，但若关闭发生在某次 logreport flush 之前仍会崩；最稳的是不让它被关。
+    只拦「仍指向启动时那份文件」的 fd：某个库用 open() 抢到空闲 fd 1 后再关闭
+    自己打开的文件是合法的，不能误伤（见 safe_run._open_log_file）。
     """
     if getattr(os.close, "_yuleosh_std_fd_guard", False):
         return
 
+    def _same_file(fd: int, backup: int) -> bool:
+        try:
+            a = os.fstat(fd)
+            b = os.fstat(backup)
+        except OSError:
+            return False
+        return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+
     def _close(fd, _orig=_ORIG_OS_CLOSE):
-        if fd in (0, 1, 2):
+        backup = _STD_FD_BACKUP.get(fd)
+        if fd in (0, 1, 2) and backup is not None and _same_file(fd, backup):
             try:
                 log_path = Path(tempfile.gettempdir()) / "yuleosh-pytest-std-fd.log"
                 with log_path.open("a", encoding="utf-8") as fh:
@@ -458,36 +469,43 @@ def _isolate_auth_module_state():
     yield
 
 
+_ENV_BASELINE: dict | None = None
+
+
 @pytest.fixture(autouse=True)
 def _isolate_process_state():
-    """每个测试后恢复进程级状态（env / cwd），防止跨测试泄漏。
+    """每个测试前后恢复进程级状态（env / cwd），防止跨测试泄漏。
 
-    背景（2026-11-08 全量随机序）:
+    背景:
     - 部分用例直接 ``os.environ["OSH_HOME"] = ...``，异常路径或提前返回时
       未恢复 → 后续 test_api.py 把 docs/spec.md 解析到 /tmp（11 errors），
       Store 单例指向残留临时库。
+    - 后台线程（api/pipeline.py 的 orchestrator job）会在测试结束后才写
+      ``OSH_HOME``，因此**用例开始前也要纠正一次**，否则泄漏恰好落进下一个
+      用例（实测让 run_c_test_suite / test_api 随机红）。
     - 少数用例 ``os.chdir`` 后未恢复 → 相对路径解析错位。
-    这里统一快照/恢复，不改变单个测试内部行为。
+
+    这里以「收集期结束后的进程环境」为基线做全量快照/恢复，不改变单个测试
+    内部行为（用例内 monkeypatch / 直接赋值仍然照常生效）。
     """
-    keys = (
-        "OSH_HOME",
-        "OSH_SESSIONS_DIR",
-        "YULEOSH_DB",
-        "YULEOSH_AUTH_DISABLED",
-        "YULEOSH_API_KEY",
-        "YULEOSH_RATE_LIMIT",
-        "YULEOSH_JWT_SECRET",
-    )
-    saved_env = {k: os.environ.get(k) for k in keys}
+    global _ENV_BASELINE
+    if _ENV_BASELINE is None:
+        _ENV_BASELINE = dict(os.environ)
+    baseline = _ENV_BASELINE
+
+    def _restore_env() -> None:
+        for k in set(os.environ) - set(baseline):
+            os.environ.pop(k, None)
+        for k, v in baseline.items():
+            if os.environ.get(k) != v:
+                os.environ[k] = v
+
+    _restore_env()  # 先纠正上一个用例 / 后台线程留下的泄漏
     saved_cwd = os.getcwd()
     try:
         yield
     finally:
-        for k, v in saved_env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
+        _restore_env()
         try:
             os.chdir(saved_cwd)
         except OSError:  # 目录在测试中被删除时忽略

@@ -31,6 +31,31 @@ import tempfile
 from pathlib import Path
 
 
+def _open_log_file(log_path: Path):
+    """Open the child's stdout sink on a **non-standard** file descriptor.
+
+    ``open()`` returns the lowest free fd.  If fd 1/2 happens to be free — e.g.
+    some earlier code (in-process worker, a test, a crashed subprocess wrapper)
+    closed stdout/stderr — the log file *becomes* fd 1, and closing it at the end
+    of the ``with`` block kills the process' stdout.  pytest then dies with
+    ``OSError: [Errno 9] Bad file descriptor`` while flushing its terminal
+    writer, which is exactly the intermittent CI failure we saw.  Force the fd to
+    be >= 3 so this helper can never own (and later close) stdout/stderr.
+    """
+    try:
+        import fcntl
+
+        fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        if fd < 3:
+            high = fcntl.fcntl(fd, fcntl.F_DUPFD, 3)
+            os.close(fd)
+            fd = high
+        return os.fdopen(fd, "w", encoding="utf-8")
+    except (ImportError, OSError):
+        # Windows / exotic platforms: 0/1/2 通常始终占用，直接退化为普通 open。
+        return open(log_path, "w", encoding="utf-8")
+
+
 def _normalize_env(env):
     """Return a str-keyed env dict safe for ``subprocess.Popen``.
 
@@ -173,7 +198,7 @@ def safe_subprocess_run(
     # a temp file to avoid the captured-pipe deadlock.
     kwargs.pop("stdout", None)
     kwargs.pop("stderr", None)
-    with open(log_path, "w") as lf:
+    with _open_log_file(log_path) as lf:
         proc = subprocess.Popen(
             popen_cmd,
             cwd=cwd,

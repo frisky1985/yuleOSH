@@ -226,6 +226,16 @@ class TestPipeline:
         assert status == 202
         assert resp["job_id"]
         _wait_for_artifact(d, pid, "code/src/application/HeadlightSwc.c")
+        # 产物是逐个落盘的：首个文件出现不代表整棵树写完（实测 CI 上
+        # code/src/bsw/mcal/Adc.c 可能晚于 HeadlightSwc.c），逐个等齐再断言。
+        for late in (
+            "code/src/rte/Rte.c",
+            "code/src/bsw/ecu_abstraction/IoHwAb.c",
+            "code/src/bsw/mcal/Adc.c",
+            "tests/test_headlight_swc.c",
+            "design/sdd.md",
+        ):
+            _wait_for_artifact(d, pid, late)
 
         # Artifact tree should preserve the AUTOSAR Classic layer directories.
         tree_resp, _ = d.handle_desktop("GET", f"projects/{pid}/artifacts", None, {})
