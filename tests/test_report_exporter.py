@@ -3,6 +3,7 @@
 # @tests src/yuleosh/report/
 
 import json
+import os
 import tempfile
 from pathlib import Path
 import pytest
@@ -59,8 +60,14 @@ def test_load_ci_results_returns_most_recent(tmp_path):
     """GIVEN multiple results for same layer WHEN loading THEN returns most recent."""
     ci_dir = tmp_path / ".osh" / "ci"
     ci_dir.mkdir(parents=True)
-    (ci_dir / "layer1-old.json").write_text(json.dumps({"ver": "old"}))
-    (ci_dir / "layer1-new.json").write_text(json.dumps({"ver": "new"}))
+    old = ci_dir / "layer1-old.json"
+    old.write_text(json.dumps({"ver": "old"}))
+    new = ci_dir / "layer1-new.json"
+    new.write_text(json.dumps({"ver": "new"}))
+    # 文件名不含序号，只能靠 mtime 表达「更新」；粗粒度文件系统上两次写入可能
+    # 同 mtime，故显式设置时间戳。
+    os.utime(old, (1_700_000_000, 1_700_000_000))
+    os.utime(new, (1_700_000_100, 1_700_000_100))
     result = _load_ci_results(str(tmp_path), 1)
     assert result is not None
     assert result["ver"] == "new"

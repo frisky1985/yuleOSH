@@ -50,6 +50,9 @@ class TestFindLatestCiResult:
         older.write_text(json.dumps({"timestamp": "2025-01-01", "stages": []}))
         newer = ci_dir / "layer1-002.json"
         newer.write_text(json.dumps({"timestamp": "2025-06-01", "stages": []}))
+        # 粗粒度文件系统上两次写入可能共享 mtime，显式拉开时间戳。
+        os.utime(older, (1_700_000_000, 1_700_000_000))
+        os.utime(newer, (1_700_000_100, 1_700_000_100))
         result = _find_latest_ci_result(tmp_path)
         assert result is not None
         assert result["timestamp"] == "2025-06-01"

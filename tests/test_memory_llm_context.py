@@ -155,7 +155,7 @@ def test_assemble_memory_context_env_disabled(seeded_store, monkeypatch):
 
 
 def test_assemble_memory_context_retrieval_error_nonfatal(
-    seeded_store, monkeypatch
+    seeded_store, monkeypatch, tmp_path
 ):
     monkeypatch.setenv("YULEOSH_MEMORY_DB", seeded_store._db_path)
 
@@ -164,8 +164,12 @@ def test_assemble_memory_context_retrieval_error_nonfatal(
 
     monkeypatch.setattr(seeded_store, "recall", boom)
     # Store object is replaced by helper's fresh MemoryStore; simulate by
-    # pointing the env at a broken db path instead.
-    monkeypatch.setenv("YULEOSH_MEMORY_DB", "/nonexistent/dir/db.sqlite")
+    # pointing the env at a broken db path instead. 用「父路径是文件」制造确定
+    # 的 OSError —— 直接写 /nonexistent/... 会真的把该目录建出来，污染后续
+    # 以 /nonexistent 断言「路径不存在」的用例（root 身份下权限也拦不住）。
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a dir")
+    monkeypatch.setenv("YULEOSH_MEMORY_DB", str(blocker / "db.sqlite"))
     assert assemble_memory_context("hub gRPC") == ""
 
 

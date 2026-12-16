@@ -1202,7 +1202,10 @@ class TestCCoverageGateStep:
         from yuleosh.pipeline.session import PipelineStepError
         from yuleosh.pipeline.step_handlers import c_coverage_gate as mod
         session = self._session(tmp_path, monkeypatch)
+        # AUD-ASPICE-001 F-01: 有源码但无 CMakeLists.txt 时走 skipped 分支，
+        # 需同时显式声明「有构建定义」才会进入真实构建流程。
         with mock.patch.object(mod, "_has_c_sources", return_value=True), \
+             mock.patch.object(mod, "_has_build_definition", return_value=True), \
              mock.patch.object(mod, "_phase_build_coverage",
                                return_value={"success": False}), \
              pytest.raises(PipelineStepError):
@@ -1213,6 +1216,7 @@ class TestCCoverageGateStep:
         from yuleosh.pipeline.step_handlers import c_coverage_gate as mod
         session = self._session(tmp_path, monkeypatch)
         with mock.patch.object(mod, "_has_c_sources", return_value=True), \
+             mock.patch.object(mod, "_has_build_definition", return_value=True), \
              mock.patch.object(mod, "_phase_build_coverage",
                                return_value=self._ok_phase()), \
              mock.patch.object(mod, "_phase_run_tests",
@@ -1226,6 +1230,7 @@ class TestCCoverageGateStep:
         from yuleosh.pipeline.step_handlers import c_coverage_gate as mod
         session = self._session(tmp_path, monkeypatch)
         with mock.patch.object(mod, "_has_c_sources", return_value=True), \
+             mock.patch.object(mod, "_has_build_definition", return_value=True), \
              mock.patch.object(mod, "_phase_build_coverage",
                                return_value=self._ok_phase()), \
              mock.patch.object(mod, "_phase_run_tests",
@@ -1244,6 +1249,7 @@ class TestCCoverageGateStep:
         from yuleosh.pipeline.step_handlers import c_coverage_gate as mod
         session = self._session(tmp_path, monkeypatch)
         with mock.patch.object(mod, "_has_c_sources", return_value=True), \
+             mock.patch.object(mod, "_has_build_definition", return_value=True), \
              mock.patch.object(mod, "_phase_build_coverage",
                                return_value=self._ok_phase()), \
              mock.patch.object(mod, "_phase_run_tests",
@@ -1261,14 +1267,16 @@ class TestCCoverageGateStep:
         from yuleosh.pipeline.step_handlers import c_coverage_gate as mod
         session = self._session(tmp_path, monkeypatch)
         with mock.patch.object(mod, "_has_c_sources", return_value=True), \
+             mock.patch.object(mod, "_has_build_definition", return_value=True), \
              mock.patch.object(mod, "_phase_build_coverage",
                                side_effect=RuntimeError("boom")), \
              pytest.raises(PipelineStepError):
             mod.coverage_gate_step(session)
 
     def test_get_fail_under_default(self, tmp_path):
+        """无配置时按 ASIL 默认策略（QM 行覆盖率 80%，AUD-ASPICE-001 NC-06）。"""
         from yuleosh.pipeline.step_handlers.c_coverage_gate import _get_fail_under
-        assert _get_fail_under(str(tmp_path)) == 70
+        assert _get_fail_under(str(tmp_path)) == 80
 
     def test_get_fail_under_top_level(self, tmp_path):
         from yuleosh.pipeline.step_handlers.c_coverage_gate import _get_fail_under
@@ -1287,7 +1295,7 @@ class TestCCoverageGateStep:
         from yuleosh.pipeline.step_handlers.c_coverage_gate import _get_fail_under
         cfg = tmp_path / ".yuleosh.yaml"
         cfg.write_text(": : : not yaml")
-        assert _get_fail_under(str(tmp_path)) == 70
+        assert _get_fail_under(str(tmp_path)) == 80
 
     def test_write_results(self, tmp_path, monkeypatch):
         from yuleosh.pipeline.step_handlers.c_coverage_gate import _write_results

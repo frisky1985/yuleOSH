@@ -139,7 +139,7 @@ class TestGeneratedArtifactsLeak:
     def test_tracked_artifact_failed(self, git_repo):
         (git_repo / "htmlcov").mkdir()
         (git_repo / "htmlcov" / "index.html").write_text("<html></html>", encoding="utf-8")
-        _git(git_repo, "add", "htmlcov/index.html")
+        _git(git_repo, "add", "-f", "htmlcov/index.html")
         _git(git_repo, "commit", "-q", "-m", "chore: add coverage report")
         result = check_generated_artifacts_leak(git_repo)
         assert result["status"] == "failed"
@@ -148,7 +148,7 @@ class TestGeneratedArtifactsLeak:
     def test_pycache_leak_detected(self, git_repo):
         (git_repo / "__pycache__").mkdir()
         (git_repo / "__pycache__" / "x.pyc").write_bytes(b"\x00")
-        _git(git_repo, "add", "__pycache__/x.pyc")
+        _git(git_repo, "add", "-f", "__pycache__/x.pyc")
         _git(git_repo, "commit", "-q", "-m", "chore: pyc")
         result = check_generated_artifacts_leak(git_repo)
         assert result["status"] == "failed"

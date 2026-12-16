@@ -314,7 +314,8 @@ class TestKnowledgeInjectionSources:
             return_value="mem-facts",
         ) as amc:
             out = _assemble_memory("prompt", PipelineKnowledgeConfig())
-            amc.assert_called_once_with(query="prompt", max_chars=1500)
+            amc.assert_called_once_with(query="prompt", max_chars=1500,
+                                        bank_ids=None)
             assert out == f"{MEMORY_HEADER}\n\nmem-facts"
 
     def test_assemble_memory_empty_and_failure(self):

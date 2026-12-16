@@ -176,7 +176,10 @@ def test_assemble_truncates_to_max_chars(monkeypatch, tmp_path):
 
 def test_assemble_nonfatal_on_memory_failure(monkeypatch, tmp_path):
     """T4: memory 检索抛错 → 其余段照常，不抛异常。"""
-    monkeypatch.setenv("YULEOSH_MEMORY_DB", "/nonexistent/dir/db.sqlite")
+    # 父路径是文件 → 确定的 OSError；不写 /nonexistent（会真建目录污染其它用例）
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a dir")
+    monkeypatch.setenv("YULEOSH_MEMORY_DB", str(blocker / "db.sqlite"))
     cfg = PipelineKnowledgeConfig(
         inject_memory=True,
         inject_rag=False,

@@ -152,8 +152,15 @@ def _clean_env(monkeypatch):
         "OPENAI_API_KEY",
         "LLM_API_KEY",
         "LLM_MODEL",
+        "LLM_BASE_URL",
     ):
         monkeypatch.delenv(var, raising=False)
+    # 同进程内其它测试可能往 Store 保险库写入 OpenAI 兼容端点配置；单测若
+    # 读到它会把 openai 当作「可用 provider」而绕过 mock 兜底（乱序随机红）。
+    monkeypatch.setattr(
+        "yuleosh.secret_vault.resolve_openai_compat",
+        lambda *a, **k: {},
+    )
 
 
 def base_config(**overrides) -> LLMConfig:

@@ -75,7 +75,10 @@ class TestStepReviewArch:
 
                 with open(result) as f:
                     report = json.load(f)
-                assert report["status"] == "passed"
+                # AUD-ASPICE-001 NC-05: 无架构产物 = 证据缺口，不能判 passed。
+                assert report["status"] == "failed"
+                assert report["passed"] is False
+                assert report["evidence_gaps"]
                 assert report["finding_count"] == 0
                 # No architecture artifact → llm_review should be "(No architecture artifact to review)"
                 assert "No architecture artifact" in report["llm_review"]

@@ -31,6 +31,36 @@ import tempfile
 from pathlib import Path
 
 
+def _open_log_file(prefix: str = "yuleosh-run-", suffix: str = ".log", dir=None):
+    """Atomically create the child's stdout sink on a **non-standard** fd.
+
+    Two problems with the old ``open(tempfile.mktemp(...), "w")``:
+
+    1. ``mktemp`` is a TOCTOU API — concurrent callers (the desktop API runs
+       pipeline jobs in background threads) can collide on the same name and
+       truncate/delete each other's log, which showed up as an empty
+       ``RunResult.stdout`` (ctest "0 tests" flake in CI).
+    2. ``open()`` returns the lowest free fd.  If fd 1/2 happens to be free, the
+       log file *becomes* fd 1 and closing it kills the process' stdout → pytest
+       dies with ``OSError: [Errno 9] Bad file descriptor``.
+
+    ``mkstemp`` fixes (1) atomically; ``F_DUPFD`` fixes (2) by forcing fd >= 3.
+    Returns ``(file_object, path)``.
+    """
+    fd, name = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=dir)
+    if fd < 3:
+        try:
+            import fcntl
+
+            high = fcntl.fcntl(fd, fcntl.F_DUPFD, 3)
+        except (ImportError, OSError):
+            high = fd
+        if high != fd:
+            os.close(fd)
+            fd = high
+    return os.fdopen(fd, "w", encoding="utf-8"), Path(name)
+
+
 def _normalize_env(env):
     """Return a str-keyed env dict safe for ``subprocess.Popen``.
 
@@ -64,11 +94,12 @@ def run_captured(
     ``stdout``/``stderr`` (combined stream text). ``returncode`` is ``None``
     when the command timed out; ``stdout``/``stderr`` are the combined text.
     """
-    log_path = Path(
-        tempfile.mktemp(prefix=f"yuleosh-{label}-", suffix=".log", dir=log_dir)
+    if log_dir is not None:
+        Path(log_dir).mkdir(parents=True, exist_ok=True)
+    log_file, log_path = _open_log_file(
+        prefix=f"yuleosh-{label}-", suffix=".log", dir=log_dir,
     )
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(log_path, "w") as lf:
+    with log_file as lf:
         proc = subprocess.Popen(
             list(cmd),
             cwd=cwd,
@@ -161,9 +192,6 @@ def safe_subprocess_run(
     Returns a :class:`RunResult` with ``returncode`` / ``stdout`` / ``stderr``
     (both streams combined into ``stdout`` and ``stderr`` for safety).
     """
-    log_path = Path(
-        tempfile.mktemp(prefix="yuleosh-run-", suffix=".log")
-    )
     popen_cmd = cmd if shell else list(cmd)
     feed = (
         input.encode(encoding or "utf-8", errors=errors or "replace")
@@ -173,7 +201,8 @@ def safe_subprocess_run(
     # a temp file to avoid the captured-pipe deadlock.
     kwargs.pop("stdout", None)
     kwargs.pop("stderr", None)
-    with open(log_path, "w") as lf:
+    log_file, log_path = _open_log_file()
+    with log_file as lf:
         proc = subprocess.Popen(
             popen_cmd,
             cwd=cwd,

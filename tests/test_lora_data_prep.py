@@ -305,10 +305,10 @@ boolean Gpio_ReadPin(uint8 pin_id) {
 class TestErrorHandling:
     """T6: 错误处理。"""
 
-    def test_nonexistent_project(self):
+    def test_nonexistent_project(self, tmp_path):
         """GIVEN 不存在的项目目录 WHEN prepare_training_data THEN 报告错误。"""
-        output = Path("/tmp/test.jsonl")
-        report = prepare_training_data(Path("/nonexistent"), output)
+        output = tmp_path / "test.jsonl"
+        report = prepare_training_data(tmp_path / "missing_project", output)
         assert len(report.errors) > 0
         assert "not found" in report.errors[0].lower()
 
