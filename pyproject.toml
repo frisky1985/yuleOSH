@@ -82,7 +82,7 @@ source = ["yuleosh"]
 branch = true
 omit = [
     "src/yuleosh/templates/*",       # Jinja2 模板文件，非逻辑代码
-    "src/yuleosh/sil/*",             # 依赖真实串口硬件，无法在 CI mock；见 P1-3b
+    "src/yuleosh/sil/*",             # 历史 omit；恢复子门禁前需移出并实测覆盖率，见 P1-3b/3d
 ]
 
 [tool.coverage.report]

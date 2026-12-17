@@ -197,13 +197,15 @@
 **P1-3b · `sil/adapter.py` — 补 adapter 专项测** ✅
 - 动作: 新建 `tests/test_sil_adapter_deep.py` — 29 项测试覆盖: connect/shutdown 状态、convert_testcases 边界 (signals缺省/timeout int→float)、run_simulation 中间状态转换、parse_results 边界 (空bytes/字节长度/multi-bracket)、generate_report 边界 (>5 warnings 截断/TIMED_OUT/时间取整/crashed/errors)。
 - 验证: 29/29 PASS。
+- 复核 (2026-12-16): adapter 当前实现为 stub/mock，专项测试可在 CI 运行；原“依赖真实串口硬件、无法 mock”不是准确的 omit 理由。`src/yuleosh/sil/*` 仍保留在 pyproject coverage omit，故这些专项测试尚未转化为可见覆盖率。
 
 **P1-3c · `plugins/sandbox.py` — 安全强制路径测** ✅
 - 动作: 新建 `tests/test_sandbox_security_deep.py` — 39 项测试覆盖: 读沙箱外文件被拒、写 extra_read_dirs 被拒 (读写隔离)、symlink 逃逸被拒、`..` 逃逸被拒、extra_read_dirs (constructor + manifest) 白名单、safe_import 白名单正向/黑名单反向 (os/subprocess)、SAFE_BUILTINS 排除危险 builtins (eval/exec/compile)、block_subprocess 验证。
 - 验证: 39/39 PASS；sandbox.py 已从 pyproject.toml omit 移除。
 
 **P1-3d · 关键路径子门禁** ✅
-- 动作: ci.yml 加 "Coverage sub-gates (P1-3d)" 步骤调用 `scripts/coverage_subgate.sh`（Python 3.12 only）；subgate 脚本新增 llm/client.py ≥70% 子门禁。三路径子门禁: sandbox ≥85% / sil_adapter ≥80% / llm_client ≥70%。
+- 动作: ci.yml 加 "Coverage sub-gates (P1-3d)" 步骤调用 `scripts/coverage_subgate.sh`（Python 3.12 only）。当前生效两条子门禁: sandbox ≥85% / llm_client ≥70%（llm 测试范围为 `tests/test_llm_*.py`）。
+- 复核 (2026-12-16): 原 sil_adapter ≥80% 子门禁已停用——pyproject omit 排除 `src/yuleosh/sil/*`，`coverage report --include` 因此无数据并被 `--fail-under` 判失败。恢复前提是移出 omit、用 adapter 专项测试实测覆盖率后再设阈值；并非等待硬件 mock。
 - 验证: CI 报各路径覆盖率；低于子门禁则 block。
 
 ### P2-1 · 部署单一来源

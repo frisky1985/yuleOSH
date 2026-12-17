@@ -118,23 +118,6 @@ class TestRunCTestSuite:
         proj = _make_cmake_project(tmp_path)
         _configure(proj)
         result = run_c_test_suite(proj)
-        if result["passed"] != 1:
-            # CI 上偶发（本地 100+ 次不复现）：把 ctest 真实输出/注册信息打出来，
-            # 供失败时的 Captured stdout 定位（pytest 只在失败时展示）。
-            build = proj / "build"
-            print("runner=", result["runner"], "rc=", result["returncode"],
-                  "status=", result["status"], "failed=", result["failed"])
-            print("ctest output:", repr(result["output"]))
-            print("build entries:", sorted(p.name for p in build.iterdir()))
-            ctest_file = build / "CTestTestfile.cmake"
-            if ctest_file.exists():
-                print("CTestTestfile:", ctest_file.read_text()[:1500])
-            listing = subprocess.run(
-                ["ctest", "-N"], cwd=build, capture_output=True, text=True,
-            )
-            print("ctest -N rc=", listing.returncode)
-            print("ctest -N stdout:", listing.stdout[:1500])
-            print("ctest -N stderr:", listing.stderr[:800])
         assert result["runner"] == "ctest"
         assert result["status"] == "passed"
         assert result["failed"] == 0
