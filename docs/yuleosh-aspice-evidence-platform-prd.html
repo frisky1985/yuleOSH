@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>yuleOSH ASPICE 证据与评审协作平台 PRD</title>
+  <style>
+    :root {
+      --ink: #17202a;
+      --muted: #657180;
+      --line: #dfe4ea;
+      --paper: #ffffff;
+      --canvas: #f4f6f8;
+      --navy: #17324d;
+      --blue: #2563a9;
+      --blue-soft: #eaf2fb;
+      --green: #167053;
+      --green-soft: #e8f5ef;
+      --amber: #9a5b08;
+      --amber-soft: #fff4df;
+      --red: #a43b3b;
+      --red-soft: #fff0f0;
+      --violet: #6d4ba1;
+      --violet-soft: #f2edfa;
+      --shadow: 0 12px 35px rgba(23, 50, 77, .08);
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--canvas);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 15px;
+      line-height: 1.75;
+    }
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .hero {
+      color: #fff;
+      background: linear-gradient(120deg, #112b44 0%, #1e496d 68%, #2563a9 100%);
+      padding: 48px max(28px, calc((100vw - 1240px) / 2));
+    }
+    .eyebrow { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; opacity: .72; }
+    h1 { margin: 8px 0 12px; font-size: clamp(28px, 4vw, 44px); line-height: 1.2; letter-spacing: -.02em; }
+    .hero p { max-width: 850px; margin: 0; color: #dbe8f4; font-size: 17px; }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+    .meta span { border: 1px solid rgba(255,255,255,.25); border-radius: 999px; padding: 4px 12px; font-size: 12px; color: #edf5fb; }
+    .layout { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; padding: 32px 24px 64px; }
+    aside { align-self: start; position: sticky; top: 20px; }
+    nav { padding: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); }
+    nav a { display: block; padding: 7px 8px; color: #435163; border-radius: 7px; font-size: 13px; }
+    nav a:hover { background: var(--blue-soft); color: var(--blue); text-decoration: none; }
+    main { min-width: 0; }
+    section { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 30px; margin-bottom: 22px; box-shadow: 0 2px 5px rgba(23,50,77,.025); scroll-margin-top: 20px; }
+    h2 { margin: 0 0 18px; font-size: 24px; line-height: 1.35; color: var(--navy); }
+    h3 { margin: 28px 0 10px; font-size: 18px; color: var(--navy); }
+    h4 { margin: 20px 0 8px; font-size: 15px; color: var(--navy); }
+    p { margin: 8px 0 12px; }
+    ul, ol { padding-left: 22px; }
+    li { margin: 4px 0; }
+    .lead { font-size: 17px; color: #35465a; }
+    .decision { border-left: 4px solid var(--blue); background: var(--blue-soft); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+    .decision strong { color: var(--navy); }
+    .warning { border-left: 4px solid var(--amber); background: var(--amber-soft); padding: 14px 18px; border-radius: 0 8px 8px 0; }
+    .danger { border-left: 4px solid var(--red); background: var(--red-soft); padding: 14px 18px; border-radius: 0 8px 8px 0; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .card { border: 1px solid var(--line); border-radius: 10px; padding: 16px; background: #fff; }
+    .card h3, .card h4 { margin-top: 0; }
+    .card p:last-child { margin-bottom: 0; }
+    .kicker { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+    table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13px; }
+    th { text-align: left; color: #384a5e; background: #f1f4f7; font-weight: 650; }
+    th, td { border: 1px solid var(--line); padding: 10px 11px; vertical-align: top; }
+    tbody tr:nth-child(even) { background: #fafbfc; }
+    code { font-family: "SFMono-Regular", Consolas, monospace; font-size: .91em; background: #eef1f4; padding: 2px 5px; border-radius: 4px; }
+    .req { border-top: 1px solid var(--line); padding-top: 22px; margin-top: 28px; }
+    .req:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+    .req-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+    .req-title h3 { margin: 0; }
+    .req-id { color: var(--blue); font-family: monospace; font-size: 13px; font-weight: 700; }
+    .badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 650; white-space: nowrap; }
+    .p0 { background: var(--blue-soft); color: var(--blue); }
+    .p1 { background: var(--violet-soft); color: var(--violet); }
+    .ok { background: var(--green-soft); color: var(--green); }
+    .warn { background: var(--amber-soft); color: var(--amber); }
+    .bad { background: var(--red-soft); color: var(--red); }
+    .neutral { background: #edf0f3; color: #586474; }
+    .flow { display: flex; align-items: stretch; gap: 8px; overflow-x: auto; padding: 12px 0 18px; }
+    .flow .node { min-width: 120px; flex: 1; border: 1px solid #cbd8e5; background: #f5f9fd; border-radius: 9px; padding: 12px 10px; text-align: center; font-size: 12px; }
+    .flow .node strong { display: block; color: var(--navy); font-size: 13px; }
+    .flow .arrow { align-self: center; color: #8aa0b5; }
+    .state-line { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 12px 0; }
+    .state { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-family: monospace; font-size: 11px; background: #fafbfc; }
+    .small { font-size: 12px; color: var(--muted); }
+    .tbd { color: var(--amber); font-weight: 650; }
+    .demo { border: 1px solid #cdd9e5; border-radius: 12px; overflow: hidden; margin: 18px 0; box-shadow: var(--shadow); }
+    .demo-bar { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 11px 14px; background: var(--navy); color: #fff; font-size: 12px; }
+    .demo-body { background: #f6f8fa; padding: 16px; }
+    .demo-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    button { font: inherit; }
+    .tab, .btn { border: 1px solid #cdd5dd; background: #fff; color: #36485c; border-radius: 7px; padding: 7px 11px; cursor: pointer; font-size: 12px; }
+    .tab:hover, .btn:hover { border-color: var(--blue); color: var(--blue); }
+    .tab.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+    .btn.primary { background: var(--blue); color: #fff; border-color: var(--blue); }
+    .btn.danger-btn { color: var(--red); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .workbench { display: grid; grid-template-columns: minmax(250px, .9fr) minmax(300px, 1.2fr); min-height: 330px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: #fff; }
+    .queue { border-right: 1px solid var(--line); }
+    .queue-item { width: 100%; display: block; text-align: left; border: 0; border-bottom: 1px solid #edf0f3; background: #fff; padding: 13px; cursor: pointer; }
+    .queue-item:hover, .queue-item.selected { background: var(--blue-soft); }
+    .queue-item strong { display: block; font-size: 13px; color: var(--navy); }
+    .queue-item .sub { display: block; color: var(--muted); font-size: 11px; margin: 3px 0 7px; }
+    .detail { padding: 18px; }
+    .detail h4 { margin: 0 0 4px; font-size: 17px; }
+    .evidence { background: #f6f8fa; border: 1px solid var(--line); border-radius: 7px; padding: 10px; margin: 12px 0; font-size: 12px; }
+    .demo-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .notice { min-height: 24px; margin-top: 10px; font-size: 12px; color: var(--blue); }
+    .trace { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .chain button { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 9px 11px; margin: 6px 0; cursor: pointer; font-size: 12px; }
+    .chain button:hover { border-color: var(--blue); }
+    .impact { border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 14px; }
+    .impact ul { font-size: 12px; margin: 8px 0; }
+    dialog { border: 0; border-radius: 12px; padding: 0; width: min(500px, calc(100vw - 32px)); box-shadow: 0 20px 80px rgba(0,0,0,.25); }
+    dialog::backdrop { background: rgba(17,43,68,.45); }
+    .dialog-body { padding: 22px; }
+    .dialog-body h3 { margin-top: 0; }
+    .dialog-body label { display: block; font-size: 12px; margin: 12px 0 5px; }
+    .dialog-body textarea { width: 100%; min-height: 80px; border: 1px solid var(--line); border-radius: 7px; padding: 8px; font: inherit; }
+    .check { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; margin: 14px 0; }
+    .check input { margin-top: 5px; }
+    footer { color: var(--muted); text-align: center; font-size: 12px; padding: 8px 20px 36px; }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; padding: 20px 14px 40px; }
+      aside { position: static; }
+      nav { display: flex; overflow-x: auto; gap: 4px; }
+      nav a { white-space: nowrap; }
+      .grid-3, .grid-2, .trace { grid-template-columns: 1fr; }
+      .workbench { grid-template-columns: 1fr; }
+      .queue { border-right: 0; border-bottom: 1px solid var(--line); max-height: 260px; overflow: auto; }
+      section { padding: 22px 18px; }
+      .hero { padding: 36px 22px; }
+    }
+    @media print {
+      body { background: #fff; }
+      .hero { color: #000; background: #fff; padding: 20px 0; }
+      .hero p, .meta span { color: #333; }
+      .meta span { border-color: #bbb; }
+      aside, .demo-actions, .demo-tabs, dialog { display: none !important; }
+      .layout { display: block; max-width: none; padding: 0; }
+      section { box-shadow: none; border: 0; border-bottom: 1px solid #ccc; border-radius: 0; break-inside: avoid; }
+      .demo { box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="eyebrow">Product Requirements Document · PRD</div>
+    <h1>yuleOSH ASPICE 证据与评审协作平台</h1>
+    <p>让 agents 生产可审核的工作产品草稿，让工程工具提供原始事实，让评审人员完成批准；把“需求 → 开发 → 测试”转化为可追溯、可管理、可快速评审的证据链。</p>
+    <div class="meta">
+      <span>文档版本 0.1</span><span>状态：评审草稿</span><span>日期：2026-12-19</span><span>产品负责人：[TBD]</span><span>目标 ASPICE 能力等级：[TBD]</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside>
+      <nav aria-label="文档目录">
+        <a href="#background">01 背景与目标</a>
+        <a href="#contract">02 产品契约</a>
+        <a href="#scope">03 范围与边界</a>
+        <a href="#model">04 角色、对象与状态</a>
+        <a href="#journey">05 核心流程</a>
+        <a href="#requirements">06 功能需求</a>
+        <a href="#workbench-demo">07 评审工作台原型</a>
+        <a href="#trace-demo">08 追溯与变更原型</a>
+        <a href="#shared-rules">09 共享规则与异常</a>
+        <a href="#open">10 开放决策</a>
+      </nav>
+    </aside>
+
+    <main>
+      <section id="background">
+        <div class="kicker">01 · BACKGROUND & GOALS</div>
+        <h2>背景与目标</h2>
+        <p class="lead">yuleOSH 已具备流水线编排、工作产品生成、知识关联、工具调用和证据打包基础，但“材料已生成”与“材料可接受外部评审”之间仍缺少受控的版本、批准、追溯和变更管理。</p>
+        <div class="grid-3">
+          <div class="card"><h3>材料难审</h3><p>评审人员需要在文档、代码、流水线报告与测试日志之间反复跳转，难以确认某个结论对应的精确版本和原始证据。</p></div>
+          <div class="card"><h3>变更难控</h3><p>需求或代码变化后，哪些设计、测试与历史批准失效，缺少统一、可解释的影响清单。</p></div>
+          <div class="card"><h3>状态易混</h3><p>AI 生成、机器校验、人工批准若共用“通过”状态，会把草稿或工具结果误读为合规结论。</p></div>
+        </div>
+        <div class="decision"><strong>产品决策：</strong>平台只负责工作产品生产、证据组织、双向追溯、变更影响分析和评审协作。AI 不做合规裁判，不自动批准，不自动放行。</div>
+        <h3>目标</h3>
+        <ul>
+          <li>工程人员能把需求、设计、代码与测试组织成一套版本明确的待评审材料。</li>
+          <li>评审人员能从异常清单进入具体对象，查看差异、原始证据与历史意见，并批准或退回。</li>
+          <li>质量负责人能冻结包含精确版本的基线，并在变更后识别所有受影响材料。</li>
+          <li>外部审核方能以只读方式检查证据链，而不必理解 agents 的内部执行过程。</li>
+        </ul>
+      </section>
+
+      <section id="contract">
+        <div class="kicker">02 · PRODUCT CONTRACT</div>
+        <h2>产品契约</h2>
+        <table>
+          <tbody>
+            <tr><th>主要用户</th><td>工程材料编辑者、指定评审员、质量负责人、只读审核方。</td></tr>
+            <tr><th>核心任务</th><td>把一条需求及其下游设计、代码、测试组织成可评审、可批准、可冻结的证据链。</td></tr>
+            <tr><th>触发条件</th><td>创建新需求/工作产品，导入已有工程材料，或已批准对象发生变更。</td></tr>
+            <tr><th>完成条件</th><td>目标范围形成基线；所有必需工作产品均为已批准版本；不存在未处理的阻断缺口或过期证据；评审记录与原始证据可读取。</td></tr>
+            <tr><th>共享对象</th><td>带稳定 ID、revision、来源、状态和追溯关系的工作产品及其证据。</td></tr>
+            <tr><th>信任边界</th><td>AI 只产生草稿和摘要；工具结果只证明其执行范围；批准由被授权的人完成；平台不输出 ASPICE 能力等级认证。</td></tr>
+            <tr><th>失败恢复</th><td>材料可退回为新 revision；工具失败可重试并保留历史执行；变更造成过期时可按影响清单补充材料并重新评审。</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="scope">
+        <div class="kicker">03 · SCOPE</div>
+        <h2>范围与边界</h2>
+        <h3>P0：最小完整评审旅程</h3>
+        <p>P0 以一条真实需求的端到端垂直切片为边界，覆盖材料创建、追溯、真实执行证据、评审、基线、变更和导出。</p>
+        <table>
+          <thead><tr><th>范围</th><th>P0 内容</th><th>完成证据</th></tr></thead>
+          <tbody>
+            <tr><td>SWE.1 软件需求</td><td>需求草稿、验收准则、来源与批准</td><td>需求工作产品及评审记录</td></tr>
+            <tr><td>SWE.2 软件架构</td><td>组件、接口、需求分配与架构评审</td><td>架构工作产品及需求分配关系</td></tr>
+            <tr><td>SWE.3 详细设计与实现</td><td>设计/代码版本、代码评审、静态分析证据</td><td>commit 级材料与原始工具报告</td></tr>
+            <tr><td>SWE.4–SWE.6 验证</td><td>单元、集成、软件合格性测试的用例与执行记录</td><td>需求—用例—执行结果链</td></tr>
+            <tr><td>SUP.8 配置管理</td><td>revision、基线、不可变快照</td><td>基线清单与精确版本</td></tr>
+            <tr><td>SUP.9/SUP.10 问题与变更</td><td>缺陷闭环、影响分析、重新评审</td><td>缺陷记录与变更影响清单</td></tr>
+            <tr><td>评审协作</td><td>异常队列、差异查看、批准/退回、只读审核包</td><td>可导出的评审快照</td></tr>
+          </tbody>
+        </table>
+        <h3>P1：在 P0 稳定后的相关支持</h3>
+        <ul>
+          <li>组织级流程模板复用与跨项目基线比较。</li>
+          <li>外部身份/电子签署系统对接。</li>
+          <li>评审任务批量分派；不包括批量盲签批准。</li>
+          <li>工具置信度评估材料的管理与关联。</li>
+        </ul>
+        <h3>明确边界</h3>
+        <div class="danger"><strong>平台不做：</strong>AI 自动批准、AI 自动放行、将跳过/未执行解释为通过、将 SIL 桩模拟标为真实执行、根据材料齐全度自动宣称 ASPICE CL1/CL2/CL3、替代评估师或生产方签署。</div>
+      </section>
+
+      <section id="model">
+        <div class="kicker">04 · PRODUCT MODEL</div>
+        <h2>角色、对象与状态</h2>
+        <h3>角色与权限</h3>
+        <table>
+          <thead><tr><th>角色</th><th>可执行</th><th>不可执行</th></tr></thead>
+          <tbody>
+            <tr><td>AI agent</td><td>创建/更新 DRAFT；生成摘要；建议追溯链接；提示缺口</td><td>批准、建立基线、关闭缺陷、把机器结果改为通过</td></tr>
+            <tr><td>材料编辑者</td><td>编辑 DRAFT；导入证据；提交评审；根据退回意见创建新 revision</td><td>编辑已批准/已基线版本；批准需独立评审的本人作品</td></tr>
+            <tr><td>机器校验器</td><td>执行结构检查、工具结果导入与链接校验</td><td>作出人工评审结论或修改原始证据</td></tr>
+            <tr><td>评审员</td><td>在指定范围内批准/退回；记录意见；确认影响项处理结果</td><td>超越分配范围；修改被审对象内容</td></tr>
+            <tr><td>质量负责人</td><td>配置工作产品要求、分派评审、创建基线、管理偏差规则</td><td>删除历史批准或改写原始执行记录</td></tr>
+            <tr><td>只读审核方</td><td>查看被授权基线、证据与历史；导出快照</td><td>编辑、批准、退回、创建基线</td></tr>
+          </tbody>
+        </table>
+
+        <h3>核心对象</h3>
+        <table>
+          <thead><tr><th>对象</th><th>必备字段</th><th>关键关系</th></tr></thead>
+          <tbody>
+            <tr><td>Requirement</td><td>稳定 ID、revision、标题、来源、验收准则、作者、状态</td><td>derived_from、allocated_to、verified_by</td></tr>
+            <tr><td>DesignItem</td><td>ID、revision、组件/接口、内容、作者、状态</td><td>implements/allocates、reviewed_by</td></tr>
+            <tr><td>CodeChange</td><td>commit、文件范围、责任组件、评审状态</td><td>implements、analyzed_by</td></tr>
+            <tr><td>TestCase</td><td>ID、revision、层级、前置条件、步骤、预期结果</td><td>verifies、executed_as</td></tr>
+            <tr><td>TestRun</td><td>run ID、用例版本、commit、环境、命令、工具版本、时间、原始证据 hash</td><td>executes、produces_result</td></tr>
+            <tr><td>Review</td><td>对象及 revision、评审人、范围、意见、结论、时间</td><td>approves/rejects</td></tr>
+            <tr><td>Defect</td><td>来源、严重度、影响对象、修复版本、关闭依据、状态</td><td>affects、resolved_by</td></tr>
+            <tr><td>Baseline</td><td>基线 ID、创建人、时间、对象及精确版本清单、状态</td><td>contains、supersedes</td></tr>
+          </tbody>
+        </table>
+
+        <h3>工作产品状态机</h3>
+        <div class="state-line" aria-label="工作产品状态流">
+          <span class="state">DRAFT</span>→<span class="state">MACHINE_CHECKED</span>→<span class="state">READY_FOR_REVIEW</span>→<span class="state">APPROVED</span>→<span class="state">BASELINED</span>→<span class="state">SUPERSEDED</span>
+        </div>
+        <div class="state-line">
+          <span class="state">READY_FOR_REVIEW</span>→<span class="state">REJECTED</span>→<span class="state">新 revision: DRAFT</span>
+          <span class="state">APPROVED</span>→<span class="state">STALE（上游变更）</span>
+          <span class="state">BASELINED revision</span>保持历史快照不变
+        </div>
+        <ul>
+          <li><code>source</code> 独立记录为 AI、HUMAN 或 IMPORTED；AI 不是状态。</li>
+          <li>DRAFT 可保存不完整内容，但存在必填缺口时不能进入 MACHINE_CHECKED。</li>
+          <li>提交评审后，被审 revision 只读；任何修改都创建新 revision 并撤回当前评审。</li>
+          <li>APPROVED 只能由有效 Review 产生；MACHINE_CHECKED 不得自动流转为 APPROVED。</li>
+          <li>BASELINED 与原始执行证据不可覆盖，只能通过新 revision 或新基线替代。上游变更不会改写历史基线；最新工作区另建 DRAFT，受影响的未基线批准与证据标记为 STALE。</li>
+        </ul>
+      </section>
+
+      <section id="journey">
+        <div class="kicker">05 · CORE JOURNEY</div>
+        <h2>核心流程</h2>
+        <div class="flow">
+          <div class="node"><strong>1. 创建材料</strong>AI/人工生成 DRAFT</div><div class="arrow">→</div>
+          <div class="node"><strong>2. 建立追溯</strong>需求—设计—代码—用例</div><div class="arrow">→</div>
+          <div class="node"><strong>3. 机器校验</strong>结构检查与真实执行</div><div class="arrow">→</div>
+          <div class="node"><strong>4. 提交评审</strong>固定 revision 与范围</div><div class="arrow">→</div>
+          <div class="node"><strong>5. 批准/退回</strong>人签署结论与意见</div><div class="arrow">→</div>
+          <div class="node"><strong>6. 建立基线</strong>冻结精确版本清单</div>
+        </div>
+        <div class="flow">
+          <div class="node"><strong>7. 发生变更</strong>新 revision 或新 commit</div><div class="arrow">→</div>
+          <div class="node"><strong>8. 影响分析</strong>下游 STALE 与待办</div><div class="arrow">→</div>
+          <div class="node"><strong>9. 补充与重审</strong>重跑测试、更新材料</div><div class="arrow">→</div>
+          <div class="node"><strong>10. 新基线/导出</strong>保留完整历史</div>
+        </div>
+        <p>完成基线不代表通过外部 ASPICE 评估，只代表目标范围内的材料满足本平台定义的完整性与批准规则。</p>
+      </section>
+
+      <section id="requirements">
+        <div class="kicker">06 · FUNCTIONAL REQUIREMENTS</div>
+        <h2>功能需求</h2>
+
+        <article class="req" id="fr01">
+          <div class="req-title"><span class="req-id">FR-01</span><h3>工作产品创建与 AI 草稿</h3><span class="badge p0">P0</span></div>
+          <p><strong>目的：</strong>让工程人员快速获得结构完整的草稿，同时保留来源和人工修订责任。</p>
+          <ul>
+            <li><strong>触发：</strong>材料编辑者新建工作产品、导入已有材料，或要求 agent 根据选定来源生成草稿。</li>
+            <li><strong>处理：</strong>系统分配稳定 ID 和 revision 1，记录类型、来源、作者/操作者与时间。AI 生成时必须保存所用来源范围；不能隐去 AI 来源。</li>
+            <li><strong>内容规则：</strong>需求至少包含陈述、来源和可判定验收准则；测试用例至少包含层级、前置条件、步骤和预期结果。缺失项可保存为 DRAFT，但必须显式列出。</li>
+            <li><strong>结果：</strong>保存为 DRAFT；完整且机器检查通过后进入 MACHINE_CHECKED。</li>
+            <li><strong>异常：</strong>ID 冲突时禁止保存；agent 来源为空、生成中断或输出不完整时保留失败记录，不将残缺内容标记为机器检查通过。</li>
+          </ul>
+        </article>
+
+        <article class="req" id="fr02">
+          <div class="req-title"><span class="req-id">FR-02</span><h3>双向追溯与链接完整性</h3><span class="badge p0">P0</span></div>
+          <p><strong>目的：</strong>让评审人员从任一对象向前或向后检查完整证据链。</p>
+          <ul>
+            <li><strong>链接类型：</strong><code>derived_from</code>（需求来源）、<code>allocated_to</code>（需求到设计）、<code>implemented_by</code>（设计到代码）、<code>verified_by</code>（需求/设计到测试）、<code>executed_as</code>（用例到执行）、<code>affects</code>（缺陷到对象）。</li>
+            <li><strong>建立方式：</strong>编辑者手工确认，或接受 agent 建议；AI 建议未经确认前显示为“候选链接”，不参与完整性通过判定。</li>
+            <li><strong>校验：</strong>保存链接时校验两端对象类型、存在性与精确 revision；删除、替代或变更任一端时重新校验。</li>
+            <li><strong>视图：</strong>同时提供正向“该需求由什么实现/验证”和反向“该代码/测试为何存在”；孤立对象进入缺口队列。</li>
+            <li><strong>异常：</strong>禁止需求 ID 复用、循环派生、指向不存在版本。允许有理由的例外，但必须形成显式评审记录。</li>
+          </ul>
+        </article>
+
+        <article class="req" id="fr03">
+          <div class="req-title"><span class="req-id">FR-03</span><h3>机器校验与原始证据</h3><span class="badge p0">P0</span></div>
+          <p><strong>目的：</strong>把“工具确实执行的事实”与“AI 对事实的解释”分开保存。</p>
+          <ul>
+            <li><strong>结构校验：</strong>检查必填字段、占位内容、链接完整性和评审前置条件；输出逐项检查结果，而非只给总分。</li>
+            <li><strong>执行导入：</strong>每次 TestRun/静态分析保存对象版本、代码 commit、执行命令、环境标识、工具名称与版本、开始/结束时间和原始文件 hash。</li>
+            <li><strong>结果语义：</strong>仅工具真实执行且结果满足判据时为 PASSED；工具报告失败为 FAILED；条件排除为 SKIPPED；无执行为 NOT_EXECUTED；输入变化后为 STALE。</li>
+            <li><strong>摘要：</strong>agent 可生成结果摘要，但摘要必须链接原始输出，不得修改计数、结论或工具状态。</li>
+            <li><strong>异常：</strong>工具缺失、超时、报告不可解析或原始文件缺失均记为执行异常，不得归为 PASSED；重试生成新 run，保留旧 run。</li>
+          </ul>
+        </article>
+
+        <article class="req" id="fr04">
+          <div class="req-title"><span class="req-id">FR-04</span><h3>提交评审、批准与退回</h3><span class="badge p0">P0</span></div>
+          <p><strong>目的：</strong>形成范围明确、责任明确、不可混淆的评审记录。</p>
+          <ul>
+            <li><strong>触发：</strong>材料编辑者选择已通过机器检查且无阻断缺口的一个或多个对象，指定评审范围与评审员。</li>
+            <li><strong>提交：</strong>系统固定对象 revision、关联证据版本和检查快照，状态变为 READY_FOR_REVIEW。此后修改会创建新 revision 并撤回本次评审。</li>
+            <li><strong>批准：</strong>评审员确认已查看范围、差异和原始证据后批准；系统记录身份、时间、对象 revision、范围与意见。</li>
+            <li><strong>退回：</strong>必须填写具体问题；状态为 REJECTED，编辑者据此创建新 revision，历史意见持续可见。</li>
+            <li><strong>独立性：</strong>流程模板可要求独立评审；启用时作者、AI 草稿操作者及同角色代理均不能批准该作品。</li>
+            <li><strong>异常：</strong>评审期间证据过期或工具重跑改变结果时，系统阻断批准并要求刷新评审范围；无权限、范围不一致或重复提交均被拒绝。</li>
+          </ul>
+        </article>
+
+        <article class="req" id="fr05">
+          <div class="req-title"><span class="req-id">FR-05</span><h3>基线与版本冻结</h3><span class="badge p0">P0</span></div>
+          <p><strong>目的：</strong>让生产方与审核方确定“本次评审的精确材料集合”。</p>
+          <ul>
+            <li><strong>触发：</strong>质量负责人选择目标范围和必需工作产品，发起基线检查。</li>
+            <li><strong>检查：</strong>所有必需对象必须为 APPROVED；不得存在阻断缺口、未处理失败、过期证据或未关闭的必需评审。</li>
+            <li><strong>结果：</strong>创建 Baseline 及不可变清单，记录每个对象的 ID、revision、证据 hash 和批准记录；所含对象变为 BASELINED。</li>
+            <li><strong>修改：</strong>基线不可编辑。后续修改通过新 revision 和新基线完成，新基线可 supersede 旧基线，但不得删除历史。</li>
+            <li><strong>异常：</strong>检查失败时列出具体阻断项，不允许跳过检查强行建基线；取消操作不改变对象状态。</li>
+          </ul>
+        </article>
+
+        <article class="req" id="fr06">
+          <div class="req-title"><span class="req-id">FR-06</span><h3>变更影响分析与重新评审</h3><span class="badge p0">P0</span></div>
+          <p><strong>目的：</strong>让变更后需要更新、重跑和重审的范围可解释、可分派。</p>
+          <ul>
+            <li><strong>触发：</strong>已批准/已基线对象创建新 revision，代码 commit 改变，或上游链接发生替换。</li>
+            <li><strong>计算：</strong>沿确认过的追溯关系计算直接与传递影响，逐项显示影响路径和原因；受影响的当前批准/证据标记为 STALE，历史基线及其清单保持不变。</li>
+            <li><strong>任务：</strong>生成材料更新、测试重跑和重新评审任务，保留责任人与完成状态。</li>
+            <li><strong>排除：</strong>评审员可判定某项不受影响，但必须记录理由；该判定本身进入审计历史。</li>
+            <li><strong>恢复：</strong>所有必需影响项完成更新和重审后，才允许进入新基线检查。误操作通过新 revision 恢复，不改写历史。</li>
+          </ul>
+        </article>
+
+        <article class="req" id="fr07">
+          <div class="req-title"><span class="req-id">FR-07</span><h3>异常优先的评审工作台</h3><span class="badge p0">P0</span></div>
+          <p><strong>目的：</strong>让评审人员先处理阻断项，而非顺序阅读全部材料。</p>
+          <ul>
+            <li><strong>默认队列：</strong>待我评审、追溯断链、证据过期、执行失败/未执行、AI 草稿未复核、缺陷未闭环。</li>
+            <li><strong>详情：</strong>显示对象及 revision、来源、状态、上下游链接、与上一批准版本的差异、机器检查和原始证据入口。</li>
+            <li><strong>操作：</strong>在权限与前置条件满足时批准或退回；不满足时说明阻断原因，不提供绕过按钮。</li>
+            <li><strong>防误审：</strong>批准前展示确认范围；P0 不提供批量批准。退回必须填写意见。</li>
+            <li><strong>空态：</strong>无异常时显示“当前范围无待处理异常”，同时保留浏览全部材料的入口。</li>
+          </ul>
+        </article>
+
+        <article class="req" id="fr08">
+          <div class="req-title"><span class="req-id">FR-08</span><h3>缺陷与退回闭环</h3><span class="badge p0">P0</span></div>
+          <p><strong>目的：</strong>确保失败和评审意见不会只停留在流水线状态中。</p>
+          <ul>
+            <li><strong>创建：</strong>执行失败可生成 Defect 候选；编辑者确认影响对象、严重度与责任人后正式建立。</li>
+            <li><strong>处理：</strong>缺陷链接到受影响对象、失败 run、修复 commit 和补充材料；状态至少包含 OPEN、IN_PROGRESS、RESOLVED、CLOSED。</li>
+            <li><strong>关闭：</strong>需要修复版本上的有效通过证据，以及规定角色的确认；仅修改状态或上传文字说明不能关闭。</li>
+            <li><strong>重开：</strong>同一问题再次失败时重新打开或创建关联缺陷，历史关闭依据保持可查。</li>
+            <li><strong>偏差：</strong>偏差不将 FAILED 改写为 PASSED。P0 仅记录偏差及其批准链接；允许哪些偏差进入基线由质量规则[TBD]决定。</li>
+          </ul>
+        </article>
+
+        <article class="req" id="fr09">
+          <div class="req-title"><span class="req-id">FR-09</span><h3>ASPICE 视图与只读审核包</h3><span class="badge p0">P0</span></div>
+          <p><strong>目的：</strong>让审核方按过程域检查材料，而不是理解 agents 的执行步骤。</p>
+          <ul>
+            <li><strong>过程域视图：</strong>按 SWE.1–SWE.6、SUP.8–SUP.10 展示所需工作产品、追溯覆盖、评审状态和缺口；状态使用“材料齐备/待审核/存在缺口/证据过期”。</li>
+            <li><strong>非评级：</strong>视图不得输出或暗示组织能力等级，不把材料数量或链接覆盖率换算成 ASPICE 评级。</li>
+            <li><strong>导出：</strong>质量负责人、授权编辑者或只读审核方在各自权限范围内选择基线/评审范围，导出人类可读材料、机器可读索引、原始证据、评审历史和清单 hash。</li>
+            <li><strong>权限：</strong>只读审核方只能查看被授权范围；导出记录操作者、时间、范围与快照标识。</li>
+            <li><strong>异常：</strong>证据缺失或 hash 校验失败时导出被阻断并列出项目；导出快照不会自动批准其中内容。</li>
+          </ul>
+        </article>
+      </section>
+
+      <section id="workbench-demo">
+        <div class="kicker">07 · EMBEDDED DEMO · FR-04 / FR-07</div>
+        <h2>评审工作台原型</h2>
+        <p>示例仅演示信息结构和状态约束，数据均为虚构，不代表真实项目的合规结论。</p>
+        <div class="demo">
+          <div class="demo-bar"><strong>评审工作台 / 样例项目 A</strong><span>示例数据 · 非真实证据</span></div>
+          <div class="demo-body">
+            <div class="demo-tabs" id="queue-tabs">
+              <button class="tab active" data-filter="all">全部异常 4</button>
+              <button class="tab" data-filter="review">待我评审</button>
+              <button class="tab" data-filter="trace">追溯断链</button>
+              <button class="tab" data-filter="stale">证据过期</button>
+              <button class="tab" data-filter="failed">失败/未闭环</button>
+            </div>
+            <div class="workbench">
+              <div class="queue" id="queue"></div>
+              <div class="detail" id="detail"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="trace-demo">
+        <div class="kicker">08 · EMBEDDED DEMO · FR-02 / FR-06</div>
+        <h2>追溯与变更影响原型</h2>
+        <p>点击对象查看其关系；模拟需求新 revision 后，下游批准与证据必须显示过期，并生成处理任务。</p>
+        <div class="demo">
+          <div class="demo-bar"><strong>REQ-017 证据链</strong><span>示例数据 · 非真实证据</span></div>
+          <div class="demo-body">
+            <div class="trace">
+              <div class="chain" id="chain"></div>
+              <div class="impact">
+                <div id="trace-detail"></div>
+                <div class="demo-actions">
+                  <button class="btn primary" id="simulate-change">模拟发布需求 rev.5</button>
+                  <button class="btn" id="reset-change">撤销示例变更</button>
+                </div>
+                <div class="notice" id="impact-list">当前基线：BL-2026-014；链内材料均为示例批准状态。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="shared-rules">
+        <div class="kicker">09 · SHARED RULES & EXCEPTIONS</div>
+        <h2>共享规则与异常</h2>
+        <h3>统一结果与缺口等级</h3>
+        <table>
+          <thead><tr><th>等级</th><th>含义</th><th>对提交/基线的影响</th></tr></thead>
+          <tbody>
+            <tr><td><span class="badge bad">阻断</span></td><td>必需对象缺失、追溯断裂、执行失败、证据过期、必需评审未批准</td><td>禁止提交相关批准或建立基线</td></tr>
+            <tr><td><span class="badge warn">待处理</span></td><td>AI 草稿未复核、候选链接未确认、非必需材料未完成</td><td>允许继续编辑；是否阻断由工作产品规则决定</td></tr>
+            <tr><td><span class="badge neutral">信息</span></td><td>格式建议、非阻断优化项</td><td>不影响状态流转</td></tr>
+          </tbody>
+        </table>
+        <h3>审计与保留</h3>
+        <ul>
+          <li>创建、编辑、提交、批准、退回、基线、导出、影响排除和权限变化均保留操作者、时间、对象版本与前后状态。</li>
+          <li>原始证据只追加、不覆盖；派生摘要和文档可新建版本，但必须保留来源链接。</li>
+          <li>删除仅适用于未提交的 DRAFT，且保留删除审计；已提交、已批准、已基线对象只能撤回、替代或 supersede。</li>
+          <li>保留期限、归档位置与法律签署要求为 <span class="tbd">[TBD]</span>，未确定前不得承诺固定年限。</li>
+        </ul>
+        <h3>失败、取消与重试</h3>
+        <ul>
+          <li>工具超时/不可用：执行记录标记异常，可重试；每次重试产生新 run。</li>
+          <li>评审提交冲突：以最新 revision 为准，旧评审撤回并通知相关评审员。</li>
+          <li>基线检查失败：不创建半成品基线，显示全部阻断项。</li>
+          <li>导出失败：不生成“成功”标识；修复缺失证据后可基于同一范围重试。</li>
+          <li>AI 服务失败：不影响已有材料和原始证据；用户可转为人工编辑。</li>
+        </ul>
+        <h3>可见性与通知</h3>
+        <p>提交评审、退回、证据过期、缺陷重开和基线完成时通知相关责任人；通知只提供任务入口，不包含“自动批准”操作。跨项目数据默认隔离，只读审核方需按项目与基线授权。</p>
+      </section>
+
+      <section id="open">
+        <div class="kicker">10 · OPEN DECISIONS</div>
+        <h2>开放决策</h2>
+        <table>
+          <thead><tr><th>决策</th><th>当前处理</th><th>为何重要</th></tr></thead>
+          <tbody>
+            <tr><td>目标 ASPICE 能力等级与评估范围</td><td><span class="tbd">[TBD]</span>；P0 仅定义材料与评审能力，不定义评级结果</td><td>决定是否还需组织级过程资产、裁剪规则与更多 SUP/MAN 工作产品</td></tr>
+            <tr><td>哪些对象必须独立评审</td><td><span class="tbd">[Assumption, TBD]</span>；由流程模板按对象类型配置</td><td>影响角色分派和作者回避规则</td></tr>
+            <tr><td>签署身份与生产方批准形式</td><td><span class="tbd">[TBD]</span>；P0 记录已认证用户身份、时间与范围</td><td>决定是否需要外部电子签署或更严格身份证明</td></tr>
+            <tr><td>允许带偏差建立基线的条件</td><td><span class="tbd">[TBD]</span>；默认阻断</td><td>影响失败、缺陷和偏差能否进入交付基线</td></tr>
+            <tr><td>证据保留与归档要求</td><td><span class="tbd">[TBD]</span></td><td>影响审核方可访问期限和历史基线管理</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+
+  <footer>yuleOSH · ASPICE 证据与评审协作平台 PRD · 本文定义产品行为，不构成 ASPICE 认证或法律合规结论。</footer>
+
+  <dialog id="approve-dialog">
+    <div class="dialog-body">
+      <h3>确认批准当前版本</h3>
+      <p id="approve-scope" class="small"></p>
+      <label class="check"><input type="checkbox" id="evidence-check">我已查看本 revision 的差异、追溯关系与原始证据，并确认本次批准范围。</label>
+      <div class="demo-actions">
+        <button class="btn primary" id="confirm-approve" disabled>确认批准</button>
+        <button class="btn" id="cancel-approve">取消</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="reject-dialog">
+    <div class="dialog-body">
+      <h3>退回并记录意见</h3>
+      <p class="small">退回不会删除当前版本；编辑者将基于意见创建新 revision。</p>
+      <label for="reject-reason">具体问题（必填）</label>
+      <textarea id="reject-reason" placeholder="例如：验收准则缺少可量化边界，无法据此设计测试。"></textarea>
+      <div class="demo-actions">
+        <button class="btn danger-btn" id="confirm-reject">确认退回</button>
+        <button class="btn" id="cancel-reject">取消</button>
+      </div>
+      <div class="notice" id="reject-notice"></div>
+    </div>
+  </dialog>
+
+  <script>
+    const items = [
+      { id: 'REQ-017', rev: 'rev.4', title: '制动灯激活需求', type: 'review', status: 'READY_FOR_REVIEW', badge: 'warn', label: '待我评审', source: 'AI + 人工修订', detail: '验收准则已补充；关联 2 个设计项、4 个测试用例。', evidence: '需求差异 · 追溯关系 · 机器检查快照', approvable: true },
+      { id: 'TC-017-03', rev: 'rev.2', title: '低电压边界测试', type: 'trace', status: 'NOT_EXECUTED', badge: 'bad', label: '追溯断链', source: 'HUMAN', detail: '用例尚未链接到有效执行记录，且预期结果引用的需求已更新。', evidence: '用例内容 · 缺失的 TestRun · 上游需求 rev.4', approvable: false },
+      { id: 'ARCH-IF-09', rev: 'rev.7', title: '制动灯控制接口', type: 'stale', status: 'STALE', badge: 'warn', label: '证据过期', source: 'HUMAN', detail: 'REQ-017 从 rev.3 升至 rev.4，当前架构批准仍基于旧需求。', evidence: '影响路径：REQ-017 → ARCH-IF-09 · 历史批准记录', approvable: false },
+      { id: 'RUN-UT-882', rev: 'run 882', title: '单元测试执行', type: 'failed', status: 'FAILED', badge: 'bad', label: '失败/未闭环', source: 'EXTERNAL_TOOL', detail: '工具真实执行；2 个用例失败，关联缺陷 DEF-091 尚未关闭。', evidence: '原始日志 · 执行命令 · commit 7af4ff4 · 工具版本', approvable: false }
+    ];
+    let selectedId = 'REQ-017';
+    let currentFilter = 'all';
+    const queue = document.getElementById('queue');
+    const detail = document.getElementById('detail');
+
+    function renderQueue() {
+      const visible = items.filter(x => currentFilter === 'all' || x.type === currentFilter);
+      queue.innerHTML = visible.length ? visible.map(x => `
+        <button class="queue-item ${x.id === selectedId ? 'selected' : ''}" data-id="${x.id}">
+          <strong>${x.id} · ${x.title}</strong>
+          <span class="sub">${x.rev} · ${x.source}</span>
+          <span class="badge ${x.badge}">${x.label}</span>
+        </button>`).join('') : '<div style="padding:22px" class="small">当前筛选范围无待处理异常。</div>';
+      queue.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => {
+        selectedId = btn.dataset.id;
+        renderQueue();
+        renderDetail();
+      }));
+    }
+
+    function renderDetail() {
+      const item = items.find(x => x.id === selectedId);
+      if (!item) { detail.innerHTML = '<p class="small">请选择一个对象。</p>'; return; }
+      const canApprove = item.approvable && item.status === 'READY_FOR_REVIEW';
+      detail.innerHTML = `
+        <span class="badge ${item.badge}">${item.status}</span>
+        <h4>${item.id} · ${item.title}</h4>
+        <div class="small">${item.rev} · 来源 ${item.source}</div>
+        <p>${item.detail}</p>
+        <div class="evidence"><strong>证据入口</strong><br>${item.evidence}</div>
+        <div class="demo-actions">
+          <button class="btn primary" id="approve-btn" ${canApprove ? '' : 'disabled'}>批准当前版本</button>
+          <button class="btn danger-btn" id="reject-btn" ${item.status === 'REJECTED' ? 'disabled' : ''}>退回并填写意见</button>
+        </div>
+        <div class="notice">${canApprove ? '满足演示批准前置条件。' : item.status === 'APPROVED' ? '该示例版本已批准，评审记录已保存。' : '存在阻断项，不能批准。'}</div>`;
+      const approveBtn = document.getElementById('approve-btn');
+      if (approveBtn && canApprove) approveBtn.addEventListener('click', openApprove);
+      document.getElementById('reject-btn').addEventListener('click', () => {
+        document.getElementById('reject-reason').value = '';
+        document.getElementById('reject-notice').textContent = '';
+        document.getElementById('reject-dialog').showModal();
+      });
+    }
+
+    function openApprove() {
+      const item = items.find(x => x.id === selectedId);
+      document.getElementById('approve-scope').textContent = `${item.id} ${item.rev}；范围包含当前工作产品、已确认追溯关系和列出的证据快照。`;
+      document.getElementById('evidence-check').checked = false;
+      document.getElementById('confirm-approve').disabled = true;
+      document.getElementById('approve-dialog').showModal();
+    }
+
+    document.querySelectorAll('#queue-tabs .tab').forEach(tab => tab.addEventListener('click', () => {
+      document.querySelectorAll('#queue-tabs .tab').forEach(x => x.classList.remove('active'));
+      tab.classList.add('active');
+      currentFilter = tab.dataset.filter;
+      const visible = items.filter(x => currentFilter === 'all' || x.type === currentFilter);
+      if (!visible.some(x => x.id === selectedId)) selectedId = visible.length ? visible[0].id : null;
+      renderQueue();
+      renderDetail();
+    }));
+    document.getElementById('evidence-check').addEventListener('change', e => {
+      document.getElementById('confirm-approve').disabled = !e.target.checked;
+    });
+    document.getElementById('cancel-approve').addEventListener('click', () => document.getElementById('approve-dialog').close());
+    document.getElementById('cancel-reject').addEventListener('click', () => document.getElementById('reject-dialog').close());
+    document.getElementById('confirm-approve').addEventListener('click', () => {
+      const item = items.find(x => x.id === selectedId);
+      item.status = 'APPROVED';
+      item.label = '已批准';
+      item.badge = 'ok';
+      item.approvable = false;
+      document.getElementById('approve-dialog').close();
+      renderQueue();
+      renderDetail();
+    });
+    document.getElementById('confirm-reject').addEventListener('click', () => {
+      const reason = document.getElementById('reject-reason').value.trim();
+      if (!reason) { document.getElementById('reject-notice').textContent = '请填写具体问题后再退回。'; return; }
+      const item = items.find(x => x.id === selectedId);
+      item.status = 'REJECTED';
+      item.label = '已退回';
+      item.badge = 'bad';
+      item.approvable = false;
+      document.getElementById('reject-dialog').close();
+      renderQueue();
+      renderDetail();
+    });
+
+    const chainData = [
+      { id: 'REQ-017 rev.4', kind: 'SWE.1 软件需求', status: 'APPROVED', detail: '来源 SYS-REQ-042 rev.5；验收准则与评审记录完整。' },
+      { id: 'ARCH-09 rev.7', kind: 'SWE.2 架构项', status: 'APPROVED', detail: '通过 allocated_to 关联 REQ-017；包含接口与组件责任。' },
+      { id: 'CODE-BC-21 @7af4ff4', kind: 'SWE.3 代码变更', status: 'APPROVED', detail: '通过 implemented_by 关联 ARCH-09；静态分析证据已链接。' },
+      { id: 'TC-017-01…04 rev.3', kind: 'SWE.4 测试用例', status: 'APPROVED', detail: '通过 verified_by 关联需求；覆盖正常与边界条件。' },
+      { id: 'RUN-UT-901', kind: 'TestRun 原始执行', status: 'PASSED', detail: '包含执行命令、环境、工具版本和原始日志 hash。' }
+    ];
+    let changed = false;
+    function renderChain() {
+      document.getElementById('chain').innerHTML = chainData.map((x, i) => `
+        <button data-chain="${i}"><strong>${x.id}</strong><br><span class="small">${x.kind}</span><br><span class="badge ${changed && i > 0 ? 'warn' : x.status === 'PASSED' ? 'ok' : 'neutral'}">${changed && i > 0 ? 'STALE' : x.status}</span></button>`).join('');
+      document.querySelectorAll('[data-chain]').forEach(btn => btn.addEventListener('click', () => {
+        const x = chainData[Number(btn.dataset.chain)];
+        document.getElementById('trace-detail').innerHTML = `<h4>${x.id}</h4><p class="small">${x.kind}</p><p>${x.detail}</p>`;
+      }));
+    }
+    document.getElementById('simulate-change').addEventListener('click', () => {
+      changed = true;
+      chainData[0].id = 'REQ-017 rev.5';
+      chainData[0].status = 'DRAFT';
+      renderChain();
+      document.getElementById('trace-detail').innerHTML = '<h4>变更已登记</h4><p>REQ-017 创建 rev.5 草稿；rev.4 及旧基线保持不变。</p>';
+      document.getElementById('impact-list').innerHTML = '<strong>影响任务：</strong><ul><li>更新 ARCH-09 并重新评审</li><li>确认 CODE-BC-21 是否受影响</li><li>复核 4 个测试用例并重跑 TestRun</li><li>完成影响项后再执行新基线检查</li></ul>';
+    });
+    document.getElementById('reset-change').addEventListener('click', () => {
+      changed = false;
+      chainData[0].id = 'REQ-017 rev.4';
+      chainData[0].status = 'APPROVED';
+      renderChain();
+      document.getElementById('trace-detail').innerHTML = '<h4>选择左侧对象</h4><p class="small">查看来源、关系与证据说明。</p>';
+      document.getElementById('impact-list').textContent = '当前基线：BL-2026-014；链内材料均为示例批准状态。';
+    });
+
+    renderQueue();
+    renderDetail();
+    renderChain();
+    document.getElementById('trace-detail').innerHTML = '<h4>选择左侧对象</h4><p class="small">查看来源、关系与证据说明。</p>';
+  </script>
+</body>
+</html>
