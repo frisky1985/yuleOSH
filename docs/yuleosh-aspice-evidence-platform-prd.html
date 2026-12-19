@@ -159,9 +159,9 @@
   <header class="hero">
     <div class="eyebrow">Product Requirements Document · PRD</div>
     <h1>yuleOSH ASPICE 证据与评审协作平台</h1>
-    <p>让 agents 生产可审核的工作产品草稿，让工程工具提供原始事实，让评审人员完成批准；把“需求 → 开发 → 测试”转化为可追溯、可管理、可快速评审的证据链。</p>
+    <p>让 agents 生成详实、细颗粒度、可审核的完整工作产品候选版，让工程工具提供原始事实，让评审人员判断最终合规性并完成批准；把“需求 → 开发 → 测试”转化为可追溯、可管理、可快速评审的证据链。</p>
     <div class="meta">
-      <span>文档版本 0.1</span><span>状态：评审草稿</span><span>日期：2026-12-19</span><span>产品负责人：[TBD]</span><span>目标 ASPICE 能力等级：[TBD]</span>
+      <span>文档版本 0.2</span><span>状态：评审草稿</span><span>日期：2026-12-19</span><span>产品负责人：[TBD]</span><span>目标 ASPICE 能力等级：[TBD]</span>
     </div>
   </header>
 
@@ -191,10 +191,10 @@
           <div class="card"><h3>变更难控</h3><p>需求或代码变化后，哪些设计、测试与历史批准失效，缺少统一、可解释的影响清单。</p></div>
           <div class="card"><h3>状态易混</h3><p>AI 生成、机器校验、人工批准若共用“通过”状态，会把草稿或工具结果误读为合规结论。</p></div>
         </div>
-        <div class="decision"><strong>产品决策：</strong>平台只负责工作产品生产、证据组织、双向追溯、变更影响分析和评审协作。AI 不做合规裁判，不自动批准，不自动放行。</div>
+        <div class="decision"><strong>产品决策：</strong>平台负责详实工作产品生产、证据组织、双向追溯、变更影响分析和评审协作。AI 可以编写完整的专业文档，而不只是提纲或摘要；但 AI 不做合规裁判，不自动批准，不自动放行。<strong>DRAFT 仅表示“尚未批准”，不表示内容简略或不完整。</strong></div>
         <h3>目标</h3>
         <ul>
-          <li>工程人员能把需求、设计、代码与测试组织成一套版本明确的待评审材料。</li>
+          <li>工程人员能让 agents 生成详实、细颗粒度的需求、设计、代码说明与测试工作产品候选版，并把其下游设计、代码与测试组织成版本明确的待评审材料。</li>
           <li>评审人员能从异常清单进入具体对象，查看差异、原始证据与历史意见，并批准或退回。</li>
           <li>质量负责人能冻结包含精确版本的基线，并在变更后识别所有受影响材料。</li>
           <li>外部审核方能以只读方式检查证据链，而不必理解 agents 的内部执行过程。</li>
@@ -211,7 +211,7 @@
             <tr><th>触发条件</th><td>创建新需求/工作产品，导入已有工程材料，或已批准对象发生变更。</td></tr>
             <tr><th>完成条件</th><td>目标范围形成基线；所有必需工作产品均为已批准版本；不存在未处理的阻断缺口或过期证据；评审记录与原始证据可读取。</td></tr>
             <tr><th>共享对象</th><td>带稳定 ID、revision、来源、状态和追溯关系的工作产品及其证据。</td></tr>
-            <tr><th>信任边界</th><td>AI 只产生草稿和摘要；工具结果只证明其执行范围；批准由被授权的人完成；平台不输出 ASPICE 能力等级认证。</td></tr>
+            <tr><th>信任边界</th><td>AI 可编写详实、细颗粒度的完整工作产品候选版，但不能伪造原始执行证据或人工评审结论；工具结果只证明其执行范围；最终合规性判断与批准由被授权的人完成；平台不输出 ASPICE 能力等级认证。</td></tr>
             <tr><th>失败恢复</th><td>材料可退回为新 revision；工具失败可重试并保留历史执行；变更造成过期时可按影响清单补充材料并重新评审。</td></tr>
           </tbody>
         </table>
@@ -225,7 +225,7 @@
         <table>
           <thead><tr><th>范围</th><th>P0 内容</th><th>完成证据</th></tr></thead>
           <tbody>
-            <tr><td>SWE.1 软件需求</td><td>需求草稿、验收准则、来源与批准</td><td>需求工作产品及评审记录</td></tr>
+            <tr><td>SWE.1 软件需求</td><td>详实需求候选版、细颗粒拆解、验收准则、来源与批准</td><td>需求工作产品及评审记录</td></tr>
             <tr><td>SWE.2 软件架构</td><td>组件、接口、需求分配与架构评审</td><td>架构工作产品及需求分配关系</td></tr>
             <tr><td>SWE.3 详细设计与实现</td><td>设计/代码版本、代码评审、静态分析证据</td><td>commit 级材料与原始工具报告</td></tr>
             <tr><td>SWE.4–SWE.6 验证</td><td>单元、集成、软件合格性测试的用例与执行记录</td><td>需求—用例—执行结果链</td></tr>
@@ -252,7 +252,7 @@
         <table>
           <thead><tr><th>角色</th><th>可执行</th><th>不可执行</th></tr></thead>
           <tbody>
-            <tr><td>AI agent</td><td>创建/更新 DRAFT；生成摘要；建议追溯链接；提示缺口</td><td>批准、建立基线、关闭缺陷、把机器结果改为通过</td></tr>
+            <tr><td>AI agent</td><td>编写/更新完整工作产品候选版；拆解需求；详述设计与测试；建议追溯链接；编制来源索引、证据索引和缺口说明</td><td>作出最终合规判断、批准、建立基线、关闭缺陷、伪造执行证据或把机器结果改为通过</td></tr>
             <tr><td>材料编辑者</td><td>编辑 DRAFT；导入证据；提交评审；根据退回意见创建新 revision</td><td>编辑已批准/已基线版本；批准需独立评审的本人作品</td></tr>
             <tr><td>机器校验器</td><td>执行结构检查、工具结果导入与链接校验</td><td>作出人工评审结论或修改原始证据</td></tr>
             <tr><td>评审员</td><td>在指定范围内批准/退回；记录意见；确认影响项处理结果</td><td>超越分配范围；修改被审对象内容</td></tr>
@@ -298,7 +298,7 @@
         <div class="kicker">05 · CORE JOURNEY</div>
         <h2>核心流程</h2>
         <div class="flow">
-          <div class="node"><strong>1. 创建材料</strong>AI/人工生成 DRAFT</div><div class="arrow">→</div>
+          <div class="node"><strong>1. 创建材料</strong>AI/人工编写完整候选版</div><div class="arrow">→</div>
           <div class="node"><strong>2. 建立追溯</strong>需求—设计—代码—用例</div><div class="arrow">→</div>
           <div class="node"><strong>3. 机器校验</strong>结构检查与真实执行</div><div class="arrow">→</div>
           <div class="node"><strong>4. 提交评审</strong>固定 revision 与范围</div><div class="arrow">→</div>
@@ -319,13 +319,18 @@
         <h2>功能需求</h2>
 
         <article class="req" id="fr01">
-          <div class="req-title"><span class="req-id">FR-01</span><h3>工作产品创建与 AI 草稿</h3><span class="badge p0">P0</span></div>
-          <p><strong>目的：</strong>让工程人员快速获得结构完整的草稿，同时保留来源和人工修订责任。</p>
+          <div class="req-title"><span class="req-id">FR-01</span><h3>工作产品创建与 AI 详实候选版</h3><span class="badge p0">P0</span></div>
+          <p><strong>目的：</strong>让 agent 生成可直接进入专业评审的完整工作产品，而不是只提供提纲、草稿片段或摘要；材料编辑者负责修订，评审人员负责判断最终合规性。</p>
           <ul>
-            <li><strong>触发：</strong>材料编辑者新建工作产品、导入已有材料，或要求 agent 根据选定来源生成草稿。</li>
-            <li><strong>处理：</strong>系统分配稳定 ID 和 revision 1，记录类型、来源、作者/操作者与时间。AI 生成时必须保存所用来源范围；不能隐去 AI 来源。</li>
-            <li><strong>内容规则：</strong>需求至少包含陈述、来源和可判定验收准则；测试用例至少包含层级、前置条件、步骤和预期结果。缺失项可保存为 DRAFT，但必须显式列出。</li>
-            <li><strong>结果：</strong>保存为 DRAFT；完整且机器检查通过后进入 MACHINE_CHECKED。</li>
+            <li><strong>触发：</strong>材料编辑者新建工作产品、导入已有材料，或要求 agent 根据选定来源生成完整候选版。</li>
+            <li><strong>版本与来源：</strong>系统分配稳定 ID 和 revision 1，记录类型、来源、作者/操作者与时间。AI 生成时必须保存所用来源范围及来源到章节的对应关系，不能隐去 AI 来源。</li>
+            <li><strong>细颗粒拆解：</strong>agent 可将高层需求拆分为多条独立软件需求、设计项和测试用例；每个可管理单元均具有独立 ID、revision、来源和验收/检查准则，不得把多个可独立验证的要求混在不可拆分的长段落中。</li>
+            <li><strong>需求文档深度：</strong>按适用性包含背景、来源、范围、功能与非功能要求、接口、约束、假设、异常条件、可判定验收准则、可测试性说明及需求分解依据。</li>
+            <li><strong>设计文档深度：</strong>按适用性包含组件职责、接口、数据流/控制流、时序、资源与安全约束、设计决策及理由、需求分配和待确认问题。</li>
+            <li><strong>测试文档深度：</strong>按适用性包含测试层级、追溯关系、前置条件、环境、详细步骤、输入/激励、预期结果、通过判据、覆盖说明和异常场景。</li>
+            <li><strong>评审辅助材料：</strong>同时生成术语表、假设与待确认项、来源索引、候选追溯链接、已知缺口和评审关注点，便于审核人员定位高风险内容。</li>
+            <li><strong>事实边界：</strong>详实不等于可以编造。缺乏来源的内容必须标为“假设”或“待确认”；禁止虚构工具执行、测试计数、原始日志、评审意见或人员批准。</li>
+            <li><strong>结果：</strong>无论内容多完整，新候选版均为 DRAFT；DRAFT 只表示未批准。必填内容完整且机器检查通过后进入 MACHINE_CHECKED，再由人进行专业与合规评审。</li>
             <li><strong>异常：</strong>ID 冲突时禁止保存；agent 来源为空、生成中断或输出不完整时保留失败记录，不将残缺内容标记为机器检查通过。</li>
           </ul>
         </article>
@@ -349,7 +354,7 @@
             <li><strong>结构校验：</strong>检查必填字段、占位内容、链接完整性和评审前置条件；输出逐项检查结果，而非只给总分。</li>
             <li><strong>执行导入：</strong>每次 TestRun/静态分析保存对象版本、代码 commit、执行命令、环境标识、工具名称与版本、开始/结束时间和原始文件 hash。</li>
             <li><strong>结果语义：</strong>仅工具真实执行且结果满足判据时为 PASSED；工具报告失败为 FAILED；条件排除为 SKIPPED；无执行为 NOT_EXECUTED；输入变化后为 STALE。</li>
-            <li><strong>摘要：</strong>agent 可生成结果摘要，但摘要必须链接原始输出，不得修改计数、结论或工具状态。</li>
+            <li><strong>结果解释：</strong>agent 除摘要外，还应提供按用例逐项解释、失败定位线索、影响分析和补充测试建议；所有解释必须链接原始输出，不得修改计数、结论或工具状态。</li>
             <li><strong>异常：</strong>工具缺失、超时、报告不可解析或原始文件缺失均记为执行异常，不得归为 PASSED；重试生成新 run，保留旧 run。</li>
           </ul>
         </article>
@@ -362,7 +367,7 @@
             <li><strong>提交：</strong>系统固定对象 revision、关联证据版本和检查快照，状态变为 READY_FOR_REVIEW。此后修改会创建新 revision 并撤回本次评审。</li>
             <li><strong>批准：</strong>评审员确认已查看范围、差异和原始证据后批准；系统记录身份、时间、对象 revision、范围与意见。</li>
             <li><strong>退回：</strong>必须填写具体问题；状态为 REJECTED，编辑者据此创建新 revision，历史意见持续可见。</li>
-            <li><strong>独立性：</strong>流程模板可要求独立评审；启用时作者、AI 草稿操作者及同角色代理均不能批准该作品。</li>
+            <li><strong>独立性：</strong>流程模板可要求独立评审；启用时作者、AI 候选版操作者及同角色代理均不能批准该作品。</li>
             <li><strong>异常：</strong>评审期间证据过期或工具重跑改变结果时，系统阻断批准并要求刷新评审范围；无权限、范围不一致或重复提交均被拒绝。</li>
           </ul>
         </article>
@@ -395,7 +400,7 @@
           <div class="req-title"><span class="req-id">FR-07</span><h3>异常优先的评审工作台</h3><span class="badge p0">P0</span></div>
           <p><strong>目的：</strong>让评审人员先处理阻断项，而非顺序阅读全部材料。</p>
           <ul>
-            <li><strong>默认队列：</strong>待我评审、追溯断链、证据过期、执行失败/未执行、AI 草稿未复核、缺陷未闭环。</li>
+            <li><strong>默认队列：</strong>待我评审、追溯断链、证据过期、执行失败/未执行、AI 候选版未复核、缺陷未闭环。</li>
             <li><strong>详情：</strong>显示对象及 revision、来源、状态、上下游链接、与上一批准版本的差异、机器检查和原始证据入口。</li>
             <li><strong>操作：</strong>在权限与前置条件满足时批准或退回；不满足时说明阻断原因，不提供绕过按钮。</li>
             <li><strong>防误审：</strong>批准前展示确认范围；P0 不提供批量批准。退回必须填写意见。</li>
@@ -480,7 +485,7 @@
           <thead><tr><th>等级</th><th>含义</th><th>对提交/基线的影响</th></tr></thead>
           <tbody>
             <tr><td><span class="badge bad">阻断</span></td><td>必需对象缺失、追溯断裂、执行失败、证据过期、必需评审未批准</td><td>禁止提交相关批准或建立基线</td></tr>
-            <tr><td><span class="badge warn">待处理</span></td><td>AI 草稿未复核、候选链接未确认、非必需材料未完成</td><td>允许继续编辑；是否阻断由工作产品规则决定</td></tr>
+            <tr><td><span class="badge warn">待处理</span></td><td>AI 候选版未复核、候选链接未确认、非必需材料未完成</td><td>允许继续编辑；是否阻断由工作产品规则决定</td></tr>
             <tr><td><span class="badge neutral">信息</span></td><td>格式建议、非阻断优化项</td><td>不影响状态流转</td></tr>
           </tbody>
         </table>
