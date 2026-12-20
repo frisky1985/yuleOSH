@@ -52,7 +52,7 @@ class TestCallSync:
     """C1 — LLMClient.call_sync 同步桥接。"""
 
     def test_returns_legacy_dict(self):
-        """call_sync 返回 {content, model, usage}，usage 为 OpenAI 风格。"""
+        """call_sync 返回 {content, model, provider, usage}，usage 为 OpenAI 风格。"""
         with mock.patch.object(
             LLMClient, "call", new=mock.AsyncMock(return_value=_ok_response())
         ):
@@ -61,6 +61,7 @@ class TestCallSync:
         assert isinstance(result, dict)
         assert result["content"] == "Hello unified!"
         assert result["model"] == "deepseek-v4"
+        assert result["provider"] == "deepseek"
         assert result["usage"] == {
             "prompt_tokens": 10,
             "completion_tokens": 5,

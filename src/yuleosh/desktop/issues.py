@@ -19,6 +19,7 @@ that was never verified does not count as resolved evidence).
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from datetime import datetime
@@ -84,26 +85,50 @@ def _save(path: Path, data: dict) -> None:
 
 # ── Public API ────────────────────────────────────────────────────────────
 
-def list_issues(project_id: str) -> list[dict]:
+def _integrity_error(path: Path, error: Exception) -> dict:
+    return {
+        "id": path.stem,
+        "kind": "Defect",
+        "title": path.stem,
+        "status": "CORRUPT",
+        "anomaly": "EVIDENCE_INTEGRITY",
+        "priority": 0,
+        "revision": None,
+        "content_sha256": None,
+        "details": {"error": f"{path}: {error}"},
+    }
+
+
+def scan_issues(project_id: str) -> dict:
+    """Return valid issue summaries alongside per-file integrity failures."""
     workspace._load_meta(project_id)
     d = _issue_dir(project_id)
-    issues = []
+    result = {"issues": [], "integrity_errors": []}
     if not d.is_dir():
-        return issues
+        return result
     for f in sorted(d.glob("*.json")):
         try:
             data = _load(f)
+            if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
+                raise ValueError("issue record must be an object with a non-empty id")
             sig = issue_signature_state(data)
-            issues.append({**{k: data.get(k) for k in (
+            summary = {**{k: data.get(k) for k in (
                 "id", "title", "severity", "status", "owner",
-                "created_at", "closed_at",
-            )}, "signed": sig["signed"],
+                "created_at", "closed_at", "links", "test_run_id",
+            )}, "kind": "Defect", "signed": sig["signed"],
                 "signature_valid": sig["signature_valid"],
                 "content_changed": sig["content_changed"],
-                "signer_role": sig["signer_role"]})
-        except (json.JSONDecodeError, OSError):
-            continue
-    return issues
+                "signer_role": sig["signer_role"]}
+            summary["links"] = copy.deepcopy(data.get("links") or [])
+            summary["test_run_id"] = data.get("test_run_id") or ""
+            result["issues"].append(summary)
+        except (json.JSONDecodeError, OSError, AttributeError, TypeError, ValueError) as exc:
+            result["integrity_errors"].append(_integrity_error(f, exc))
+    return result
+
+
+def list_issues(project_id: str) -> list[dict]:
+    return scan_issues(project_id)["issues"]
 
 
 def create_issue(project_id: str, body: dict[str, Any]) -> dict:
@@ -114,12 +139,25 @@ def create_issue(project_id: str, body: dict[str, Any]) -> dict:
     severity = (body.get("severity") or "medium").strip().lower()
     if severity not in SEVERITIES:
         severity = "medium"
+    links = body.get("links")
+    if links is None:
+        links = []
+    if not isinstance(links, list):
+        raise ValueError("links must be a list")
+    test_run_id = body.get("test_run_id")
+    if test_run_id is None:
+        test_run_id = ""
+    if not isinstance(test_run_id, str):
+        raise ValueError("test_run_id must be a string or empty")
 
     issue_id = _new_id()
     issue = {
         "id": issue_id,
+        "kind": "Defect",
         "title": title,
         "description": (body.get("description") or "").strip(),
+        "links": copy.deepcopy(links),
+        "test_run_id": test_run_id.strip(),
         "severity": severity,
         "status": "open",
         "owner": (body.get("owner") or "unassigned").strip(),
@@ -142,7 +180,11 @@ def get_issue(project_id: str, issue_id: str) -> dict:
     if not path.is_file():
         raise FileNotFoundError(f"Issue not found: {issue_id}")
     data = _load(path)
-    data["signature"] = issue_signature_state(data)
+    signature = issue_signature_state(data)
+    data["kind"] = "Defect"
+    data["links"] = copy.deepcopy(data.get("links") or [])
+    data["test_run_id"] = data.get("test_run_id") or ""
+    data["signature"] = signature
     return data
 
 

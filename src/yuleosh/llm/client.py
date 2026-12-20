@@ -751,7 +751,7 @@ class LLMClient:
         (e.g. the legacy ``chat_completion`` pipeline path) and adapts the
         returned ``LLMResponse`` back to the legacy dict shape::
 
-            {"content": ..., "model": ..., "usage": {
+            {"content": ..., "model": ..., "provider": ..., "usage": {
                 "prompt_tokens": N, "completion_tokens": N, "total_tokens": N}}
 
         Event-loop safety: when no loop is running in the current thread
@@ -792,6 +792,7 @@ class LLMClient:
         return {
             "content": response.content,
             "model": response.model,
+            "provider": response.provider,
             "usage": _adapt_token_usage(response.token_usage),
         }
 
