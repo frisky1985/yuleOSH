@@ -487,6 +487,79 @@ def test_baseline_rejects_approval_without_decision_signature(tmp_path, monkeypa
         )
 
 
+def _fake_ai_client(text):
+    class Client:
+        @classmethod
+        async def call(cls, **kwargs):
+            return SimpleNamespace(
+                content=text, provider="test", model="detailed-model",
+                token_usage={"total": 10}, cost=0.0, duration_s=0.1, error=None,
+            )
+    return Client
+
+
+def test_ai_draft_is_isolated_and_requires_human_takeover(tmp_path):
+    """REQ-WP-024/025/026：AI 草稿独立状态、机器校验不等于接管、必须人工接管。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    draft = asyncio.run(WorkProductAI(service, _fake_ai_client(document("Requirement"))).generate(
+        "Requirement", {"title": "AI 需求", "context": "真实约束"}, actor=dev,
+    ))
+
+    assert draft["status"] == "AI_DRAFT"
+    # 不能直接送审
+    with pytest.raises(Exception):
+        service.submit(draft["id"], draft["revision"], actor=dev)
+    # 机器校验不改变 AI_DRAFT 状态
+    checked = service.machine_check(draft["id"], draft["revision"], actor=dev)
+    assert checked["status"] == "AI_DRAFT"
+    # 队列可单独筛出未复核的 AI 材料
+    queue = service.exception_queue()
+    assert any(
+        item["category"] == "AI_UNREVIEWED" and item["object_id"] == draft["id"]
+        for item in queue["items"]
+    )
+    # 人工接管后转为普通 DRAFT
+    taken = service.takeover_ai_draft(draft["id"], checked["revision"], actor=dev)
+    assert taken["status"] == "DRAFT"
+    queue = service.exception_queue()
+    assert not any(
+        item["category"] == "AI_UNREVIEWED" and item["object_id"] == draft["id"]
+        for item in queue["items"]
+    )
+
+
+def test_ai_draft_takeover_requires_attributable_human(tmp_path):
+    """REQ-WP-026：AI 草稿不能被非人类身份接管。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    draft = asyncio.run(WorkProductAI(service, _fake_ai_client(document("Requirement"))).generate(
+        "Requirement", {"title": "AI 需求", "context": "真实约束"}, actor=dev,
+    ))
+
+    with pytest.raises(PermissionError):
+        service.takeover_ai_draft(
+            draft["id"], draft["revision"],
+            actor={"user_id": "ai", "role": "developer", "attributable": True},
+        )
+
+
+def test_editing_ai_draft_counts_as_human_takeover(tmp_path):
+    """REQ-WP-026：编辑即视为人工接管，状态回落 DRAFT。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    draft = asyncio.run(WorkProductAI(service, _fake_ai_client(document("Requirement"))).generate(
+        "Requirement", {"title": "AI 需求", "context": "真实约束"}, actor=dev,
+    ))
+
+    edited = service.update(
+        draft["id"], {"content": document("Requirement") + "\n\n人工补充验收约束。"},
+        draft["revision"], actor=dev,
+    )
+
+    assert edited["status"] == "DRAFT"
+
+
 def test_markdown_test_case_is_a_detailed_document_with_steps(tmp_path):
     service = WorkProductService(tmp_path)
     case = service.create("TestCase", {"title": "Markdown 用例", "content": document("TestCase")}, actor=actor("developer"))
@@ -510,7 +583,8 @@ def test_ai_supports_test_case_but_never_auto_approves_or_replaces_human_review(
     candidate = asyncio.run(WorkProductAI(service, Client).generate(
         "TestCase", {"title": "AI 测试候选", "context": "真实通信约束"}, actor=actor("developer"),
     ))
-    assert candidate["status"] == "DRAFT"
+    # REQ-WP-024：AI 生成物以 AI_DRAFT 独立入库，与人工草稿区分。
+    assert candidate["status"] == "AI_DRAFT"
     assert candidate["reviews"] == []
     assert candidate["metadata"]["ai_provenance"]["human_approval_required"] is True
 

@@ -265,7 +265,10 @@ class WorkProductService:
         self.store = store or WorkProductStore(self.project_dir)
 
     def create(self, object_type: str, data: dict[str, Any] | None = None,
-               actor: Any = None, **fields: Any) -> dict:
+               actor: Any = None, status: str = "DRAFT", **fields: Any) -> dict:
+        # REQ-WP-024：AI 生成物以 AI_DRAFT 独立入库，创建时不允许直接给批准态。
+        if status not in ("DRAFT", "AI_DRAFT"):
+            raise ValidationError(f"invalid initial status: {status}")
         payload = dict(data or {})
         payload.update(fields)
         if object_type == "Baseline":
@@ -274,7 +277,7 @@ class WorkProductService:
             raise InvalidTransition("TestRun records can only be created by real execution")
         if not str(payload.get("title") or "").strip():
             raise ValidationError("title is required")
-        return self.store.create(object_type, payload, actor=actor or "")
+        return self.store.create(object_type, payload, actor=actor or "", status=status)
 
     def get(self, object_id: str, revision: int | None = None) -> dict:
         return self.store.get(object_id, revision)
@@ -298,15 +301,21 @@ class WorkProductService:
         forbidden = {"id", "object_type", "status", "reviews", "machine_check", "created_by", "actor", "actor_id"}
         if forbidden.intersection(data):
             raise ValidationError("Governance and identity fields cannot be edited directly")
-        plan = self._edit_with_stale_plan(current, data)
+        plan = self._edit_with_stale_plan(current, data, actor)
         return self.store.update_many(plan, actor=actor or "", validator=None)[0]
 
-    def _edit_with_stale_plan(self, current: dict, data: dict) -> list[dict]:
+    def _edit_with_stale_plan(self, current: dict, data: dict, actor: Any = None) -> list[dict]:
         objects = {item["id"]: item for item in self.store.list()}
         # REQ-WP-030/031：已批准或已基线化的对象被改写后进入 STALE，
         # 不得回落 DRAFT —— 否则会丢失「曾经获批、现已失效」的审计语义。
         target_status = "STALE" if current.get("status") in ("APPROVED", "BASELINED") else "DRAFT"
         edits = dict(data)
+        if current.get("status") == "AI_DRAFT":
+            # REQ-WP-026：人工编辑即视为接管 AI 草稿，须留下接管事实。
+            metadata = dict(current.get("metadata") or {})
+            metadata.update(dict(edits.get("metadata") or {}))
+            metadata["human_takeover"] = {"by": _actor_id(actor), "at": _now()}
+            edits["metadata"] = metadata
         if target_status == "STALE":
             edits["stale_reason"] = {
                 "code": "EDITED_AFTER_APPROVAL",
@@ -354,7 +363,7 @@ class WorkProductService:
         current = self.store.get(object_id)
         if current["revision"] != expected_revision:
             raise RevisionConflict(f"Revision conflict: expected {expected_revision}, current {current['revision']}")
-        if current.get("status") not in ("DRAFT", "STALE") or current["object_type"] in ("Baseline", "TestRun"):
+        if current.get("status") not in ("DRAFT", "STALE", "AI_DRAFT") or current["object_type"] in ("Baseline", "TestRun"):
             raise InvalidTransition(f"Cannot machine-check {current.get('status')} {current['object_type']}")
         findings = machine_findings(current)
         ok = not findings
@@ -365,9 +374,13 @@ class WorkProductService:
             "verdict": "MACHINE_CHECKED" if ok else "CHECK_FAILED",
             "note": "机器校验仅产生发现，不代表人工批准或 ASPICE 合规结论",
         }
+        next_status = "MACHINE_CHECKED" if ok else "DRAFT"
+        if current.get("status") == "AI_DRAFT":
+            # REQ-WP-026：机器校验不等于人工接管，AI 草稿状态保持不变。
+            next_status = "AI_DRAFT"
         return self.store.transition(
             object_id, expected_revision,
-            {"status": "MACHINE_CHECKED" if ok else "DRAFT", "machine_check": check},
+            {"status": next_status, "machine_check": check},
             actor=actor or "", event_type="machine-check", details={"findings": len(findings)},
             validator=lambda candidate: self._check_machine_binding(candidate),
         )
@@ -589,6 +602,23 @@ class WorkProductService:
                 **state,
             })
         return {"object_id": object_id, "reviews": states}
+
+    def takeover_ai_draft(self, object_id: str, expected_revision: int, actor: Any = None) -> dict:
+        """REQ-WP-026：人工显式接管 AI 草稿，转为普通 DRAFT 后才可继续流程。"""
+        current = self.store.get(object_id)
+        if current["revision"] != expected_revision:
+            raise RevisionConflict(f"Revision conflict: expected {expected_revision}, current {current['revision']}")
+        if current.get("status") != "AI_DRAFT":
+            raise InvalidTransition("Only AI_DRAFT objects can be taken over")
+        actor_id = _actor_id(actor)
+        if not actor_id or actor_id.lower() in ("ai", "system", "local") or (actor or {}).get("attributable") is False:
+            raise PermissionError("An attributable human identity is required to take over AI drafts")
+        metadata = dict(current.get("metadata") or {})
+        metadata["human_takeover"] = {"by": actor_id, "at": _now()}
+        return self.store.transition(
+            object_id, expected_revision, {"status": "DRAFT", "metadata": metadata}, actor=actor,
+            event_type="ai-draft-taken-over", details={"taken_over_by": actor_id},
+        )
 
     def _check_pair(self, source: dict, target: dict) -> None:
         if source["id"] == target["id"]:
@@ -1097,7 +1127,12 @@ class WorkProductService:
                 add("EVIDENCE_INTEGRITY", item["id"],
                     "Execution lacks commit/tool provenance anchors")
             # REQ-WP-126：AI 生成且尚未被人工接管的材料必须可被单独筛出。
-            if status in ("DRAFT", "AI_DRAFT") and (item.get("metadata") or {}).get("ai_provenance"):
+            meta = item.get("metadata") or {}
+            if (
+                status in ("DRAFT", "AI_DRAFT")
+                and meta.get("ai_provenance")
+                and not meta.get("human_takeover")
+            ):
                 add("AI_UNREVIEWED", item["id"],
                     "AI-generated candidate awaiting human takeover")
             # REQ-WP-125：缺少过程域/BP 映射，无法进入 ASPICE 过程域视图。

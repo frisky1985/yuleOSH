@@ -55,7 +55,8 @@ def test_ai_generates_real_content_with_complete_provenance(tmp_path):
     service = WorkProductService(tmp_path)
     ai = WorkProductAI(service, llm_client=FakeClient)
     obj = asyncio.run(ai.generate("Requirement", {"title": "AI requirement", "context": {"req": " braking "}}, actor=actor()))
-    assert obj["status"] == "DRAFT"
+    # REQ-WP-024：AI 生成物以 AI_DRAFT 独立入库，与人工草稿区分。
+    assert obj["status"] == "AI_DRAFT"
     assert obj["metadata"]["ai_provenance"]["provider"] == "openai"
     prov = obj["metadata"]["ai_provenance"]
     assert prov["raw_output_sha256"] == hashlib.sha256(long_doc().encode()).hexdigest()

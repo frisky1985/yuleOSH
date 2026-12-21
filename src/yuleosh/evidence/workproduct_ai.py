@@ -137,7 +137,7 @@ class WorkProductAI:
         if current is None:
             return self.service.create(object_type, {
                 "title": title, "content": content, "metadata": metadata,
-            }, actor=actor)
+            }, actor=actor, status="AI_DRAFT")
         return self.service.update(object_id, {
             "title": title, "content": content, "metadata": metadata,
         }, int(expected_revision), actor=actor)
