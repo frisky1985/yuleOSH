@@ -9,9 +9,11 @@ import copy
 import hashlib
 import json
 import os
+import platform
 import re
 import signal
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
@@ -607,7 +609,8 @@ class WorkProductService:
         return {"object_id": object_id, "impacted": impacted}
 
     def execute_test(self, test_case_id: str, argv: list[str], timeout_s: float = 60,
-                     actor: Any = None, expected_revision: int | None = None) -> dict:
+                     actor: Any = None, expected_revision: int | None = None,
+                     tool_versions: dict | None = None, commit_sha: str | None = None) -> dict:
         if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in argv):
             raise ValidationError("argv must be a non-empty list of non-empty strings; shell execution is forbidden")
         try:
@@ -621,6 +624,26 @@ class WorkProductService:
             raise ValidationError("test_case_id must identify a TestCase")
         if expected_revision is not None and case["revision"] != expected_revision:
             raise RevisionConflict("TestCase revision conflict")
+        # REQ-WP-092/093/095：执行前采集溯源锚点；无法确定时显式记为 unknown，不猜测。
+        if commit_sha is None:
+            try:
+                probe = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=str(self.project_dir),
+                    capture_output=True, text=True, timeout=5, check=False,
+                )
+                commit_sha = probe.stdout.strip() if probe.returncode == 0 and probe.stdout.strip() else "unknown"
+            except (OSError, subprocess.SubprocessError):
+                commit_sha = "unknown"
+        versions = {"python": platform.python_version(), "executable": argv[0]}
+        if tool_versions:
+            versions.update({str(key): str(value) for key, value in tool_versions.items()})
+        env_snapshot = {
+            "platform": platform.platform(),
+            "machine": platform.machine(),
+            "python": sys.version.split()[0],
+        }
+        # REQ-WP-096：缺 commit 或未声明被测工具版本即溯源不完整，禁止进入基线。
+        provenance_incomplete = commit_sha == "unknown" or not tool_versions
         run_id = f"RUN-{uuid.uuid4().hex[:16]}"
         staging = self.store.root / "staging" / run_id
         staging.mkdir(parents=True, exist_ok=False)
@@ -667,6 +690,11 @@ class WorkProductService:
             "exit_code": exit_code, "status": status, "error": error,
             "stdout": {"sha256": _sha(stdout), "size": len(stdout)},
             "stderr": {"sha256": _sha(stderr), "size": len(stderr)},
+            "commit_sha": commit_sha,
+            "tool_versions": versions,
+            "env": env_snapshot,
+            "provenance_incomplete": provenance_incomplete,
+            "execution_mode": "REAL",
             "interpretation": "PASS only when the real process exit code is zero; NOT_RUN/SKIPPED are not PASS",
         }
         execution_raw = _json_bytes(execution)
@@ -695,6 +723,8 @@ class WorkProductService:
             "test_case_definition_sha256": case["definition_sha256"],
             "argv": list(argv), "exit_code": exit_code, "execution_status": status,
             "duration_s": duration, "timeout_s": timeout, "artifacts": artifacts,
+            "commit_sha": commit_sha, "tool_versions": versions, "env": env_snapshot,
+            "provenance_incomplete": provenance_incomplete, "execution_mode": "REAL",
         }
 
         def validate_run(candidate):
@@ -763,6 +793,20 @@ class WorkProductService:
                                  and r.get("record_sha256") == item["record_sha256"]), None)
                 if approval is None:
                     raise IntegrityError(f"Approval does not bind current member revision: {object_id}")
+                # REQ-WP-096：溯源不完整的执行证据不得进入基线。
+                if item.get("provenance_incomplete"):
+                    raise IntegrityError(f"Baseline member lacks provenance anchors: {object_id}")
+                # REQ-WP-191：仅执行类产物校验 execution_mode；文档类对象不适用。
+                if item["object_type"] == "TestRun" and item.get("execution_mode") != "REAL":
+                    raise IntegrityError(f"Baseline member is not a real execution: {object_id}")
+                # REQ-WP-096：成员依赖的执行证据若溯源不完整，该成员同样不得入基线，
+                # 否则基线会固化"结果对应哪版代码、哪个工具都说不清"的证据。
+                # 关联关系以 TestRun.test_case_id 为准（与机器校验的证据归集口径一致）。
+                for run in self._runs_for_case(object_id, unlocked=True):
+                    if run.get("provenance_incomplete"):
+                        raise IntegrityError(
+                            f"Baseline member relies on incomplete-provenance execution: {run['id']}"
+                        )
                 members.append({
                     "object_id": object_id, "object_type": item["object_type"],
                     "revision": item["revision"], "sha256": item["sha256"],

@@ -573,7 +573,9 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 决策签名 | 044–049 | 未实现 | AC-23 |
 | 真相源与投影降级 | 067–069, 076–077 | 未实现（仅本 PRD 确立决策） | AC-25 |
 | BP 级映射与 MAN.3 | 130, 134–139 | 未实现 | AC-28, AC-29 |
-| 机器溯源锚点 | 092–099 | 未实现 | AC-26, AC-27 |
+| 机器溯源锚点（采集与基线门禁） | 092, 093, 095, 096 | **已实现**（commit/工具版本/环境采集、`provenance_incomplete`、基线拒绝不完整证据） | AC-26 已覆盖 |
+| 外部报告原件归档与解析回指 | 094, 097, 098 | 未实现 | AC-27 |
+| 重复执行历史保留 | 099 | 由不可变修订存储保证，无独立测试 | — |
 | 能力边界标注 | 190–195 | 未实现 | AC-30 |
 | 分期交付与端到端切片 | 200–205 | 未实现 | AC-32 |
 | 异常队列扩展至 10 类 | 120, 125–129 | 未实现 | AC-31 |
@@ -617,8 +619,8 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 
 > 原则 P3 的延伸：不确定的地方必须显式暴露，而不是用"看起来通过"掩盖。
 
-- **REQ-WP-190** 任何证据产物**SHALL** 携带 `execution_mode`，取值限定为 `REAL` / `SIMULATED` / `STUBBED` / `NOT_EXECUTED`；缺失时**SHALL** 视为 `NOT_EXECUTED`。
-- **REQ-WP-191** `execution_mode` 非 `REAL` 的产物**SHALL NOT** 进入基线，**SHALL NOT** 作为验证证据被引用。
+- **REQ-WP-190** **执行类**证据产物（`TestRun` 及外部工具报告）**SHALL** 携带 `execution_mode`，取值限定为 `REAL` / `SIMULATED` / `STUBBED` / `NOT_EXECUTED`；执行类产物缺失该字段时**SHALL** 视为 `NOT_EXECUTED`。文档类对象（需求、设计、评审等）不适用本字段。
+- **REQ-WP-191** `execution_mode` 非 `REAL` 的执行类产物**SHALL NOT** 进入基线，**SHALL NOT** 作为验证证据被引用。
 - **REQ-WP-192** 当前 SIL 相关能力为桩实现，其输出**SHALL** 标注 `SIMULATED`，界面与报告**SHALL NOT** 表述为"SIL 验证已完成"。
 - **REQ-WP-193** 外部工具未安装或调用失败时**SHALL** 标记 `TOOL_UNAVAILABLE` 并保留错误原文，**SHALL NOT** 记为 `PASS`，也**SHALL NOT** 用 "SKIPPED" 淡化处理。
 - **REQ-WP-194** 覆盖率、静态分析等指标缺失时**SHALL** 显示"未测量"，**SHALL NOT** 显示为 0 或空白。

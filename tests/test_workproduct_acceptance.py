@@ -13,6 +13,7 @@ import pytest
 
 from yuleosh.evidence.workproduct_ai import AIGenerationError, WorkProductAI
 from yuleosh.evidence.workproduct_service import WorkProductService
+from yuleosh.evidence.workproduct_store import IntegrityError
 
 
 HEADINGS = {
@@ -39,6 +40,93 @@ def document(kind="Requirement"):
 
 def actor(role="reviewer", uid="human-1"):
     return {"user_id": uid, "email": f"{uid}@example.test", "role": role, "attributable": True}
+
+
+def test_execution_records_provenance_anchors_and_flags_incomplete(tmp_path):
+    """REQ-WP-092/093/095/096：执行必须留下 commit、工具版本与环境锚点。"""
+    service = WorkProductService(tmp_path)
+    case = service.create(
+        "TestCase", {"title": "锚点用例", "content": document("TestCase")}, actor=actor("developer")
+    )
+
+    run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('ok')"], actor=actor("developer")
+    )
+
+    # tmp_path 不是 git 仓库且未声明被测工具版本：必须判为溯源不完整，而不是留空。
+    assert run["commit_sha"] == "unknown"
+    assert run["provenance_incomplete"] is True
+    assert run["execution_mode"] == "REAL"
+    assert run["tool_versions"]["python"]
+    assert run["tool_versions"]["executable"] == sys.executable
+    assert run["env"]["platform"]
+
+
+def test_execution_with_commit_and_tool_versions_is_provenance_complete(tmp_path):
+    """REQ-WP-092/093/096：锚点齐全时才允许被当作可入基线的证据。"""
+    service = WorkProductService(tmp_path)
+    case = service.create(
+        "TestCase", {"title": "完整溯源用例", "content": document("TestCase")}, actor=actor("developer")
+    )
+
+    run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('ok')"], actor=actor("developer"),
+        commit_sha="abc123def456", tool_versions={"cppcheck": "2.13.0"},
+    )
+
+    assert run["commit_sha"] == "abc123def456"
+    assert run["tool_versions"]["cppcheck"] == "2.13.0"
+    assert run["provenance_incomplete"] is False
+    assert run["execution_mode"] == "REAL"
+
+
+def _approved_case_with_run(service, case_id, dev):
+    """先执行建链，再按当前修订完成机器校验、送审与人工批准。"""
+    current = service.get(case_id)
+    service.machine_check(case_id, current["revision"], actor=dev)
+    current = service.get(case_id)
+    service.submit(case_id, current["revision"], actor=dev)
+    current = service.get(case_id)
+    return service.review(
+        case_id, current["revision"], "APPROVED",
+        comment="人工批准：已核对执行证据", actor=actor("reviewer", "human-2"),
+    )
+
+
+def test_baseline_rejects_case_backed_by_incomplete_provenance_run(tmp_path):
+    """REQ-WP-096：执行证据缺 commit/工具版本时，依赖它的成员不得入基线。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    case = service.create(
+        "TestCase", {"title": "基线溯源门禁", "content": document("TestCase")}, actor=dev
+    )
+    run = service.execute_test(case["id"], [sys.executable, "-c", "print('ok')"], actor=dev)
+    assert run["provenance_incomplete"] is True
+    approved = _approved_case_with_run(service, case["id"], dev)
+    assert approved["status"] == "APPROVED"
+
+    with pytest.raises(IntegrityError, match="incomplete-provenance"):
+        service.freeze_baseline("BL", [case["id"]], actor=actor("quality_manager", "qm-1"))
+
+
+def test_baseline_accepts_case_with_complete_provenance_run(tmp_path):
+    """对照组：锚点齐全时基线可正常冻结，证明门禁不是一律拒绝。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    case = service.create(
+        "TestCase", {"title": "完整溯源可入基线", "content": document("TestCase")}, actor=dev
+    )
+    service.execute_test(
+        case["id"], [sys.executable, "-c", "print('ok')"], actor=dev,
+        commit_sha="abc123def456", tool_versions={"cppcheck": "2.13.0"},
+    )
+    approved = _approved_case_with_run(service, case["id"], dev)
+    assert approved["status"] == "APPROVED"
+
+    baseline = service.freeze_baseline("BL", [case["id"]], actor=actor("quality_manager", "qm-1"))
+
+    assert baseline["status"] == "BASELINED"
+    assert baseline["members"][0]["object_id"] == case["id"]
 
 
 def test_markdown_test_case_is_a_detailed_document_with_steps(tmp_path):
