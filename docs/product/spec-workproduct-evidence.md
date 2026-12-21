@@ -569,7 +569,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 |:--|:--|:--|:--|
 | 职责分离 SoD（作者不得自批） | 006, 007 | **已实现**（批准时校验 `created_by`，违反返回 403） | AC-22 部分 |
 | SoD 豁免登记与冻结人提示 | 008, 009 | 未实现 | AC-22 部分 |
-| 对象扩展（Architecture/Component/Release） | 016–019 | 未实现 | AC-28 |
+| 对象扩展（Architecture/Component/Release） | 016–019 | **已实现**（新增三类对象；Architecture/Component 受详实文档机器校验；Release 仅引用已冻结基线并固定成员修订快照；DesignItem 迁移期以 `metadata.design_layer` 区分，且同一需求禁止 DesignItem 与 Architecture 并行表达；新类型纳入 BP_UNMAPPED 与 BP 视图） | AC-28 相关 |
 | AI 草稿独立状态与人工接管 | 024–026 | **已实现**（`AI_DRAFT` 独立入库、不可直接送审、机器校验不改变状态、接管或编辑即转 `DRAFT` 并留痕） | AC-24 已覆盖 |
 | 决策签名（生成/离线验签/失效检测/基线门禁） | 044–047, 049 | **已实现**（复用 `desktop/signature.py`，篡改即失效，无有效签名不得入基线） | AC-23 已覆盖 |
 | 签名器不可用时的 `unsigned` 显式标注 | 048 | 未实现（当前仅表现为基线拒绝，未在界面单独标注 `unsigned`） | AC-23 部分 |

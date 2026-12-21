@@ -38,6 +38,8 @@ from yuleosh.evidence.workproduct_store import (
 DOCUMENT_SECTIONS = {
     "Requirement": ("需求背景", "功能需求", "接口与约束", "验收标准", "风险与假设"),
     "DesignItem": ("设计背景", "架构与组件", "接口设计", "数据与控制流", "验证与追踪"),
+    "Architecture": ("架构背景", "组件划分", "接口与交互", "资源与分配", "验证与追踪"),
+    "Component": ("组件背景", "实现边界", "接口与数据", "约束与异常", "单元验证"),
     "CodeChange": ("变更背景", "实现说明", "接口与兼容性", "验证方案", "风险与回滚"),
     "Review": ("评审范围", "检查依据", "发现与分析", "结论与建议", "后续行动"),
     "TestCase": ("测试目标", "前置条件", "测试数据", "测试步骤", "预期结果", "异常与边界"),
@@ -45,6 +47,10 @@ DOCUMENT_SECTIONS = {
 
 # REQ-WP-150/151：AI 只起草这四类材料；Review 的结论属于人类职责，AI 不得生成。
 AI_DOCUMENT_TYPES = ("Requirement", "DesignItem", "CodeChange", "TestCase")
+# REQ-WP-016：新增对象同样按详实文档受机器校验（Release 走结构化基线引用校验）。
+DETAILED_DOCUMENT_TYPES = AI_DOCUMENT_TYPES + ("Architecture", "Component")
+# REQ-WP-017：DesignItem 迁移期以 design_layer 区分架构与详细设计。
+DESIGN_LAYERS = ("architecture", "detailed_design")
 REVIEW_ROLES = {"admin", "reviewer", "quality_manager"}
 BASELINE_ROLES = {"admin", "quality_manager"}
 REPORT_KINDS = ("cppcheck", "junit", "cobertura")
@@ -125,8 +131,17 @@ _TRACE_PAIRS = {
     frozenset(("Requirement", "Review")),
     frozenset(("DesignItem", "Review")),
     frozenset(("TestRun", "Review")),
+    # REQ-WP-016：架构 / 详细设计 / 发布对象的追溯关系。
+    frozenset(("Requirement", "Architecture")),
+    frozenset(("Architecture", "Component")),
+    frozenset(("Component", "CodeChange")),
+    frozenset(("Component", "TestCase")),
+    frozenset(("Architecture", "Review")),
+    frozenset(("Component", "Review")),
+    frozenset(("Release", "Baseline")),
 }
-for _other in ("Requirement", "DesignItem", "CodeChange", "TestCase", "TestRun"):
+for _other in ("Requirement", "DesignItem", "Architecture", "Component",
+               "CodeChange", "TestCase", "TestRun"):
     _TRACE_PAIRS.add(frozenset(("Defect", _other)))
 
 
@@ -277,7 +292,67 @@ class WorkProductService:
             raise InvalidTransition("TestRun records can only be created by real execution")
         if not str(payload.get("title") or "").strip():
             raise ValidationError("title is required")
+        if object_type == "DesignItem":
+            self._validate_design_layer(payload.get("metadata") or {})
+        if object_type == "Release":
+            # REQ-WP-018：发布对象只引用已冻结基线，不直接包含可编辑对象。
+            payload.update(self._validate_release(payload))
         return self.store.create(object_type, payload, actor=actor or "", status=status)
+
+    @staticmethod
+    def _validate_design_layer(metadata: dict) -> None:
+        """REQ-WP-017：迁移期用 design_layer 区分架构与详细设计。"""
+        layer = (metadata or {}).get("design_layer")
+        if layer is None:
+            return
+        if str(layer) not in DESIGN_LAYERS:
+            raise ValidationError(
+                "metadata.design_layer must be one of " + ", ".join(DESIGN_LAYERS)
+            )
+
+    def _validate_release(self, payload: dict, current: dict | None = None) -> dict:
+        """校验 Release 的基线引用，并把冻结成员快照固定到 metadata（REQ-WP-018）。"""
+        merged = dict(current or {})
+        merged.update(payload or {})
+        baseline_ids = merged.get("baseline_ids")
+        if not isinstance(baseline_ids, list) or not baseline_ids:
+            raise ValidationError("Release requires baseline_ids referencing frozen baselines")
+        normalized = [str(item).strip() for item in baseline_ids]
+        if any(not item for item in normalized) or len(set(normalized)) != len(normalized):
+            raise ValidationError("Release baseline_ids must be non-empty unique identifiers")
+        if not str(merged.get("target_env") or "").strip():
+            raise ValidationError("Release requires target_env")
+        if not str(merged.get("release_notes") or "").strip():
+            raise ValidationError("Release requires release_notes")
+        resolved = []
+        for baseline_id in normalized:
+            try:
+                baseline = self.store.get(baseline_id)
+            except NotFoundError as exc:
+                raise ValidationError(f"Release references unknown baseline: {baseline_id}") from exc
+            if baseline.get("object_type") != "Baseline" or baseline.get("status") != "BASELINED":
+                raise ValidationError(
+                    f"Release may only reference frozen baselines: {baseline_id}"
+                )
+            resolved.append({
+                "baseline_id": baseline["id"],
+                "revision": baseline["revision"],
+                "sha256": baseline["sha256"],
+                "members": [
+                    {"object_id": member.get("object_id"),
+                     "revision": member.get("revision"),
+                     "sha256": member.get("sha256")}
+                    for member in baseline.get("members") or []
+                ],
+            })
+        metadata = dict(merged.get("metadata") or {})
+        metadata["release"] = {"baselines": resolved, "resolved_at": _now()}
+        return {
+            "baseline_ids": normalized,
+            "target_env": str(merged["target_env"]).strip(),
+            "release_notes": str(merged["release_notes"]).strip(),
+            "metadata": metadata,
+        }
 
     def get(self, object_id: str, revision: int | None = None) -> dict:
         return self.store.get(object_id, revision)
@@ -301,6 +376,12 @@ class WorkProductService:
         forbidden = {"id", "object_type", "status", "reviews", "machine_check", "created_by", "actor", "actor_id"}
         if forbidden.intersection(data):
             raise ValidationError("Governance and identity fields cannot be edited directly")
+        if current["object_type"] == "DesignItem":
+            metadata = dict(current.get("metadata") or {})
+            metadata.update(dict(data.get("metadata") or {}))
+            self._validate_design_layer(metadata)
+        if current["object_type"] == "Release":
+            data = {**data, **self._validate_release(data, current)}
         plan = self._edit_with_stale_plan(current, data, actor)
         return self.store.update_many(plan, actor=actor or "", validator=None)[0]
 
@@ -626,6 +707,33 @@ class WorkProductService:
         if frozenset((source["object_type"], target["object_type"])) not in _TRACE_PAIRS:
             raise TraceError(f"Trace type matrix rejects {source['object_type']} -> {target['object_type']}")
 
+    def _reject_parallel_design(self, source: dict, target: dict) -> None:
+        """REQ-WP-017：同一需求不得同时用 DesignItem 与 Architecture 表达。"""
+        pair = {source["object_type"], target["object_type"]}
+        requirement = next(
+            (item for item in (source, target) if item["object_type"] == "Requirement"), None,
+        )
+        if requirement is None:
+            return
+        if "DesignItem" in pair:
+            conflicting = "Architecture"
+        elif "Architecture" in pair:
+            conflicting = "DesignItem"
+        else:
+            return
+        for link in requirement.get("links", []) or []:
+            other_id = link.get("target_id") or link.get("source_id")
+            if not other_id:
+                continue
+            try:
+                other = self.store.get(other_id)
+            except NotFoundError:
+                continue
+            if other.get("object_type") == conflicting:
+                raise TraceError(
+                    "DesignItem 与 Architecture 不得并行表达同一需求（REQ-WP-017）"
+                )
+
     def _graph_path_exists(self, objects: dict[str, dict], start: str, goal: str) -> bool:
         queue = [start]
         seen = {start}
@@ -649,6 +757,7 @@ class WorkProductService:
         if target_expected_revision is not None and target["revision"] != target_expected_revision:
             raise RevisionConflict("Target revision conflict")
         self._check_pair(source, target)
+        self._reject_parallel_design(source, target)
         if any((l.get("target_id") or l.get("source_id")) == target_id for l in source.get("links", []) or []):
             raise TraceError("Duplicate trace link")
         objects = {item["id"]: item for item in self.store.list()}
@@ -1135,8 +1244,11 @@ class WorkProductService:
             ):
                 add("AI_UNREVIEWED", item["id"],
                     "AI-generated candidate awaiting human takeover")
-            # REQ-WP-125：缺少过程域/BP 映射，无法进入 ASPICE 过程域视图。
-            if item["object_type"] in ("Requirement", "DesignItem", "CodeChange", "TestCase"):
+            # REQ-WP-125/019：缺少过程域/BP 映射，无法进入 ASPICE 过程域视图。
+            if item["object_type"] in (
+                "Requirement", "DesignItem", "Architecture", "Component",
+                "CodeChange", "TestCase", "Release",
+            ):
                 if not item.get("process_area") or not item.get("bp"):
                     add("BP_UNMAPPED", item["id"],
                         "No process_area/bp mapping; cannot enter the ASPICE BP view")
@@ -1144,16 +1256,18 @@ class WorkProductService:
                 add("TEST_FAILED", item["id"], f"Real execution result: {status}")
             check = item.get("machine_check") or {}
             # REQ-WP-073：不信任持久化的绿色标记，按当前定义重算。
-            recomputed = machine_findings(item) if item["object_type"] in AI_DOCUMENT_TYPES else []
+            recomputed = machine_findings(item) if item["object_type"] in DETAILED_DOCUMENT_TYPES else []
             if recomputed or not check.get("ok") or check.get("findings") \
                     or check.get("definition_sha256") != item["definition_sha256"]:
-                if item["object_type"] in AI_DOCUMENT_TYPES:
+                if item["object_type"] in DETAILED_DOCUMENT_TYPES:
                     add("CHECK_FAILED", item["id"], "Machine check does not cover the current definition")
             if status == "REJECTED":
                 add("REJECTED", item["id"], "Human review rejected this revision")
             if status == "READY_FOR_REVIEW":
                 add("REVIEW_PENDING", item["id"], "Awaiting attributable human review")
-            if item["object_type"] in ("Requirement", "DesignItem", "CodeChange", "TestCase") and not item.get("links"):
+            if item["object_type"] in (
+                "Requirement", "DesignItem", "Architecture", "Component", "CodeChange", "TestCase",
+            ) and not item.get("links"):
                 add("MISSING_TRACE", item["id"], "No versioned trace links")
             for link in item.get("links", []) or []:
                 findings = self._validate_link(item, link, unlocked=False)

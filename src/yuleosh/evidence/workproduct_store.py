@@ -28,6 +28,8 @@ from typing import Any, Callable, Iterator
 OBJECT_TYPES = (
     "Requirement", "DesignItem", "CodeChange", "TestCase", "TestRun",
     "Review", "Defect", "Baseline",
+    # REQ-WP-016：v1.1 扩展为 11 类。
+    "Architecture", "Component", "Release",
 )
 
 

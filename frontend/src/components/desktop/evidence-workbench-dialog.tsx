@@ -175,7 +175,7 @@ interface AuditVerificationState {
 
 type WorkbenchTab = "editor" | "trace" | "tests" | "baselines" | "defects" | "aspice" | "audit";
 
-const KINDS = ["Requirement", "DesignItem", "CodeChange", "TestCase", "Review"];
+const KINDS = ["Requirement", "DesignItem", "Architecture", "Component", "CodeChange", "TestCase", "Review"];
 // REQ-WP-151：AI 只起草四类材料。评审结论属于人类职责，因此 AI 类型不含 Review。
 const AI_KINDS = ["Requirement", "DesignItem", "CodeChange", "TestCase"];
 const SEVERITIES = ["critical", "high", "medium", "low"];

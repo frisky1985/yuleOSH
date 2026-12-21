@@ -13,7 +13,7 @@ import pytest
 
 from yuleosh.evidence.audit_pack import create_audit_pack
 from yuleosh.evidence.workproduct_ai import AIGenerationError, WorkProductAI
-from yuleosh.evidence.workproduct_service import ValidationError, WorkProductService
+from yuleosh.evidence.workproduct_service import TraceError, ValidationError, WorkProductService
 from yuleosh.evidence.workproduct_store import IntegrityError
 
 
@@ -21,6 +21,8 @@ HEADINGS = {
     "Requirement": ("需求背景", "功能需求", "接口与约束", "验收标准", "风险与假设"),
     "DesignItem": ("设计背景", "架构与组件", "接口设计", "数据与控制流", "验证与追踪"),
     "CodeChange": ("变更背景", "实现说明", "接口与兼容性", "验证方案", "风险与回滚"),
+    "Architecture": ("架构背景", "组件划分", "接口与交互", "资源与分配", "验证与追踪"),
+    "Component": ("组件背景", "实现边界", "接口与数据", "约束与异常", "单元验证"),
     "TestCase": ("测试目标", "前置条件", "测试数据", "测试步骤", "预期结果", "异常与边界"),
 }
 
@@ -771,3 +773,104 @@ def test_audit_pack_carries_bp_level_aspice_coverage(tmp_path):
     swe1 = aspice["processes"]["SWE.1"]
     assert any(bp["id"] == "SWE.1.BP1" and bp["evidence_count"] == 1 for bp in swe1["bps"])
     assert all("bps" in process for process in aspice["processes"].values())
+
+
+def _approved(service, kind="Requirement"):
+    obj = service.create(kind, {"title": f"approved-{kind}", "content": document(kind)},
+                         actor=actor("developer"))
+    service.machine_check(obj["id"], 1, actor=actor("developer"))
+    service.submit(obj["id"], 1, actor=actor("developer"))
+    return service.review(obj["id"], 1, "APPROVED", "人工确认", actor=actor("reviewer", "reviewer-1"))
+
+
+def test_architecture_and_component_are_machine_checked_documents(tmp_path):
+    """REQ-WP-016：新增架构/组件对象按详实文档受机器校验，并可映射到 BP。"""
+    service = WorkProductService(tmp_path)
+    cases = {"Architecture": ("SWE.2", "SWE.2.BP1"), "Component": ("SWE.3", "SWE.3.BP1")}
+    for kind, (area, bp) in cases.items():
+        obj = service.create(kind, {
+            "title": kind, "content": document(kind), "process_area": area, "bp": bp,
+        }, actor=actor("developer"))
+        assert obj["object_type"] == kind
+        checked = service.machine_check(obj["id"], 1, actor=actor("developer"))
+        assert checked["machine_check"]["ok"] is True
+
+    short = service.create("Architecture", {"title": "短", "content": "# 架构背景\n\n不完整"},
+                           actor=actor("developer"))
+    failed = service.machine_check(short["id"], 1, actor=actor("developer"))
+    assert failed["machine_check"]["ok"] is False
+
+
+def test_release_only_references_frozen_baselines(tmp_path):
+    """REQ-WP-018：Release 只引用已冻结基线，并固定成员修订快照。"""
+    service = WorkProductService(tmp_path)
+    approved = _approved(service)
+    baseline = service.freeze_baseline("BL-1", [approved["id"]], actor=actor("admin", "admin-1"))
+    base_payload = {"title": "R", "target_env": "AUTOSAR", "release_notes": "首发"}
+
+    for baseline_ids in ([], ["NOPE"], [baseline["id"], baseline["id"]], [approved["id"]]):
+        with pytest.raises(ValidationError):
+            service.create("Release", {**base_payload, "baseline_ids": baseline_ids},
+                           actor=actor("developer"))
+
+    release = service.create("Release", {
+        **base_payload, "baseline_ids": [baseline["id"]],
+    }, actor=actor("developer"))
+    resolved = release["metadata"]["release"]["baselines"][0]
+    assert resolved["baseline_id"] == baseline["id"]
+    assert resolved["members"][0] == {
+        "object_id": approved["id"], "revision": approved["revision"],
+        "sha256": approved["sha256"],
+    }
+    with pytest.raises(ValidationError):
+        service.update(release["id"], {"baseline_ids": [approved["id"]]}, 1,
+                       actor=actor("developer"))
+
+
+def test_design_layer_and_no_parallel_design_expression(tmp_path):
+    """REQ-WP-017：design_layer 取值受控，且同一需求不得并行表达两套设计。"""
+    service = WorkProductService(tmp_path)
+    with pytest.raises(ValidationError):
+        service.create("DesignItem", {
+            "title": "D", "content": document("DesignItem"),
+            "metadata": {"design_layer": "layered"},
+        }, actor=actor("developer"))
+
+    design = service.create("DesignItem", {
+        "title": "D", "content": document("DesignItem"),
+        "metadata": {"design_layer": "architecture"},
+    }, actor=actor("developer"))
+    requirement = service.create("Requirement", {
+        "title": "R", "content": document(),
+    }, actor=actor("developer"))
+    service.link(requirement["id"], design["id"], 1, actor=actor("developer"))
+
+    architecture = service.create("Architecture", {
+        "title": "A", "content": document("Architecture"),
+    }, actor=actor("developer"))
+    current = service.get(requirement["id"])
+    with pytest.raises(TraceError):
+        service.link(requirement["id"], architecture["id"], current["revision"],
+                     actor=actor("developer"))
+
+
+def test_extended_types_enter_bp_view_and_unmapped_queue(tmp_path):
+    """REQ-WP-019：新类型同样进入 BP 视图；缺映射时进入 BP_UNMAPPED。"""
+    service = WorkProductService(tmp_path)
+    architecture = service.create("Architecture", {
+        "title": "A", "content": document("Architecture"),
+        "process_area": "SWE.2", "bp": "SWE.2.BP1",
+    }, actor=actor("developer"))
+    unmapped = service.create("Component", {
+        "title": "C", "content": document("Component"),
+    }, actor=actor("developer"))
+
+    swe2 = service.aspice_mapping()["processes"]["SWE.2"]
+    bp = next(item for item in swe2["bps"] if item["id"] == "SWE.2.BP1")
+    assert any(entry.get("object_id") == architecture["id"] for entry in bp["evidence"])
+
+    queue = service.exception_queue()
+    unmapped_ids = {item["object_id"] for item in queue["items"]
+                    if item["category"] == "BP_UNMAPPED"}
+    assert unmapped["id"] in unmapped_ids
+    assert architecture["id"] not in unmapped_ids
