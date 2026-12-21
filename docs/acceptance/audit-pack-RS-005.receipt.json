@@ -1,0 +1,24 @@
+{
+  "boundary": "本包来自示范链路项目，用于验证打包与独立复算能力；不构成批准、放行或 ASPICE 合规结论。",
+  "chain": {
+    "Architecture": "WP-fee150932394494a",
+    "Baseline": "BL-598c2bae29ca4f8a",
+    "CodeChange": "WP-fdd5fc5fb9974aa2",
+    "Component": "WP-5d1eff63e3654126",
+    "Requirement": "WP-0041c5cd0b754bae",
+    "TestCase": "WP-2a431f6371d846f1",
+    "TestRun": "RUN-2315ace668034448"
+  },
+  "generated_at": "2026-12-21T12:08:02.622259+00:00",
+  "generated_by": "AC-32 示范链路（与自动验收测试同一代码路径）",
+  "pack": "docs/acceptance/audit-pack-RS-005.zip",
+  "requirement": "RS-005",
+  "sha256": "54eee5356b94aa332512fc14aaa8ba94874e8c274bbee7618f47d0731685c7e4",
+  "size": 42615,
+  "source": "docs/spec.md:139-142",
+  "statement": "The system SHALL generate a traceability matrix (Req ↔ Design ↔ Code ↔ Test) on each release; The system SHALL export a compliance pack for ASPICE audit",
+  "verify": {
+    "manifest_sha256": null,
+    "ok": true
+  }
+}

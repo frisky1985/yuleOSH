@@ -7,6 +7,7 @@ import hashlib
 import json
 import sys
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -935,9 +936,17 @@ def test_one_real_requirement_end_to_end_slice_with_raw_evidence(tmp_path, monke
     developer = actor("developer", "slice-author")
 
     requirement = service.create("Requirement", {
-        "title": "合法通信报文必须在五十毫秒内确认",
-        "content": document(), "process_area": "SWE.1", "bp": "SWE.1.BP1",
+        "title": "RS-005 追溯矩阵与 ASPICE 合规包",
+        "content": document(),
+        "metadata": {
+            "requirement_id": "RS-005", "source": "docs/spec.md:139-142",
+            "statement": "The system SHALL generate a traceability matrix (Req ↔ Design ↔ Code ↔ Test) "
+                         "on each release; The system SHALL export a compliance pack for ASPICE audit",
+        },
+        "process_area": "SWE.1", "bp": "SWE.1.BP1",
     }, actor=developer)
+    # Q-8 已决：首期示范链路使用真实需求 RS-005，而不是虚构用例。
+    assert requirement["metadata"]["requirement_id"] == "RS-005"
     architecture = service.create("Architecture", {
         "title": "通信状态机与报文解析器架构", "content": document("Architecture"),
         "process_area": "SWE.2", "bp": "SWE.2.BP1",
@@ -1331,4 +1340,27 @@ def test_independent_review_rejects_unattributable_or_unverified_claims(tmp_path
         with pytest.raises(ReviewRecordError):
             validate_review_record(record)
             pytest.fail(f"{label} 不应通过校验")
+
+
+def test_committed_rs005_sample_pack_is_independently_recomputable():
+    """REQ-WP-204/AC-32：仓库内 RS-005 示范链路审核包可被独立复算。"""
+    pack = Path(__file__).resolve().parents[1] / "docs" / "acceptance" / "audit-pack-RS-005.zip"
+    assert pack.is_file(), "示范链路审核包样例缺失"
+    result = verify_audit_pack(pack)
+    assert result["ok"] is True
+
+    raw = pack.read_bytes()
+    receipt = json.loads(
+        (pack.parent / "audit-pack-RS-005.receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["requirement"] == "RS-005"
+    assert receipt["sha256"] == hashlib.sha256(raw).hexdigest()
+    assert receipt["size"] == len(raw)
+
+    with zipfile.ZipFile(pack) as archive:
+        names = set(archive.namelist())
+        index = archive.read("index.html").decode("utf-8")
+    assert {"manifest.json", "aspice.json", "index.html", "integrity.json"} <= names
+    # 索引必须写明"完整性不等于人工批准"，避免被当成放行材料。
+    assert "人工" in index and "certification=false" in index
 
