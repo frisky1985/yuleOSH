@@ -1159,6 +1159,15 @@ class WorkProductService:
                 findings = self._validate_link(item, link, unlocked=False)
                 if findings:
                     add("TRACE_DRIFT", item["id"], findings[0]["message"])
+        # 问题记录损坏同样属于证据完整性异常：逐文件上报，单个坏文件不拖垮队列。
+        from yuleosh.desktop import issues
+        try:
+            issue_report = issues.scan_issues(self.project_id)
+        except (FileNotFoundError, OSError):
+            issue_report = {"integrity_errors": []}
+        for entry in issue_report["integrity_errors"]:
+            add("EVIDENCE_INTEGRITY", entry.get("id"),
+                f"Corrupt issue record: {entry['details']['error']}")
         return {"items": items, "queue": items, "counts": counts, "total": len(items)}
 
     def aspice_mapping(self) -> dict:

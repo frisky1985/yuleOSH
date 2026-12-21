@@ -656,3 +656,24 @@ def test_editing_approved_or_baselined_item_is_stale_and_can_be_rechecked(tmp_pa
     assert "STALE" in categories and "CHECK_FAILED" in categories
     checked = service.machine_check(req["id"], changed["revision"], actor=actor("developer"))
     assert checked["status"] == "MACHINE_CHECKED"
+
+
+def test_corrupt_issue_is_reported_without_hiding_other_defects(tmp_path, monkeypatch):
+    """单个损坏的问题记录必须上报为证据完整性异常，其余记录照常可见。"""
+    monkeypatch.setenv("YULEOSH_DESKTOP_HOME", str(tmp_path))
+    project = tmp_path / "p"
+    project.mkdir()
+    (project / "project.json").write_text(json.dumps({"id": "p", "name": "P"}), encoding="utf-8")
+    service = WorkProductService(project, project_id="p")
+    defect = service.create_defect({"title": "ok", "description": "valid"}, actor=actor("developer"))
+    issue_dir = project / ".osh" / "issues"
+    (issue_dir / "BROKEN.json").write_text("{not json", encoding="utf-8")
+
+    from yuleosh.desktop import issues
+    report = issues.scan_issues("p")
+    assert [entry["id"] for entry in report["integrity_errors"]] == ["BROKEN"]
+    assert defect["metadata"]["issue_id"] in [entry["id"] for entry in report["issues"]]
+
+    queue = service.exception_queue()
+    integrity = [item for item in queue["items"] if item["category"] == "EVIDENCE_INTEGRITY"]
+    assert any(item["object_id"] == "BROKEN" for item in integrity)

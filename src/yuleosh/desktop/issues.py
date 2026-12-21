@@ -84,26 +84,48 @@ def _save(path: Path, data: dict) -> None:
 
 # ── Public API ────────────────────────────────────────────────────────────
 
-def list_issues(project_id: str) -> list[dict]:
+def _integrity_error(path: Path, error: Exception) -> dict:
+    """损坏的问题记录本身也是证据：必须可上报，而不是被静默跳过。"""
+    return {
+        "id": path.stem,
+        "kind": "Defect",
+        "title": path.stem,
+        "status": "CORRUPT",
+        "anomaly": "EVIDENCE_INTEGRITY",
+        "priority": 0,
+        "revision": None,
+        "content_sha256": None,
+        "details": {"error": f"{path}: {error}"},
+    }
+
+
+def scan_issues(project_id: str) -> dict:
+    """返回有效问题摘要与逐文件完整性错误，单个坏文件不影响其余记录。"""
     workspace._load_meta(project_id)
     d = _issue_dir(project_id)
-    issues = []
+    result: dict[str, list[dict]] = {"issues": [], "integrity_errors": []}
     if not d.is_dir():
-        return issues
+        return result
     for f in sorted(d.glob("*.json")):
         try:
             data = _load(f)
+            if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
+                raise ValueError("issue record must be an object with a non-empty id")
             sig = issue_signature_state(data)
-            issues.append({**{k: data.get(k) for k in (
+            result["issues"].append({**{k: data.get(k) for k in (
                 "id", "title", "severity", "status", "owner",
                 "created_at", "closed_at",
             )}, "signed": sig["signed"],
                 "signature_valid": sig["signature_valid"],
                 "content_changed": sig["content_changed"],
                 "signer_role": sig["signer_role"]})
-        except (json.JSONDecodeError, OSError):
-            continue
-    return issues
+        except (json.JSONDecodeError, OSError, AttributeError, TypeError, ValueError) as exc:
+            result["integrity_errors"].append(_integrity_error(f, exc))
+    return result
+
+
+def list_issues(project_id: str) -> list[dict]:
+    return scan_issues(project_id)["issues"]
 
 
 def create_issue(project_id: str, body: dict[str, Any]) -> dict:
