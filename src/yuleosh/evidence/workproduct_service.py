@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from yuleosh.desktop import signature as signing
 from yuleosh.evidence.workproduct_store import (
     IntegrityError,
     NotFoundError,
@@ -107,6 +108,9 @@ QUEUE_CATEGORIES = (
     # REQ-WP-120：v1.1 由 8 类扩为 10 类。
     "AI_UNREVIEWED", "BP_UNMAPPED",
 )
+
+# REQ-WP-044/047：决策签名绑定评审正文，验签时排除签名自身字段。
+_SIGNATURE_EXCLUDED = ("signature", "decision_signature")
 
 # Links are stored at both ends.  The matrix is symmetric unless stated otherwise.
 _TRACE_PAIRS = {
@@ -533,6 +537,9 @@ class WorkProductService:
         decision = str(decision or "").upper()
         if decision not in ("APPROVED", "REJECTED"):
             raise ValidationError("decision must be APPROVED or REJECTED")
+        # REQ-WP-006/007：作者不得批准自己的对象；违反即拒绝，不静默放行。
+        if decision == "APPROVED" and str(current.get("created_by") or "") == actor_id:
+            raise PermissionError("Author cannot approve their own work product (SoD)")
         findings = self._evidence_findings(current, unlocked=False)
         if findings:
             raise ValidationError(json.dumps({"message": "Evidence validation failed", "findings": findings}, ensure_ascii=False))
@@ -549,12 +556,39 @@ class WorkProductService:
             "record_sha256": current["record_sha256"],
         }
         review["signature"] = _sha(_canonical(review))
+        # REQ-WP-044/045：另附可离线独立验签的决策签名，覆盖决策与正文摘要。
+        review["decision_signature"] = self._sign_review(object_id, review, actor_id, role)
         reviews = list(current.get("reviews") or []) + [review]
         return self.store.transition(
             object_id, expected_revision, {"status": decision, "reviews": reviews}, actor=actor,
             event_type="reviewed", details={"decision": decision, "review_id": review["id"]},
             validator=validate,
         )
+
+    def _sign_review(self, object_id: str, review: dict, actor_id: str, role: str) -> dict:
+        """生成绑定评审正文的决策签名（REQ-WP-044/045）。"""
+        body = {k: v for k, v in review.items() if k not in _SIGNATURE_EXCLUDED}
+        return signing.build(
+            "workproduct-review", object_id, body, _SIGNATURE_EXCLUDED, actor_id, role,
+        )
+
+    def review_signature_state(self, object_id: str, review_id: str | None = None) -> dict:
+        """离线可复核的验签结果；内容被改后 signature_valid 必须为 False（REQ-WP-046/047）。"""
+        item = self.store.get(object_id)
+        reviews = list(item.get("reviews") or [])
+        if review_id:
+            reviews = [r for r in reviews if r.get("id") == review_id]
+        states = []
+        for review in reviews:
+            body = {k: v for k, v in review.items() if k not in _SIGNATURE_EXCLUDED}
+            state = signing.state(review.get("decision_signature"), body, _SIGNATURE_EXCLUDED)
+            states.append({
+                "review_id": review.get("id"),
+                "decision": review.get("decision"),
+                "revision": review.get("revision"),
+                **state,
+            })
+        return {"object_id": object_id, "reviews": states}
 
     def _check_pair(self, source: dict, target: dict) -> None:
         if source["id"] == target["id"]:
@@ -915,6 +949,17 @@ class WorkProductService:
                                  and r.get("record_sha256") == item["record_sha256"]), None)
                 if approval is None:
                     raise IntegrityError(f"Approval does not bind current member revision: {object_id}")
+                # REQ-WP-049：无有效决策签名的批准不得纳入基线。
+                approval_body = {
+                    k: v for k, v in approval.items() if k not in _SIGNATURE_EXCLUDED
+                }
+                signed = signing.state(
+                    approval.get("decision_signature"), approval_body, _SIGNATURE_EXCLUDED,
+                )
+                if not signed["signed"]:
+                    raise IntegrityError(f"Approval lacks a decision signature: {object_id}")
+                if not signed["signature_valid"]:
+                    raise IntegrityError(f"Approval signature is invalid: {object_id}")
                 # REQ-WP-096：溯源不完整的执行证据不得进入基线。
                 if item.get("provenance_incomplete"):
                     raise IntegrityError(f"Baseline member lacks provenance anchors: {object_id}")

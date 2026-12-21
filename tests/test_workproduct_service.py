@@ -34,7 +34,9 @@ def document(kind, seed="证据"):
     return f"# {kind}\n\n" + "\n\n".join(chunks)
 
 
-def actor(role="reviewer", user_id="human-1"):
+def actor(role="reviewer", user_id=None):
+    # PRD v1.1 REQ-WP-006：作者与批准人必须是不同身份，默认按角色区分。
+    user_id = user_id or f"{role}-user"
     return {"user_id": user_id, "role": role, "attributable": True}
 
 
@@ -91,7 +93,7 @@ def test_lifecycle_review_binding_comment_role_and_revision_conflict(tmp_path):
     assert approved["status"] == "APPROVED"
     assert approved["reviews"][-1]["revision"] == 1
     assert approved["reviews"][-1]["content_sha256"] == approved["content_sha256"]
-    assert approved["reviews"][-1]["actor_id"] == "human-1"
+    assert approved["reviews"][-1]["actor_id"] == "reviewer-user"
 
     edited = service.update(obj["id"], {"title": "R2"}, 1, actor=actor("developer"))
     # REQ-WP-030/031：已批准对象被改写后进入 STALE，而不是回落 DRAFT。

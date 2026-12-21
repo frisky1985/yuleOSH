@@ -38,7 +38,9 @@ def document(kind="Requirement"):
     return text
 
 
-def actor(role="reviewer", uid="human-1"):
+def actor(role="reviewer", uid=None):
+    # PRD v1.1 REQ-WP-006：作者与批准人必须是不同身份，默认按角色区分。
+    uid = uid or f"{role}-user"
     return {"user_id": uid, "email": f"{uid}@example.test", "role": role, "attributable": True}
 
 
@@ -397,6 +399,92 @@ def test_queue_flags_incomplete_provenance_under_integrity(tmp_path):
         if item["category"] == "EVIDENCE_INTEGRITY"
     ]
     assert run["id"] in integrity_ids
+
+
+def test_author_cannot_approve_own_work_product(tmp_path):
+    """REQ-WP-006/007：作者不得批准自己的对象，违反即拒绝。"""
+    service = WorkProductService(tmp_path)
+    # 使用同时具备评审权限的角色，确保拦截来自 SoD 而非角色权限。
+    author = actor("quality_manager", "qm-same")
+    req = service.create(
+        "Requirement", {"title": "SoD", "content": document("Requirement")}, actor=author
+    )
+    service.machine_check(req["id"], 1, actor=author)
+    service.submit(req["id"], 1, actor=author)
+
+    with pytest.raises(PermissionError, match="SoD"):
+        service.review(req["id"], 1, "APPROVED", "自己批准自己", actor=author)
+
+
+def test_review_decision_carries_verifiable_signature(tmp_path):
+    """REQ-WP-044/045/046：决策带可离线验签的签名，且状态可查。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    req = service.create(
+        "Requirement", {"title": "签名", "content": document("Requirement")}, actor=dev
+    )
+    service.machine_check(req["id"], 1, actor=dev)
+    service.submit(req["id"], 1, actor=dev)
+    approved = service.review(req["id"], 1, "APPROVED", "人工批准", actor=actor("reviewer"))
+
+    review = approved["reviews"][-1]
+    assert review["decision_signature"]["signature"]
+    assert review["decision_signature"]["kind"] == "workproduct-review"
+
+    state = service.review_signature_state(req["id"])
+    assert state["reviews"][-1]["signed"] is True
+    assert state["reviews"][-1]["signature_valid"] is True
+    assert state["reviews"][-1]["signer_role"] == "reviewer"
+
+
+def test_tampered_decision_content_invalidates_signature(tmp_path):
+    """REQ-WP-047：决策内容事后变化，签名必须判定无效。"""
+    from yuleosh.desktop import signature as signing
+
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    req = service.create(
+        "Requirement", {"title": "篡改验签", "content": document("Requirement")}, actor=dev
+    )
+    service.machine_check(req["id"], 1, actor=dev)
+    service.submit(req["id"], 1, actor=dev)
+    approved = service.review(req["id"], 1, "APPROVED", "原始意见", actor=actor("reviewer"))
+
+    review = dict(approved["reviews"][-1])
+    review["comment"] = "被篡改的批准意见"
+    body = {
+        k: v for k, v in review.items()
+        if k not in ("signature", "decision_signature")
+    }
+    state = signing.state(
+        review["decision_signature"], body, ("signature", "decision_signature")
+    )
+
+    assert state["signature_valid"] is False
+    assert state["content_changed"] is True
+
+
+def test_baseline_rejects_approval_without_decision_signature(tmp_path, monkeypatch):
+    """REQ-WP-049：缺少有效决策签名的批准不得纳入基线。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    req = service.create(
+        "Requirement", {"title": "无签名", "content": document("Requirement")}, actor=dev
+    )
+    service.machine_check(req["id"], 1, actor=dev)
+    service.submit(req["id"], 1, actor=dev)
+
+    # 模拟签名器不可用：批准仍落库，但签名明确缺失，而不是静默当成已签。
+    monkeypatch.setattr(
+        "yuleosh.evidence.workproduct_service.signing.build", lambda *args, **kwargs: {},
+    )
+    approved = service.review(req["id"], 1, "APPROVED", "批准", actor=actor("reviewer"))
+    assert approved["status"] == "APPROVED"
+
+    with pytest.raises(IntegrityError, match="decision signature"):
+        service.freeze_baseline(
+            "BL", [req["id"]], actor=actor("quality_manager", "qm-1")
+        )
 
 
 def test_markdown_test_case_is_a_detailed_document_with_steps(tmp_path):
