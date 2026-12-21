@@ -47,6 +47,8 @@ AI_DOCUMENT_TYPES = ("Requirement", "DesignItem", "CodeChange", "TestCase")
 REVIEW_ROLES = {"admin", "reviewer", "quality_manager"}
 BASELINE_ROLES = {"admin", "quality_manager"}
 REPORT_KINDS = ("cppcheck", "junit", "cobertura")
+# REQ-WP-190：执行类证据的性质取值；非 REAL 一律不得作为验证证据。
+EXECUTION_MODES = ("REAL", "SIMULATED", "STUBBED", "NOT_EXECUTED")
 
 
 def _parse_external_report(kind: str, raw: bytes) -> list[dict]:
@@ -665,9 +667,13 @@ class WorkProductService:
     def execute_test(self, test_case_id: str, argv: list[str], timeout_s: float = 60,
                      actor: Any = None, expected_revision: int | None = None,
                      tool_versions: dict | None = None, commit_sha: str | None = None,
-                     external_reports: list[dict] | None = None) -> dict:
+                     external_reports: list[dict] | None = None,
+                     execution_mode: str = "REAL") -> dict:
         if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in argv):
             raise ValidationError("argv must be a non-empty list of non-empty strings; shell execution is forbidden")
+        # REQ-WP-190：执行性质必须显式声明；未声明时不默认当成真实执行。
+        if execution_mode not in EXECUTION_MODES:
+            raise ValidationError(f"invalid execution_mode: {execution_mode}")
         try:
             timeout = float(timeout_s)
         except (TypeError, ValueError) as exc:
@@ -732,6 +738,7 @@ class WorkProductService:
         exit_code = None
         timed_out = False
         error = None
+        tool_status = "AVAILABLE"
         try:
             with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
                 try:
@@ -752,6 +759,9 @@ class WorkProductService:
                         exit_code = process.wait()
                 except (OSError, ValueError) as exc:
                     error = str(exc)
+                    # REQ-WP-193：工具缺失单独标记，不得记为 PASS 或用 SKIPPED 淡化。
+                    if isinstance(exc, FileNotFoundError):
+                        tool_status = "TOOL_UNAVAILABLE"
                     err.write(str(exc).encode("utf-8", "replace"))
         finally:
             duration = time.monotonic() - started
@@ -789,7 +799,8 @@ class WorkProductService:
             "tool_versions": versions,
             "env": env_snapshot,
             "provenance_incomplete": provenance_incomplete,
-            "execution_mode": "REAL",
+            "execution_mode": execution_mode,
+            "tool_status": tool_status,
             "external_reports": parsed_reports,
             "interpretation": "PASS only when the real process exit code is zero; NOT_RUN/SKIPPED are not PASS",
         }
@@ -827,7 +838,8 @@ class WorkProductService:
             "argv": list(argv), "exit_code": exit_code, "execution_status": status,
             "duration_s": duration, "timeout_s": timeout, "artifacts": artifacts,
             "commit_sha": commit_sha, "tool_versions": versions, "env": env_snapshot,
-            "provenance_incomplete": provenance_incomplete, "execution_mode": "REAL",
+            "provenance_incomplete": provenance_incomplete, "execution_mode": execution_mode,
+            "tool_status": tool_status,
             # REQ-WP-098：派生指标随附来源报告与工具版本；明细见 execution.json 原件。
             "external_reports": [
                 {k: v for k, v in entry.items() if k != "findings"}
@@ -914,6 +926,16 @@ class WorkProductService:
                     if run.get("provenance_incomplete"):
                         raise IntegrityError(
                             f"Baseline member relies on incomplete-provenance execution: {run['id']}"
+                        )
+                    # REQ-WP-191/193：非真实执行或工具不可用的证据不得进入基线。
+                    if run.get("execution_mode") != "REAL":
+                        raise IntegrityError(
+                            f"Baseline member relies on non-real execution: {run['id']} "
+                            f"({run.get('execution_mode')})"
+                        )
+                    if run.get("tool_status") == "TOOL_UNAVAILABLE":
+                        raise IntegrityError(
+                            f"Baseline member relies on unavailable tool: {run['id']}"
                         )
                 members.append({
                     "object_id": object_id, "object_type": item["object_type"],

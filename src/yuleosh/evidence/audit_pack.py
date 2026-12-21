@@ -80,6 +80,39 @@ def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None
         "snapshot": json.loads(files["snapshot-integrity.json"]),
         "statement": "记录/指针/事件哈希链及执行原始文件在快照前复核；审核包仍需独立 verify_audit_pack。",
     })
+    # REQ-WP-195：审核包必须单列非真实执行项，供审核人员判断证据可用性。
+    non_real = []
+    for name, raw in sorted(files.items()):
+        if "/revisions/" not in name or not name.endswith(".json"):
+            continue
+        try:
+            record = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(record, dict) or record.get("object_type") != "TestRun":
+            continue
+        mode = record.get("execution_mode")
+        tool_status = record.get("tool_status")
+        if mode != "REAL" or tool_status == "TOOL_UNAVAILABLE":
+            non_real.append({
+                "object_id": record.get("id"),
+                "execution_mode": mode,
+                "tool_status": tool_status,
+                "execution_status": record.get("execution_status"),
+                "source_reports": [
+                    item.get("source_report")
+                    for item in record.get("external_reports") or []
+                    if isinstance(item, dict)
+                ],
+            })
+    files["non-real-executions.json"] = _json_bytes({
+        "statement": (
+            "以下执行证据为模拟/桩/未执行或工具不可用，不得作为验证证据。"
+            "清单仅供审核人员判断证据可用性，不构成质量或合规结论。"
+        ),
+        "count": len(non_real),
+        "items": non_real,
+    })
     manifest = {
         "format": "yuleosh-workproduct-audit-pack-v1", "created_at": _now(),
         "project_id": service.project_id, "baseline_id": baseline_id,

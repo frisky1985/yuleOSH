@@ -279,6 +279,74 @@ def test_audit_pack_detects_tampered_external_report_original(tmp_path):
         verify_audit_pack(tampered)
 
 
+def test_execution_mode_must_be_declared_and_non_real_cannot_enter_baseline(tmp_path):
+    """REQ-WP-190/191：执行性质必须显式声明，非 REAL 不得进入基线。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    case = service.create(
+        "TestCase", {"title": "边界标注", "content": document("TestCase")}, actor=dev
+    )
+
+    with pytest.raises(ValidationError, match="invalid execution_mode"):
+        service.execute_test(
+            case["id"], [sys.executable, "-c", "print('ok')"], actor=dev,
+            execution_mode="PRETEND",
+        )
+
+    run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('ok')"], actor=dev,
+        commit_sha="abc123", tool_versions={"pytest": "8.0.0"}, execution_mode="SIMULATED",
+    )
+    assert run["execution_mode"] == "SIMULATED"
+    approved = _approved_case_with_run(service, case["id"], dev)
+    assert approved["status"] == "APPROVED"
+
+    with pytest.raises(IntegrityError, match="non-real execution"):
+        service.freeze_baseline("BL", [case["id"]], actor=actor("quality_manager", "qm-1"))
+
+
+def test_missing_tool_is_flagged_unavailable_and_never_pass(tmp_path):
+    """REQ-WP-193：工具缺失不得记为 PASS，也不得淡化处理。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    case = service.create(
+        "TestCase", {"title": "工具缺失", "content": document("TestCase")}, actor=dev
+    )
+
+    run = service.execute_test(
+        case["id"], ["/nonexistent/tool-xyz"], actor=dev,
+        commit_sha="abc123", tool_versions={"tool": "0.0"},
+    )
+
+    assert run["tool_status"] == "TOOL_UNAVAILABLE"
+    assert run["execution_status"] == "ERROR"
+    assert run["execution_status"] != "PASS"
+
+
+def test_audit_pack_lists_non_real_executions_separately(tmp_path):
+    """REQ-WP-195：审核包必须单列非真实执行项。"""
+    from yuleosh.evidence.audit_pack import create_audit_pack
+
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    case = service.create(
+        "TestCase", {"title": "非真实清单", "content": document("TestCase")}, actor=dev
+    )
+    run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('ok')"], actor=dev,
+        commit_sha="abc123", tool_versions={"pytest": "8.0.0"}, execution_mode="STUBBED",
+    )
+
+    pack = create_audit_pack(service)
+    with zipfile.ZipFile(pack) as zf:
+        listed = json.loads(zf.read("non-real-executions.json"))
+
+    assert listed["count"] == 1
+    assert listed["items"][0]["object_id"] == run["id"]
+    assert listed["items"][0]["execution_mode"] == "STUBBED"
+    assert "不构成质量或合规结论" in listed["statement"]
+
+
 def test_markdown_test_case_is_a_detailed_document_with_steps(tmp_path):
     service = WorkProductService(tmp_path)
     case = service.create("TestCase", {"title": "Markdown 用例", "content": document("TestCase")}, actor=actor("developer"))
