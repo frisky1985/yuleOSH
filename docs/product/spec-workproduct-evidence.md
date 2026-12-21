@@ -575,6 +575,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 签名器不可用时的 `unsigned` 显式标注 | 048 | 未实现（当前仅表现为基线拒绝，未在界面单独标注 `unsigned`） | AC-23 部分 |
 | 真相源与投影降级 | 067–069, 076–077 | **已实现**（`evidence/workproduct_projections.py`：从对象存储生成 Markdown/Excel/KG 只读投影；记录源摘要与文件 SHA，源变化或投影被改动均标过期；无投影回写路径；界面明确标注权威/投影/校验器/采集器角色） | AC-25 已覆盖 |
 | BP 级映射与 MAN.3 | 130, 134–139 | **已实现**（`evidence/aspice_view.py`：过程域→BP→证据三层下钻；BP 清单来自 `compliance/profiles/*.yaml`；无证据 BP 显示「无证据」；MAN.3 复用项目计划/里程碑/风险/问题记录；审核包携带 BP 级覆盖。v1.1 补充：执行证据按 `test_level`（UNIT/INTEGRATION/QUALIFICATION）分别归属 SWE.4.BP1/SWE.5.BP3/SWE.6.BP2，未声明层级不占位；非 MAN.3 过程域统一纳入 BP 声明产出文件（仅登记存在与 SHA）；每个 BP 显式 `checks_evaluated=false`，界面注明"有证据≠BP 通过"） | AC-28、AC-29 已覆盖 |
+| 全量过程域呈现（47 域 / 176 BP） | 134, 137, 186, 201 | **已实现（仅呈现与缺口，不含覆盖声明）**：视图范围由 profile 决定，不再硬编码 10 个过程域；逐过程域标注证据模型（`workproduct` / `risk_reuse` / `file_only` / `deferred`）。SYS/HWE/MLE 共 13 个过程域标为 `deferred` 并提示"证据模型尚未设计（§1.6.2 暂缓）"，只登记声明文件是否存在；MAN.5 复用既有风险登记（无 mitigation 不计为响应证据）。默认项目 0 覆盖、无任何默认证书或合规值；**SHALL NOT** 据此声称 176 BP 已全覆盖 | AC-28 相关（覆盖声明仍受 REQ-WP-201 限制） |
 | 机器溯源锚点（采集与基线门禁） | 092, 093, 095, 096 | **已实现**（commit/工具版本/环境采集、`provenance_incomplete`、基线拒绝不完整证据） | AC-26 已覆盖 |
 | 外部报告原件归档与解析回指 | 094, 097, 098 | **已实现**（原件+SHA 归档、cppcheck/junit/cobertura 解析并可回指文件与行、解析失败保留原件、审核包可复算原件篡改） | AC-27 已覆盖 |
 | 重复执行历史保留 | 099 | 由不可变修订存储保证，无独立测试 | — |

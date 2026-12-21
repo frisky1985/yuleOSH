@@ -297,9 +297,15 @@ describe("EvidenceWorkbenchDialog", () => {
     fetchMock.mockImplementationOnce((input: RequestInfo | URL) => {
       expect(String(input)).toBe(`${BASE}/aspice`);
       return jsonResponse({
+        scope: ["SWE.1", "SYS.1"],
+        process_area_count: 2,
+        bp_total: 5,
+        bp_with_evidence_total: 1,
         processes: {
           "SWE.1": {
             evidence_count: 1, coverage_pct: 50, bp_count: 2, bp_with_evidence: 1,
+            evidence_model: "workproduct",
+            evidence_model_label: "受治理对象 + profile 声明文件",
             bps: [
               {
                 id: "SWE.1.BP1", title: "识别需求", evidence_count: 1,
@@ -310,6 +316,11 @@ describe("EvidenceWorkbenchDialog", () => {
                 latest_review_status: "NO_EVIDENCE", missing: true, gap: "无证据：未找到该 BP 的证据",
               },
             ],
+          },
+          "SYS.1": {
+            evidence_count: 0, bp_count: 3, bp_with_evidence: 0,
+            evidence_model: "deferred", evidence_model_label: "证据模型未设计（PRD §1.6.2 暂缓）",
+            deferred: true, bps: [],
           },
         },
       });
@@ -323,6 +334,11 @@ describe("EvidenceWorkbenchDialog", () => {
     const bp2 = within(view).getByTestId("aspice-bp-SWE.1.BP2");
     expect(bp2).toHaveTextContent("无证据");
     expect(bp2).toHaveTextContent("0");
+    // REQ-WP-186：证据模型不同的过程域必须在界面上区分，不能同口径呈现。
+    expect(within(view).getByTestId("aspice-model-SWE.1")).toHaveTextContent("受治理对象");
+    expect(within(view).getByTestId("aspice-model-SYS.1")).toHaveTextContent("证据模型未设计");
+    expect(screen.getByTestId("aspice-summary")).toHaveTextContent("2 个过程域");
+    expect(screen.getByTestId("aspice-checks-note")).toHaveTextContent("checks_evaluated: false");
   });
 
   it("送审调用独立 submit 生命周期并携带 expected_revision", async () => {

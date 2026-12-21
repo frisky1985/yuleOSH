@@ -21,11 +21,31 @@ from typing import Any, Iterable
 
 import yaml
 
-# REQ-WP-130：视图范围固定覆盖 SWE.1–SWE.6、SUP.8–SUP.10 与 MAN.3。
+# REQ-WP-130：核心视图范围固定覆盖 SWE.1–SWE.6、SUP.8–SUP.10 与 MAN.3。
 VIEW_PROCESSES = (
     "SWE.1", "SWE.2", "SWE.3", "SWE.4", "SWE.5", "SWE.6",
     "SUP.8", "SUP.9", "SUP.10", "MAN.3",
 )
+
+# REQ-WP-186：系统/硬件/机器学习过程域的证据模型尚未设计，只做文件存在性登记。
+DEFERRED_PREFIXES = ("SYS.", "HWE.", "MLE.")
+
+EVIDENCE_MODELS = {
+    "workproduct": "受治理对象 + profile 声明文件",
+    "risk_reuse": "既有风险记录 + profile 声明文件",
+    "file_only": "仅登记 profile 声明文件是否存在",
+    "deferred": "证据模型未设计（PRD §1.6.2 暂缓）",
+}
+
+
+def _evidence_model(area_id: str) -> str:
+    if area_id in VIEW_PROCESSES:
+        return "workproduct"
+    if area_id == "MAN.5":
+        return "risk_reuse"
+    if area_id.startswith(DEFERRED_PREFIXES):
+        return "deferred"
+    return "file_only"
 
 PROFILE_DIR = Path(__file__).resolve().parents[1] / "compliance" / "profiles"
 
@@ -42,6 +62,10 @@ STATEMENT = (
 
 NO_EVIDENCE_GAP = (
     "无证据：未在对象存储或项目记录中找到该 BP 的证据（如实显示，不隐藏、不视为通过）。"
+)
+DEFERRED_GAP = (
+    "无证据：该过程域的证据模型尚未设计（PRD §1.6.2 暂缓），"
+    "当前只登记 profile 声明的文件是否存在；不得据此认为该 BP 已达成。"
 )
 
 
@@ -73,7 +97,7 @@ def load_bp_catalog(profile_dir: str | Path | None = None) -> dict[str, dict]:
             if key == "meta" or not isinstance(area, dict):
                 continue
             area_id = str(area.get("id") or "").strip().upper()
-            if area_id not in VIEW_PROCESSES:
+            if not area_id:
                 continue
             entry = catalog.setdefault(
                 area_id,
@@ -277,6 +301,33 @@ def _man3_evidence(bp_id: str, objects: list[dict],
     return evidence
 
 
+def _man5_evidence(bp_id: str, project_dir: Path | None) -> list[dict]:
+    """MAN.5 复用既有风险登记，不另造一套风险对象（与 REQ-WP-136 同口径）。"""
+    evidence: list[dict] = []
+    for risk in _load_risks(project_dir):
+        path = (MAN3_RISK_DIR / f"{risk.get('id')}.json").as_posix()
+        if bp_id == "MAN.5.BP2":
+            evidence.append({
+                "kind": "risk_analysis", "id": risk.get("id"),
+                "description": risk.get("description"), "level": risk.get("level"),
+                "path": path,
+            })
+        elif bp_id == "MAN.5.BP3":
+            mitigation = str(risk.get("mitigation") or "").strip()
+            if not mitigation:
+                continue
+            evidence.append({
+                "kind": "risk_response", "id": risk.get("id"),
+                "mitigation": mitigation, "level": risk.get("level"), "path": path,
+            })
+        elif bp_id == "MAN.5.BP4":
+            evidence.append({
+                "kind": "risk_status", "id": risk.get("id"),
+                "status": risk.get("status"), "level": risk.get("level"), "path": path,
+            })
+    return evidence
+
+
 def _dedupe(evidence: Iterable[dict]) -> list[dict]:
     seen: set[tuple] = set()
     result = []
@@ -310,10 +361,18 @@ def _bp_review_status(evidence: list[dict]) -> str:
 
 
 def build_aspice_view(objects: list[dict], project_dir: str | Path | None = None,
-                      profile_dir: str | Path | None = None) -> dict:
-    """构建过程域 → BP → 证据的三层视图（REQ-WP-130/134/135/138）。"""
+                      profile_dir: str | Path | None = None,
+                      scope: Iterable[str] | None = None) -> dict:
+    """构建过程域 → BP → 证据的三层视图（REQ-WP-130/134/135/138）。
+
+    默认范围为 profile 内全部过程域（并保证核心 10 个过程域始终出现）；
+    证据模型不同的过程域会显式标注，而不是用同一口径伪造覆盖率。
+    """
     catalog = load_bp_catalog(profile_dir)
     project_path = Path(project_dir) if project_dir is not None else None
+    areas = list(scope) if scope is not None else (
+        list(VIEW_PROCESSES) + sorted(set(catalog) - set(VIEW_PROCESSES))
+    )
 
     mapped: dict[str, list[dict]] = {}
     for item in objects:
@@ -323,7 +382,8 @@ def build_aspice_view(objects: list[dict], project_dir: str | Path | None = None
 
     processes: dict[str, dict] = {}
     gaps: list[dict] = []
-    for area_id in VIEW_PROCESSES:
+    for area_id in areas:
+        model = _evidence_model(area_id)
         definition = catalog.get(area_id)
         if definition is None:
             # 定义文件缺失时如实暴露，不伪造 BP 清单。
@@ -333,6 +393,8 @@ def build_aspice_view(objects: list[dict], project_dir: str | Path | None = None
                 "evidence": [], "evidence_count": 0, "evidence_types": [],
                 "gaps": [{"bp": None, "message": "未找到该过程域的 BP 定义文件（compliance/profiles/*.yaml）"}],
                 "certification": False, "compliant": None,
+                "evidence_model": model, "evidence_model_label": EVIDENCE_MODELS[model],
+                "deferred": model == "deferred",
             }
             gaps.append({
                 "process": area_id, "bp": None,
@@ -352,9 +414,12 @@ def build_aspice_view(objects: list[dict], project_dir: str | Path | None = None
             else:
                 # 其余过程域统一复用「BP 声明的产出文件」，只登记文件存在与 SHA。
                 evidence = _dedupe(evidence + _bp_file_evidence(project_path, bp))
+                if model == "risk_reuse":
+                    evidence = _dedupe(evidence + _man5_evidence(bp["id"], project_path))
             missing = not evidence
+            gap_text = DEFERRED_GAP if (missing and model == "deferred") else NO_EVIDENCE_GAP
             if missing:
-                area_gaps.append({"bp": bp["id"], "message": NO_EVIDENCE_GAP})
+                area_gaps.append({"bp": bp["id"], "message": gap_text})
             bp_entries.append({
                 "id": bp["id"],
                 "title": bp["title"],
@@ -366,7 +431,7 @@ def build_aspice_view(objects: list[dict], project_dir: str | Path | None = None
                 "evidence": evidence,
                 "latest_review_status": _bp_review_status(evidence),
                 "missing": missing,
-                "gap": NO_EVIDENCE_GAP if missing else None,
+                "gap": gap_text if missing else None,
             })
             area_evidence.extend(evidence)
 
@@ -390,6 +455,9 @@ def build_aspice_view(objects: list[dict], project_dir: str | Path | None = None
             "gaps": area_gaps,
             "certification": False,
             "compliant": None,
+            "evidence_model": model,
+            "evidence_model_label": EVIDENCE_MODELS[model],
+            "deferred": model == "deferred",
         }
         if area_gaps:
             missing_ids = [gap["bp"] for gap in area_gaps]
@@ -402,9 +470,15 @@ def build_aspice_view(objects: list[dict], project_dir: str | Path | None = None
                 ),
             })
 
+    total_bps = sum(entry["bp_count"] for entry in processes.values())
+    covered_bps = sum(entry["bp_with_evidence"] for entry in processes.values())
     return {
         "processes": processes,
-        "scope": list(VIEW_PROCESSES),
+        "scope": areas,
+        "core_scope": list(VIEW_PROCESSES),
+        "process_area_count": len(areas),
+        "bp_total": total_bps,
+        "bp_with_evidence_total": covered_bps,
         "gaps": gaps,
         # REQ-WP-134：BP 的 check 条目属于人工判断，机器只呈现证据存在性。
         "checks_evaluated": False,

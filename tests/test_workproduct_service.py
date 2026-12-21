@@ -286,11 +286,15 @@ def test_queue_has_eight_categories_and_aspice_makes_no_certification_claim(tmp_
     }
     assert any(i["category"] == "REVIEW_PENDING" for i in queue["items"])
     aspice = service.aspice_mapping()
-    # REQ-WP-130：视图覆盖 SWE.1–6、SUP.8–10 与 MAN.3。
-    assert set(aspice["processes"]) == {
+    # REQ-WP-130/186：核心 10 个过程域必须存在；其余过程域按 profile 一并呈现。
+    assert {
         "SWE.1", "SWE.2", "SWE.3", "SWE.4", "SWE.5", "SWE.6",
         "SUP.8", "SUP.9", "SUP.10", "MAN.3",
-    }
+    } <= set(aspice["processes"])
+    assert aspice["scope"][:10] == [
+        "SWE.1", "SWE.2", "SWE.3", "SWE.4", "SWE.5", "SWE.6",
+        "SUP.8", "SUP.9", "SUP.10", "MAN.3",
+    ]
     assert all(p["certification"] is False and p["compliant"] is None for p in aspice["processes"].values())
     assert "人工" in aspice["statement"]
     # REQ-WP-137：BP 清单来自版本化 profile，而非服务端硬编码。

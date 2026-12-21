@@ -73,12 +73,19 @@ export interface AspiceRow {
   bpCount: number;
   bpCovered: number;
   bps: AspiceBp[];
+  // REQ-WP-186：不同过程域的证据模型不同，界面必须显式区分。
+  evidenceModel: string;
+  evidenceModelLabel: string;
+  deferred: boolean;
 }
 
 export interface AspiceView {
   rows: AspiceRow[];
   gaps: AspiceGap[];
   certification: false;
+  processAreaCount: number;
+  bpTotal: number;
+  bpWithEvidenceTotal: number;
 }
 
 function recordOf(value: unknown): Record<string, unknown> {
@@ -270,7 +277,11 @@ export function buildAspiceView(payload: unknown): AspiceView {
     };
   });
 
-  const rows = ASPICE_PROCESSES.map((process) => {
+  const scope = Array.isArray(root.scope)
+    ? root.scope.map((entry) => canonicalProcess(String(entry))).filter(Boolean)
+    : [];
+  const order = scope.length ? scope : ASPICE_PROCESSES;
+  const rows = order.map((process) => {
     const raw = coverage.find(
       (entry) => canonicalProcess(entry.process ?? entry.process_id ?? entry.id ?? entry.key) === process,
     );
@@ -307,11 +318,22 @@ export function buildAspiceView(payload: unknown): AspiceView {
       bpCount: Number.isFinite(bpCount) ? bpCount : 0,
       bpCovered: Number.isFinite(bpCovered) ? bpCovered : 0,
       bps,
+      evidenceModel: textOf(raw?.evidence_model),
+      evidenceModelLabel: textOf(raw?.evidence_model_label),
+      deferred: raw?.deferred === true,
     };
   });
   const derivedGaps = rows
     .filter((row) => row.evidenceCount === 0 && !gaps.some((gap) => gap.process === row.process))
     .map((row) => ({ process: row.process, message: "未映射到工作产物证据", objectId: "" }));
 
-  return { rows, gaps: [...gaps, ...derivedGaps], certification: false };
+  return {
+    rows,
+    gaps: [...gaps, ...derivedGaps],
+    certification: false,
+    processAreaCount: Number(root.process_area_count ?? rows.length) || rows.length,
+    bpTotal: Number(root.bp_total ?? rows.reduce((sum, row) => sum + row.bpCount, 0)) || 0,
+    bpWithEvidenceTotal:
+      Number(root.bp_with_evidence_total ?? rows.reduce((sum, row) => sum + row.bpCovered, 0)) || 0,
+  };
 }

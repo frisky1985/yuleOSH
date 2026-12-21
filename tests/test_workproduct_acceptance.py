@@ -1203,3 +1203,56 @@ def test_every_view_bp_gets_real_evidence_in_end_to_end_slice(tmp_path, monkeypa
     assert sum(p["bp_with_evidence"] for p in empty_view["processes"].values()) == 0
     assert all(bp["missing"] for p in empty_view["processes"].values() for bp in p["bps"])
 
+
+def test_view_covers_all_profile_areas_with_explicit_evidence_models(tmp_path):
+    """REQ-WP-186：视图覆盖 profile 内全部过程域，但逐过程域标注证据模型。"""
+    from yuleosh.evidence.aspice_view import VIEW_PROCESSES, load_bp_catalog
+
+    catalog = load_bp_catalog()
+    view = WorkProductService(tmp_path).aspice_mapping()
+
+    # 与 PRD 一致的 176 个 BP / 47 个过程域；数量漂移必须由 profile 变更显式解释。
+    assert view["process_area_count"] == len(catalog) == 47
+    assert view["bp_total"] == sum(len(entry["bps"]) for entry in catalog.values()) == 176
+    # 核心 10 个过程域仍排在最前，既有视图次序不被弱化。
+    assert view["scope"][:10] == list(VIEW_PROCESSES)
+
+    models = {area: entry["evidence_model"] for area, entry in view["processes"].items()}
+    assert models["SWE.4"] == "workproduct"
+    assert models["MAN.5"] == "risk_reuse"
+    assert models["SUP.1"] == "file_only"
+    for area in ("SYS.1", "HWE.1", "MLE.1"):
+        assert models[area] == "deferred"
+        assert view["processes"][area]["deferred"] is True
+
+    # 没有任何证据时，全量 176 个 BP 都必须显示为缺口，且不产生合规声明。
+    assert view["bp_with_evidence_total"] == 0
+    assert all(bp["missing"] for entry in view["processes"].values() for bp in entry["bps"])
+    assert view["certification"] is False and view["checks_evaluated"] is False
+    sys_gap = next(bp for bp in view["processes"]["SYS.1"]["bps"] if bp["missing"])
+    assert "暂缓" in sys_gap["gap"]
+
+
+def test_man5_reuses_existing_risk_records(tmp_path):
+    """MAN.5 复用既有风险登记，不另造风险对象；无 mitigation 不得算作响应证据。"""
+    project = tmp_path / "risk-project"
+    project.mkdir()
+    (project / ".osh" / "risks").mkdir(parents=True)
+    (project / ".osh" / "risks" / "RSK-1.json").write_text(json.dumps({
+        "id": "RSK-1", "description": "实时性抖动", "level": "high",
+        "status": "open", "mitigation": "增加缓冲并持续度量",
+    }), encoding="utf-8")
+    (project / ".osh" / "risks" / "RSK-2.json").write_text(json.dumps({
+        "id": "RSK-2", "description": "内存占用", "level": "low", "status": "open",
+    }), encoding="utf-8")
+
+    view = WorkProductService(project, project_id="risk-project").aspice_mapping()
+    by_id = {bp["id"]: bp for bp in view["processes"]["MAN.5"]["bps"]}
+
+    assert {item["id"] for item in by_id["MAN.5.BP2"]["evidence"]} == {"RSK-1", "RSK-2"}
+    # RSK-2 没有 mitigation，不能充当风险响应证据。
+    assert [item["id"] for item in by_id["MAN.5.BP3"]["evidence"]] == ["RSK-1"]
+    assert {item["id"] for item in by_id["MAN.5.BP4"]["evidence"]} == {"RSK-1", "RSK-2"}
+    # BP1 是责任与升级路径的文档，风险记录不能替代。
+    assert by_id["MAN.5.BP1"]["missing"] is True
+
