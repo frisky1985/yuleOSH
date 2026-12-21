@@ -1,10 +1,28 @@
 # yuleOSH 可审核证据工作台 — 软件需求规格（PRD）
 
-> **版本**: v1.0.0
-> **状态**: 正式规约（重建版，替代已丢失的 v0.x 草案）
+> **版本**: v1.1.0
+> **状态**: 正式规约（v1.0 的向上扩展；v1.0 全部需求编号与语义保持不变）
 > **日期**: 2026-12-21
 > **规范文体**: RFC 2119（SHALL / SHALL NOT / SHOULD / MAY）
-> **输入源**: 产品方立项陈述 / ASPICE SWE.1–SWE.6、SUP.8–SUP.10 / ASPICE SUP.9 问题解决流程 / 现有 `desktop/issues.py`、`rbac/model.py`、`llm/client.py`
+> **输入源**: 产品方立项陈述 / ASPICE SWE.1–SWE.6、SUP.8–SUP.10、MAN.3 / 现有 `desktop/issues.py`、`rbac/model.py`、`llm/client.py`、`desktop/signature.py`、`evidence/compliance.py`、`aspice/tools/trace_check.py`
+
+### v1.1 变更摘要
+
+v1.1 不推翻 v1.0，而是在其上补齐**平台级视野**与**机器验证深度**。v1.0 的全部需求编号、状态机语义、验收标准继续有效。
+
+| 变更域 | 新增/修改 | 说明 |
+|:--|:--|:--|
+| 定位与范围 | 新增 §1.6、§1.7 | 区分"平台蓝图"与"本期实现范围"；确立唯一真相源 |
+| 职责分离 | 新增 REQ-WP-006~009 | 作者≠审核人、决策签名、豁免留痕 |
+| 对象模型 | 新增 REQ-WP-016~019 | `Architecture`/`Component`/`Release` 三类与 `AI_DRAFT` 独立状态 |
+| 决策签名 | 新增 §4.4（REQ-WP-044~049） | 复用 `desktop/signature.py`，决策内容可离线验签 |
+| 机器锚点 | 新增 REQ-WP-092~099 | 绑定 commit、工具版本、外部报告原始文件、环境快照 |
+| 过程域映射 | 修改 REQ-WP-130；新增 REQ-WP-134~139 | 下钻到 BP 级；纳入 MAN.3 |
+| 异常队列 | 修改 REQ-WP-120；新增 REQ-WP-125~129 | 由 8 类扩为 10 类 |
+| 能力边界 | 新增 §23（REQ-WP-190~195） | 模拟/桩/未执行必须显式标注 |
+| 分期交付 | 新增 §24（REQ-WP-200~205） | 以一条真实需求端到端为首期验收 |
+
+> **v1.1 新增需求当前均未实现**，实现状态见 §20.3。在实现与验收完成前，**SHALL NOT** 将本模块表述为"已按 PRD v1.1 完成"。
 
 ---
 
@@ -65,6 +83,66 @@
 
 ---
 
+## 1.6 平台定位与本期范围
+
+### 1.6.1 产品定位
+
+yuleOSH 在本模块内**SHALL** 被定位为：
+
+> **ASPICE 工作产品的生产、追溯、变更影响分析与评审协作平台**，
+> 而**SHALL NOT** 被定位为"ASPICE 自动认证工具"或"自动放行器"。
+
+平台承担三件事，且仅承担这三件事：
+
+| 层次 | 职责 | 不承担 |
+|:--|:--|:--|
+| 证据生产 | 生成详实的**候选材料**，组织成 ASPICE 工作产品形态 | 判定材料是否达标 |
+| 追溯管理 | 维护双向、版本化、可遍历的关系与变更影响 | 代替人决定影响是否可接受 |
+| 评审协作 | 提供异常优先入口、原始证据跳转、基线与差异 | 作出批准、放行、合规结论 |
+
+### 1.6.2 本期范围与暂缓范围
+
+- **REQ-WP-185** 本期实现范围**SHALL** 限定为：工作产品对象存储、生命周期、追溯、真实执行、基线、缺陷、异常队列、ASPICE 证据视图、审核包、AI 候选生成、Desktop API 与前端工作台。
+- **REQ-WP-186** 以下内容**SHALL** 明确列为暂缓范围，**SHALL NOT** 在验收中被计入"已完成"：
+
+| 暂缓项 | 原因 | 归属 |
+|:--|:--|:--|
+| 流水线各步骤（spec-check / prd / architecture / codegen 等）的改写 | 属既有流水线，不在本模块边界 | 后续独立变更 |
+| 知识图谱（KG）重构 | 需先完成 §1.7 的真相源迁移 | 后续独立变更 |
+| 176 个 BP 全覆盖 | 首期只做一条端到端链路，见 §24 | 分期交付 |
+| 硬件/系统层过程域（SYS.*、HWE.*） | 证据模型不同，需独立设计 | 后续版本 |
+| 多项目/多团队并发治理 | 本期单项目作用域 | 后续版本 |
+
+- **REQ-WP-187** 平台**SHALL NOT** 提供任何形式的"一键合规"或"自动放行"入口，包括但不限于：批量批准、自动关闭缺陷、自动冻结基线、自动判定 BP 达成。
+
+---
+
+## 1.7 唯一真相源与既有资产关系（架构决策 ADR-001）
+
+### 1.7.1 决策
+
+- **REQ-WP-067** 工作产品结构化对象存储（`.osh/workproducts`）**SHALL** 为追溯与状态的**唯一真相源**。
+- **REQ-WP-068** 所有文档、表格、图谱、报告与打包产物**SHALL** 被视为该真相源的**只读投影**，**SHALL NOT** 反向作为状态或关系的权威来源。
+- **REQ-WP-069** 当投影与对象存储不一致时，**SHALL** 以对象存储为准并标记投影为过期；**SHALL NOT** 以文档内容回写或"修正"对象存储。
+
+### 1.7.2 既有资产的角色划分
+
+| 既有资产 | v1.1 后的角色 | 明确不再承担 |
+|:--|:--|:--|
+| `aspice/tools/trace_check.py` | **一致性校验器**：对投影做机械检查，报告断链 | 追溯关系的权威定义 |
+| `docs/compliance/requirement-traceability-matrix.md` | **派生视图**：由对象存储导出，可随时重建 | 对外合规证据、人工维护的真相 |
+| `evidence/compliance.py` | **采集与打包器**：按审核包要求收集既有证据 | 生成新事实、判定完整性以外的事情 |
+| 知识图谱（KG）模块 | **检索与可视化索引**：加速定位与影响浏览 | 关系与状态的事实来源 |
+| MISRA / cppcheck 等外部工具报告 | **客观原始证据**：以原始文件 + SHA 形式归档 | 被解析后的摘要替代原件 |
+| 流水线 session steps / audit ledger | **过程日志**：佐证"何时由谁做了什么" | 工作产品的状态权威 |
+
+- **REQ-WP-076** 上述资产**SHALL** 在界面上标明其角色（权威 / 投影 / 校验器 / 采集器），**SHALL NOT** 让审核人员误以为多个来源具有同等权威。
+- **REQ-WP-077** 同一事实**SHALL NOT** 同时存在两个可写来源；若历史原因已存在，**SHALL** 尽快降级其中一个为只读投影。
+
+> 本条为架构决策，优先于任何实现便利。违反本条（例如以 Markdown 表格为准回写追溯关系）**SHALL** 被视为缺陷而非特性。
+
+---
+
 ## 2. 角色与权限
 
 - **REQ-WP-001** 系统**SHALL** 从请求身份解析操作者，**SHALL NOT** 信任请求体中的任何身份字段（`actor_id`、`reporter`、`role` 等）。
@@ -82,6 +160,13 @@
 
 - **REQ-WP-004** `viewer` 与 `auditor` **SHALL** 为只读：任何写操作返回 403。
 - **REQ-WP-005** 批准与退回**SHALL** 记录操作者标识、角色、时间、所依据的修订号与内容摘要。
+
+### 2.1 职责分离（SoD）
+
+- **REQ-WP-006** 对象的**作者**（含 AI 生成的发起人）**SHALL NOT** 同时作为该对象修订的批准人。
+- **REQ-WP-007** 违反 SoD 的批准请求**SHALL** 返回 403，并记录拒绝原因；**SHALL NOT** 静默放行。
+- **REQ-WP-008** 若组织确需由同一人兼任，**SHALL** 由 `admin` 显式登记豁免，豁免记录**SHALL** 含理由、范围、有效期与批准人，并**SHALL** 在审核包中单独列出。
+- **REQ-WP-009** 基线的**冻结人** **SHOULD NOT** 是集合内全部成员的作者；出现该情形时**SHALL** 在基线详情中提示。
 
 ---
 
@@ -105,14 +190,35 @@
 
   > **当前实现偏差 D-1**：仅接受 (a)，且 `DOCUMENT_SECTIONS` 未登记 `TestCase`，导致 (b) 无法通过校验。详见 §20。
 
+### 3.1 v1.1 对象扩展
+
+- **REQ-WP-016** 对象集合**SHALL** 由 v1.0 的 8 类扩展为 11 类，新增：
+
+| 对象 | 对应过程域 | 用途 | 关键字段 |
+|:--|:--|:--|:--|
+| `Architecture` | SWE.2 | 软件架构元素、接口、资源与分配关系 | `components`、`interfaces`、`allocated_requirements` |
+| `Component` | SWE.3 | 详细设计单元与实现边界 | `parent_architecture`、`code_paths`、`unit_constraints` |
+| `Release` | SUP.8 | 交付物版本，引用一个或多个基线 | `baseline_ids`、`target_env`、`release_notes` |
+
+- **REQ-WP-017** v1.0 的 `DesignItem` **SHALL** 视为 `Architecture` 与 `Component` 的合并前身；迁移期内**SHALL** 通过 `metadata.design_layer`（`architecture` / `detailed_design`）区分，**SHALL NOT** 在未迁移时同时存在两套并行表达。
+- **REQ-WP-018** `Release` **SHALL NOT** 直接包含可编辑对象，只**SHALL** 引用已冻结基线的精确成员。
+- **REQ-WP-019** 每个对象**SHALL** 可携带 `process_area`（如 `SWE.4`）与 `bp`（如 `SWE.4.BP1`）映射字段；缺失映射**SHALL** 进入异常队列（见 REQ-WP-125）。
+
+### 3.2 AI 草稿的独立状态
+
+- **REQ-WP-024** AI 生成的对象**SHALL** 以独立状态 `AI_DRAFT` 入库，**SHALL NOT** 与人工草稿共用 `DRAFT`。
+- **REQ-WP-025** `AI_DRAFT` **SHALL** 在列表、队列与审核包中可被单独筛选，使审核人员能识别"尚未人工复核的机器生成内容"。
+- **REQ-WP-026** `AI_DRAFT` **SHALL NOT** 直接进入 `READY_FOR_REVIEW`；**SHALL** 先经人工确认转为 `DRAFT`（视为人工接管）或直接编辑（编辑即视为接管）。
+
 ---
 
 ## 4. 状态机与人工决策
 
 ### 4.1 状态
 
-`DRAFT` → `MACHINE_CHECKED` → `READY_FOR_REVIEW` → `APPROVED` | `REJECTED`；`APPROVED` → `BASELINED`；`APPROVED` / `BASELINED` → `STALE`。
+`AI_DRAFT` → `DRAFT` → `MACHINE_CHECKED` → `READY_FOR_REVIEW` → `APPROVED` | `REJECTED`；`APPROVED` → `BASELINED`；`APPROVED` / `BASELINED` → `STALE`；`BASELINED` → `SUPERSEDED`。
 
+- **REQ-WP-023** `SUPERSEDED` **SHALL** 表示"该修订曾被基线化，但已被同对象的新基线修订取代"；它**SHALL NOT** 与 `STALE` 混用——`STALE` 是"失效待重审"，`SUPERSEDED` 是"已被新版本正式替代"。
 - **REQ-WP-020** 非法状态迁移**SHALL** 被拒绝并返回 409，且**SHALL NOT** 产生部分写入。
 - **REQ-WP-021** `APPROVED` 对象**SHALL NOT** 直接回到 `MACHINE_CHECKED`；必须先经修订或失效。
 - **REQ-WP-022** 每次状态变更**SHALL** 要求调用方提供 `expected_revision`；不匹配返回 409（乐观并发控制）。
@@ -132,6 +238,15 @@
 - **REQ-WP-041** 决策**SHALL** 绑定当时的 `revision` 与 `record_sha256`；内容事后变化则该决策**SHALL** 自动标记为失效（`valid: false`）。
 - **REQ-WP-042** 同一修订上的第二次决策**SHALL** 因修订已推进而返回 409，禁止"旧批准落到新修订"。
 - **REQ-WP-043** 决策人标识**SHALL** 非空且**SHALL NOT** 为 `ai` / `system` / `local` 等非归责占位符。
+
+### 4.4 决策签名与可验证性
+
+- **REQ-WP-044** 批准与退回**SHALL** 生成决策签名，**SHALL** 复用 `desktop/signature.py` 的既有签名机制，**SHALL NOT** 另造一套。
+- **REQ-WP-045** 签名内容**SHALL** 至少覆盖：`decision`、`object_id`、`revision`、`record_sha256`、`comment`、`actor_id`、`role`、`decided_at`。
+- **REQ-WP-046** 签名**SHALL** 可离线独立验证；审核包**SHALL** 附带验证方法与必要字段。
+- **REQ-WP-047** 对象内容或决策内容事后变化时，签名**SHALL** 被判定为无效，并在追溯视图与异常队列中显式报告。
+- **REQ-WP-048** 签名密钥不可用时**SHALL** 明确标记 `unsigned` 并给出原因，**SHALL NOT** 静默按"已签名"处理。
+- **REQ-WP-049** 缺少有效签名的批准**SHALL NOT** 被纳入基线；如需临时放行，**SHALL** 走 §2.1 的豁免登记。
 
 ---
 
@@ -206,6 +321,19 @@
 - **REQ-WP-090** 文档正文中出现的 "PASS / 测试通过" 叙述**SHALL NOT** 被当作执行证据；但「预期结果：PASS」作为用例定义**SHALL** 被保留，不得误删。
 - **REQ-WP-091** 证据复核**SHALL** 在持有存储锁的提交阶段再执行一次，防止校验与提交之间的竞态。
 
+### 8.1 溯源锚点（v1.1 新增）
+
+> 仅有"命令 + 原始日志"不足以回答"这次结果对应哪一版代码、哪一个工具"。以下锚点是机器验证的落地条件。
+
+- **REQ-WP-092** 每条 `TestRun` **SHALL** 记录 `commit_sha`；确实无法确定时**SHALL** 显式记为 `unknown`，**SHALL NOT** 猜测或留空。
+- **REQ-WP-093** 每条 `TestRun` **SHALL** 记录 `tool_versions`，至少含：测试框架版本、被测工具版本（如 cppcheck）、编译器/解释器版本。
+- **REQ-WP-094** 外部工具产生的报告（如 cppcheck XML/JSON、pytest junit、覆盖率 XML）**SHALL** 以**原始文件**归档并记录 SHA-256 与大小；解析结果**SHALL** 能回指原始文件中的位置（行号或节点路径）。
+- **REQ-WP-095** 每条 `TestRun` **SHALL** 记录环境快照 `env`（操作系统、架构、关键依赖版本），供复现判断。
+- **REQ-WP-096** 未绑定 `commit_sha` 或工具版本缺失的执行**SHALL** 标记 `provenance_incomplete: true`，并**SHALL NOT** 作为基线成员。
+- **REQ-WP-097** 解析器**SHALL NOT** 修改原始报告；解析失败时**SHALL** 保留原件并标记 `parse_error`，**SHALL NOT** 用摘要替代原件。
+- **REQ-WP-098** 覆盖率、静态分析计数等派生指标**SHALL** 标注其来源文件与工具版本，**SHALL NOT** 作为无出处的独立数字呈现。
+- **REQ-WP-099** 同一 `commit_sha` 上的多次执行**SHALL** 全部保留为独立记录，**SHALL NOT** 以"最新一次"覆盖历史。
+
 ---
 
 ## 9. 基线（SUP.8）
@@ -231,21 +359,37 @@
 
 ## 11. 异常队列（评审人员的第一入口）
 
-- **REQ-WP-120** 队列**SHALL** 覆盖且仅覆盖以下 8 类：
-  `EVIDENCE_INTEGRITY`、`STALE`、`TEST_FAILED`、`CHECK_FAILED`、`REJECTED`、`TRACE_DRIFT`、`MISSING_TRACE`、`REVIEW_PENDING`。
+- **REQ-WP-120** 队列**SHALL** 覆盖且仅覆盖以下 10 类（v1.1 由 8 类扩展）：
+  `EVIDENCE_INTEGRITY`、`STALE`、`TEST_FAILED`、`CHECK_FAILED`、`REJECTED`、`TRACE_DRIFT`、`MISSING_TRACE`、`REVIEW_PENDING`、`AI_UNREVIEWED`、`BP_UNMAPPED`。
 - **REQ-WP-121** 条目**SHALL** 含对象标识、类别、可读说明与建议动作。
 - **REQ-WP-122** 排序**SHALL** 体现风险优先级（证据完整性/失效优先于待评审）。
 - **REQ-WP-123** 存储完整性受损时，队列**SHALL** 显式报告完整性异常，**SHALL NOT** 降级为"空队列"。
 - **REQ-WP-124** 队列**SHALL NOT** 被当作"质量评分"或"合规结论"。
+- **REQ-WP-125** `BP_UNMAPPED` **SHALL** 表示对象缺少 `process_area` / `bp` 映射；该情形**SHALL NOT** 被静默忽略，因为无映射的证据无法进入 ASPICE 过程域视图。
+- **REQ-WP-126** `AI_UNREVIEWED` **SHALL** 表示存在处于 `AI_DRAFT`、尚未被人工接管的材料；该类**SHALL** 在列表中显示生成来源与生成时间。
+- **REQ-WP-127** `provenance_incomplete`（缺 `commit_sha` 或工具版本）的执行**SHALL** 归入 `EVIDENCE_INTEGRITY`，**SHALL NOT** 新增第 11 类。
+- **REQ-WP-128** 每条队列项**SHALL** 支持一键跳转到对应对象的原始证据，**SHALL NOT** 只给出结论性描述。
+- **REQ-WP-129** 队列**SHALL NOT** 提供"一键全部忽略/全部关闭"入口；关闭异常**SHALL** 逐项留下理由与操作人。
 
 ---
 
 ## 12. ASPICE 证据视图（非认证）
 
-- **REQ-WP-130** 视图**SHALL** 覆盖 `SWE.1`–`SWE.6`、`SUP.8`–`SUP.10`。
+- **REQ-WP-130** 视图**SHALL** 覆盖 `SWE.1`–`SWE.6`、`SUP.8`–`SUP.10` 与 `MAN.3`（v1.1 纳入项目管理过程域）。
 - **REQ-WP-131** 每个过程域**SHALL** 展示：已映射证据、覆盖计数、缺口说明。
 - **REQ-WP-132** 视图**SHALL** 显式标注 `certification: false`、`compliant: null`，并声明最终合规由人判断。
 - **REQ-WP-133** 视图**SHALL NOT** 出现"合规""通过认证""达标"等判定性表述。
+
+### 12.1 BP 级下钻（v1.1 新增）
+
+> 只到过程域的覆盖视图无法支撑审核——审核人员问的是"SWE.4 的哪个 BP 有证据"。
+
+- **REQ-WP-134** 视图**SHALL** 支持三层下钻：过程域 → BP（Base Practice）→ 具体证据对象。
+- **REQ-WP-135** 每个 BP **SHALL** 展示：已映射对象数量、这些对象的最新评审状态、缺口说明。
+- **REQ-WP-136** `MAN.3` **SHALL** 映射到既有的项目计划、风险、里程碑与问题记录，**SHALL NOT** 为满足视图而另造一套项目管理对象。
+- **REQ-WP-137** BP 清单**SHALL** 来自版本化的过程域定义文件（如现有 `compliance/profiles/*.yaml`），**SHALL NOT** 硬编码在前端或服务端逻辑中。
+- **REQ-WP-138** 无证据的 BP **SHALL** 显示为"无证据"，**SHALL NOT** 从视图中隐藏或折叠为通过。
+- **REQ-WP-139** BP 级覆盖结果**SHALL** 可被打包进审核包，供外部评审离线查看。
 
 ---
 
@@ -364,6 +508,22 @@
 | AC-20 | 前端批准需意见且二次确认；`NOT_RUN` 不显示为 PASS；常驻非裁决声明 | 173–178 | `evidence-workbench-dialog.test.tsx`、`evidence-workbench.test.ts` |
 | AC-21 | 后端全量回归通过；前端 Jest 全量通过；`tsc` 与生产构建通过 | 183, 184 | CI 全量执行 |
 
+### 18.1 v1.1 新增验收标准（当前均未实现，见 §20.3）
+
+| 编号 | 验收断言 | 覆盖需求 |
+|:--|:--|:--|
+| AC-22 | 作者尝试批准自己的对象返回 403；admin 豁免需记录理由、范围与有效期并出现在审核包 | 006–009 |
+| AC-23 | 决策可离线验签；`comment` 或 `record_sha256` 被篡改后签名判定无效并在队列中报告 | 044–049 |
+| AC-24 | AI 生成对象状态为 `AI_DRAFT`，可被单独筛选；未经人工接管不能被送审 | 024–026 |
+| AC-25 | 投影（Markdown/Excel/KG）与对象存储不一致时以存储为准，且投影被标记过期、不回写 | 067–077 |
+| AC-26 | `TestRun` 记录 `commit_sha`、`tool_versions`、`env`；缺失者标 `provenance_incomplete` 且不能进入基线 | 092–096 |
+| AC-27 | 外部工具报告以原件 + SHA 归档；解析结果可回指原件位置；解析失败保留原件并标 `parse_error` | 094, 097, 098 |
+| AC-28 | ASPICE 视图可下钻到 BP；无证据 BP 显示"无证据"而非隐藏或折叠为通过 | 134, 135, 138 |
+| AC-29 | `MAN.3` 有证据映射，且复用既有项目计划/风险/里程碑对象而非另建 | 130, 136 |
+| AC-30 | 模拟/桩/未执行产物标 `SIMULATED`/`STUBBED`/`NOT_EXECUTED`，且不能作为验证证据进入基线 | 190–195 |
+| AC-31 | 异常队列恒含 10 类，含 `AI_UNREVIEWED` 与 `BP_UNMAPPED`，且无"一键全部忽略" | 120, 125–129 |
+| AC-32 | 首期端到端切片：一条真实需求贯通 SWE.1→SWE.2→SWE.3→SWE.4，每个结论可跳到原始证据 | 200–205 |
+
 ---
 
 ## 19. 非目标
@@ -374,6 +534,10 @@
 - **不**自动修复被篡改的证据或静默回滚历史。
 - **不**在本模块内重建第二套 RBAC 或第二套缺陷状态机。
 - **不**追求脱离证据链的"一键合规"。
+- **不**建立第二套追溯真相源，也**不**以文档内容回写对象状态（v1.1）。
+- **不**在首期声称覆盖 176 个 BP（v1.1，见 §24）。
+- **不**把模拟、桩或未执行的产物当作验证证据（v1.1，见 §23）。
+- **不**提供"一键全部忽略""批量盲签"等削弱审核判断力的入口（v1.1）。
 
 ---
 
@@ -394,6 +558,28 @@
 
 > 本节状态由自动化测试支撑，不依赖人工口头确认。若对应测试回退，偏差**SHALL** 重新打开。
 
+### 20.3 v1.1 新增需求的实现状态
+
+以下需求为 v1.1 新增，**当前均未实现**。在全部实现并通过 AC-22 ~ AC-32 之前：
+
+- 本模块**SHALL NOT** 被表述为"已按 PRD v1.1 完成"；
+- 审核包**SHALL** 标注适用的 PRD 版本与未实现项。
+
+| 需求组 | 编号 | 状态 | 阻塞的验收 |
+|:--|:--|:--|:--|
+| 职责分离 SoD | 006–009 | 未实现 | AC-22 |
+| 对象扩展（Architecture/Component/Release） | 016–019 | 未实现 | AC-28 |
+| AI 草稿独立状态 | 024–026 | 未实现 | AC-24 |
+| 决策签名 | 044–049 | 未实现 | AC-23 |
+| 真相源与投影降级 | 067–069, 076–077 | 未实现（仅本 PRD 确立决策） | AC-25 |
+| BP 级映射与 MAN.3 | 130, 134–139 | 未实现 | AC-28, AC-29 |
+| 机器溯源锚点 | 092–099 | 未实现 | AC-26, AC-27 |
+| 能力边界标注 | 190–195 | 未实现 | AC-30 |
+| 分期交付与端到端切片 | 200–205 | 未实现 | AC-32 |
+| 异常队列扩展至 10 类 | 120, 125–129 | 未实现 | AC-31 |
+
+> v1.0 的 AC-01 ~ AC-21 已由现有测试覆盖；v1.1 的 AC-22 ~ AC-32 **尚无对应实现与测试**，不得计入完成度。
+
 ---
 
 ## 21. 开放问题
@@ -404,6 +590,10 @@
 | Q-2 | 是否需要"审核包 → 外部评审人"的只读分享链接 | 产品方 |
 | Q-3 | 缺陷与变更请求（SUP.10）的联动强度 | 产品方 |
 | Q-4 | 基线是否允许多级（项目级 / 交付级） | 质量负责人 |
+| Q-5 | `DesignItem` 迁移到 `Architecture`/`Component` 是原地改名还是双写过渡期 | 架构负责人 |
+| Q-6 | 决策签名使用对称 HMAC 还是非对称签名（便于外部独立验签） | 安全负责人 |
+| Q-7 | `MAN.3` 的 BP 映射粒度：复用现有风险/里程碑对象，还是补充独立的项目计划对象 | 产品方 |
+| Q-8 | 首期端到端切片选取哪一条真实需求作为示范链路 | 产品方 |
 
 ---
 
@@ -418,3 +608,46 @@
 | API/RBAC | `api/desktop_domains/workproducts.py` | `tests/test_workproduct_ai_audit_api.py` |
 | 验收对照 | — | `tests/test_workproduct_acceptance.py` |
 | 前端工作台 | `frontend/src/lib/evidence-workbench.ts`、`components/desktop/evidence-workbench-dialog.tsx` | `frontend/src/__tests__/evidence-workbench*.test.*` |
+
+> v1.1 新增需求（REQ-WP-006~009、016~019、023~026、044~049、067~069、076~077、092~099、134~139、190~205）**尚无实现与测试**，故未列入上表。
+
+---
+
+## 23. 能力边界标注（v1.1 新增）
+
+> 原则 P3 的延伸：不确定的地方必须显式暴露，而不是用"看起来通过"掩盖。
+
+- **REQ-WP-190** 任何证据产物**SHALL** 携带 `execution_mode`，取值限定为 `REAL` / `SIMULATED` / `STUBBED` / `NOT_EXECUTED`；缺失时**SHALL** 视为 `NOT_EXECUTED`。
+- **REQ-WP-191** `execution_mode` 非 `REAL` 的产物**SHALL NOT** 进入基线，**SHALL NOT** 作为验证证据被引用。
+- **REQ-WP-192** 当前 SIL 相关能力为桩实现，其输出**SHALL** 标注 `SIMULATED`，界面与报告**SHALL NOT** 表述为"SIL 验证已完成"。
+- **REQ-WP-193** 外部工具未安装或调用失败时**SHALL** 标记 `TOOL_UNAVAILABLE` 并保留错误原文，**SHALL NOT** 记为 `PASS`，也**SHALL NOT** 用 "SKIPPED" 淡化处理。
+- **REQ-WP-194** 覆盖率、静态分析等指标缺失时**SHALL** 显示"未测量"，**SHALL NOT** 显示为 0 或空白。
+- **REQ-WP-195** 审核包**SHALL** 单列"非真实执行项清单"，供审核人员判断证据可用性。
+
+---
+
+## 24. 分期交付与首期验收（v1.1 新增）
+
+> 目标是让一位不了解项目细节的审核人员能快速完成评审，而不是先铺满 176 个 BP。
+
+- **REQ-WP-200** 首期**SHALL** 以**一条真实需求**端到端贯通 `SWE.1 → SWE.2 → SWE.3 → SWE.4` 并覆盖 `SUP.8`、`SUP.9`、`SUP.10`。
+- **REQ-WP-201** 首期**SHALL NOT** 声称覆盖 176 个 BP；任何覆盖率表述**SHALL** 注明"仅示范链路"。
+- **REQ-WP-202** 每期**SHALL** 独立验收，**SHALL NOT** 以"后续版本补齐"替代本期验收结论。
+- **REQ-WP-203** 分期范围**SHALL** 按下表推进：
+
+| 期次 | 范围 | 完成标志 |
+|:--|:--|:--|
+| P1 单链路 | 一条真实需求贯通 SWE.1–SWE.4 + SUP.8/9/10；机器锚点与能力边界标注 | AC-26、AC-27、AC-30、AC-32 通过 |
+| P2 过程域全景 | BP 级下钻、MAN.3、`Release`、SoD 与决策签名 | AC-22、AC-23、AC-28、AC-29、AC-31 通过 |
+| P3 多项目治理 | 多项目作用域、投影降级收尾（KG/Excel/Markdown 全面只读化） | AC-24、AC-25 通过 |
+
+- **REQ-WP-204** 每期完成时**SHALL** 交付一个真实审核包样例（非示例数据），可被外部评审独立复算。
+- **REQ-WP-205** 首期验收**SHALL** 由未参与实现的人完成一次模拟评审，并记录耗时、受阻点与未通过项；该记录**SHALL** 作为验收材料归档。
+
+---
+
+## 25. 本次升级的产品立场（供评审参考）
+
+- 产品价值**SHALL** 被表述为"缩短找材料、查断链、评估变更影响与装订审核包的时间"，**SHALL NOT** 被表述为"替代评估师判断"。
+- 即使全部异常队列为空、全部 BP 有映射，**SHALL NOT** 据此声称达到 CL2/CL3 或任何过程能力等级。
+- 本模块的产出是**可被审核的材料**，不是**审核结论**。
