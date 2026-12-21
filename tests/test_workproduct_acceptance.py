@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from yuleosh.evidence.workproduct_ai import AIGenerationError, WorkProductAI
-from yuleosh.evidence.workproduct_service import WorkProductService
+from yuleosh.evidence.workproduct_service import ValidationError, WorkProductService
 from yuleosh.evidence.workproduct_store import IntegrityError
 
 
@@ -127,6 +127,156 @@ def test_baseline_accepts_case_with_complete_provenance_run(tmp_path):
 
     assert baseline["status"] == "BASELINED"
     assert baseline["members"][0]["object_id"] == case["id"]
+
+
+CPPCHECK_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<results version="2">
+  <errors>
+    <error id="arrayIndexOutOfBounds" severity="error" msg="Index out of bounds">
+      <location file="src/brake.c" line="42"/>
+    </error>
+  </errors>
+</results>"""
+
+JUNIT_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="unit" tests="2">
+    <testcase name="passes" classname="t.A" file="tests/test_a.py" line="10"/>
+    <testcase name="skipped" classname="t.A" file="tests/test_a.py" line="20"><skipped/></testcase>
+  </testsuite>
+</testsuites>"""
+
+
+def _write_report(project_dir, name, raw):
+    (project_dir / "reports").mkdir(exist_ok=True)
+    (project_dir / "reports" / name).write_bytes(raw)
+    return f"reports/{name}"
+
+
+def test_external_report_original_is_archived_with_sha_and_parsed_to_source_location(tmp_path):
+    """REQ-WP-094/098：报告原件归档 + SHA，解析结果可回指原件文件与行号。"""
+    relative = _write_report(tmp_path, "cppcheck.xml", CPPCHECK_XML)
+    service = WorkProductService(tmp_path)
+    case = service.create(
+        "TestCase", {"title": "报告回指", "content": document("TestCase")}, actor=actor("developer")
+    )
+
+    run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('ok')"], actor=actor("developer"),
+        commit_sha="abc123", tool_versions={"cppcheck": "2.13.0"},
+        external_reports=[{"kind": "cppcheck", "path": relative}],
+    )
+
+    report = run["external_reports"][0]
+    assert report["parsed"] is True
+    assert report["parse_error"] is None
+    assert report["findings_count"] == 1
+    assert report["source_report"] == relative
+    assert report["sha256"] == hashlib.sha256(CPPCHECK_XML).hexdigest()
+    assert report["tool_version"] == "2.13.0"
+    # 原件以原始字节归档，可独立复算
+    assert service.read_raw(run["id"], report["artifact"]) == CPPCHECK_XML
+    # 解析明细保存在 execution 原件中，并回指文件与行
+    execution = json.loads(service.read_raw(run["id"], "execution"))
+    finding = execution["external_reports"][0]["findings"][0]
+    assert finding["file"] == "src/brake.c"
+    assert finding["line"] == 42
+
+
+def test_junit_skipped_is_not_counted_as_pass(tmp_path):
+    """REQ-WP-193 同源原则：未执行不得计为通过。"""
+    relative = _write_report(tmp_path, "junit.xml", JUNIT_XML)
+    service = WorkProductService(tmp_path)
+    case = service.create(
+        "TestCase", {"title": "junit 诚实性", "content": document("TestCase")}, actor=actor("developer")
+    )
+
+    run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('ok')"], actor=actor("developer"),
+        commit_sha="abc123", tool_versions={"pytest": "8.0.0"},
+        external_reports=[{"kind": "junit", "path": relative}],
+    )
+
+    execution = json.loads(service.read_raw(run["id"], "execution"))
+    statuses = [item["status"] for item in execution["external_reports"][0]["findings"]]
+    assert statuses == ["PASS", "SKIPPED"]
+
+
+def test_broken_report_keeps_original_and_records_parse_error(tmp_path):
+    """REQ-WP-097：解析失败不得吞掉原件，只记录原因。"""
+    broken = b"<results><errors>"
+    relative = _write_report(tmp_path, "broken.xml", broken)
+    service = WorkProductService(tmp_path)
+    case = service.create(
+        "TestCase", {"title": "解析失败", "content": document("TestCase")}, actor=actor("developer")
+    )
+
+    run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('ok')"], actor=actor("developer"),
+        commit_sha="abc123", tool_versions={"cppcheck": "2.13.0"},
+        external_reports=[{"kind": "cppcheck", "path": relative}],
+    )
+
+    report = run["external_reports"][0]
+    assert report["parsed"] is False
+    assert report["findings_count"] == 0
+    assert "ParseError" in report["parse_error"]
+    assert service.read_raw(run["id"], report["artifact"]) == broken
+
+
+def test_external_report_rejects_path_escape_missing_file_and_unknown_kind(tmp_path):
+    """REQ-WP-094：报告路径必须落在项目内，且类型受白名单限制。"""
+    service = WorkProductService(tmp_path)
+    case = service.create(
+        "TestCase", {"title": "路径防护", "content": document("TestCase")}, actor=actor("developer")
+    )
+    argv = [sys.executable, "-c", "print('ok')"]
+
+    with pytest.raises(ValidationError, match="escapes project"):
+        service.execute_test(
+            case["id"], argv, actor=actor("developer"),
+            external_reports=[{"kind": "cppcheck", "path": "../outside.xml"}],
+        )
+    with pytest.raises(FileNotFoundError):
+        service.execute_test(
+            case["id"], argv, actor=actor("developer"),
+            external_reports=[{"kind": "cppcheck", "path": "reports/missing.xml"}],
+        )
+    with pytest.raises(ValidationError, match="unsupported external report kind"):
+        service.execute_test(
+            case["id"], argv, actor=actor("developer"),
+            external_reports=[{"kind": "unknown", "path": "reports/x.xml"}],
+        )
+
+
+def test_audit_pack_detects_tampered_external_report_original(tmp_path):
+    """AC-27：审核包复算必须能发现报告原件被改动。"""
+    from yuleosh.evidence.audit_pack import create_audit_pack, verify_audit_pack
+
+    relative = _write_report(tmp_path, "cppcheck.xml", CPPCHECK_XML)
+    service = WorkProductService(tmp_path)
+    case = service.create(
+        "TestCase", {"title": "审核包报告复算", "content": document("TestCase")}, actor=actor("developer")
+    )
+    run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('ok')"], actor=actor("developer"),
+        commit_sha="abc123", tool_versions={"cppcheck": "2.13.0"},
+        external_reports=[{"kind": "cppcheck", "path": relative}],
+    )
+    report = run["external_reports"][0]
+    pack = create_audit_pack(service)
+    assert verify_audit_pack(pack)["ok"] is True
+
+    tampered = tmp_path / "tampered.zip"
+    with zipfile.ZipFile(pack) as source, zipfile.ZipFile(tampered, "w") as target:
+        for item in source.infolist():
+            raw = source.read(item.filename)
+            if item.filename.endswith(report["artifact"]):
+                raw = raw.replace(b'line="42"', b'line="99"')
+            target.writestr(item, raw)
+
+    with pytest.raises(Exception):
+        verify_audit_pack(tampered)
 
 
 def test_markdown_test_case_is_a_detailed_document_with_steps(tmp_path):

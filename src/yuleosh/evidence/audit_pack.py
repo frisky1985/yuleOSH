@@ -167,12 +167,21 @@ def _verify_structure(files: dict[str, bytes]) -> None:
                 raise AuditPackError("current/record SHA mismatch")
     for record in records.values():
         for stream, meta in (record.get("artifacts") or {}).items():
-            if stream not in ("stdout", "stderr", "execution"):
-                raise AuditPackError("unknown execution stream")
-            expected = f"objects/{record['id']}/artifacts/{ {'stdout': 'stdout.bin', 'stderr': 'stderr.bin', 'execution': 'execution.json'}[stream] }"
-            if meta.get("path") != expected or expected not in files:
+            # REQ-WP-094：除 stdout/stderr/execution 外还允许外部报告原件，
+            # 因此不再按固定流名白名单，改为严格校验"路径必须落在本对象 artifacts/ 单层之下"。
+            prefix = f"objects/{record['id']}/artifacts/"
+            path = meta.get("path")
+            if not isinstance(path, str) or not path.startswith(prefix):
                 raise AuditPackError("execution raw path identity/missing entry")
-            raw = files[expected]
+            suffix = path[len(prefix):]
+            if (
+                not suffix or "/" in suffix or "\\" in suffix
+                or suffix in (".", "..") or ".." in suffix
+            ):
+                raise AuditPackError("execution raw path identity/missing entry")
+            if path not in files:
+                raise AuditPackError("execution raw path identity/missing entry")
+            raw = files[path]
             if meta.get("sha256") != _sha(raw) or meta.get("size") != len(raw):
                 raise AuditPackError("execution raw SHA/size mismatch")
             if stream == "execution":

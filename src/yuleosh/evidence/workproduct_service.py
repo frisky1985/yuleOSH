@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import uuid
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,59 @@ DOCUMENT_SECTIONS = {
 AI_DOCUMENT_TYPES = ("Requirement", "DesignItem", "CodeChange", "TestCase")
 REVIEW_ROLES = {"admin", "reviewer", "quality_manager"}
 BASELINE_ROLES = {"admin", "quality_manager"}
+REPORT_KINDS = ("cppcheck", "junit", "cobertura")
+
+
+def _parse_external_report(kind: str, raw: bytes) -> list[dict]:
+    """解析外部工具报告，结果保留回指原件的位置（文件/行）供审核复核。
+
+    REQ-WP-097：解析只读取原件，绝不改写；解析失败方保留原件并标记 parse_error。
+    """
+    root = ET.fromstring(raw)
+    if kind == "cppcheck":
+        findings = []
+        for error in root.iter("error"):
+            location = error.find("location")
+            line = location.get("line") if location is not None else None
+            findings.append({
+                "id": error.get("id"),
+                "severity": error.get("severity"),
+                "message": error.get("msg"),
+                "file": location.get("file") if location is not None else None,
+                "line": int(line) if isinstance(line, str) and line.isdigit() else None,
+            })
+        return findings
+    if kind == "junit":
+        findings = []
+        for case in root.iter("testcase"):
+            # SKIPPED 不是 PASS：未执行不得被计为通过。
+            if case.find("failure") is not None:
+                verdict = "FAIL"
+            elif case.find("error") is not None:
+                verdict = "ERROR"
+            elif case.find("skipped") is not None:
+                verdict = "SKIPPED"
+            else:
+                verdict = "PASS"
+            findings.append({
+                "name": case.get("name"),
+                "classname": case.get("classname"),
+                "file": case.get("file"),
+                "line": int(case.get("line")) if (case.get("line") or "").isdigit() else None,
+                "status": verdict,
+            })
+        return findings
+    if kind == "cobertura":
+        findings = []
+        for element in root.iter("class"):
+            findings.append({
+                "name": element.get("name"),
+                "filename": element.get("filename"),
+                "line_rate": element.get("line-rate"),
+                "branch_rate": element.get("branch-rate"),
+            })
+        return findings
+    raise ValueError(f"unsupported report kind: {kind}")
 QUEUE_CATEGORIES = (
     "EVIDENCE_INTEGRITY", "STALE", "TEST_FAILED", "CHECK_FAILED",
     "REJECTED", "TRACE_DRIFT", "MISSING_TRACE", "REVIEW_PENDING",
@@ -610,7 +664,8 @@ class WorkProductService:
 
     def execute_test(self, test_case_id: str, argv: list[str], timeout_s: float = 60,
                      actor: Any = None, expected_revision: int | None = None,
-                     tool_versions: dict | None = None, commit_sha: str | None = None) -> dict:
+                     tool_versions: dict | None = None, commit_sha: str | None = None,
+                     external_reports: list[dict] | None = None) -> dict:
         if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in argv):
             raise ValidationError("argv must be a non-empty list of non-empty strings; shell execution is forbidden")
         try:
@@ -645,6 +700,28 @@ class WorkProductService:
         # REQ-WP-096：缺 commit 或未声明被测工具版本即溯源不完整，禁止进入基线。
         provenance_incomplete = commit_sha == "unknown" or not tool_versions
         run_id = f"RUN-{uuid.uuid4().hex[:16]}"
+        # REQ-WP-094：读取外部报告原件；路径必须落在项目内，禁止目录穿越。
+        report_specs = []
+        base_dir = self.project_dir.resolve()
+        for index, spec in enumerate(external_reports or []):
+            if not isinstance(spec, dict):
+                raise ValidationError("external_reports items must be objects")
+            kind = str(spec.get("kind") or "").strip().lower()
+            relative = str(spec.get("path") or "").strip()
+            if kind not in REPORT_KINDS:
+                raise ValidationError(f"unsupported external report kind: {kind}")
+            if not relative:
+                raise ValidationError("external report path is required")
+            target = (base_dir / relative).resolve()
+            if target != base_dir and base_dir not in target.parents:
+                raise ValidationError(f"external report escapes project: {relative}")
+            if not target.is_file():
+                raise FileNotFoundError(f"external report not found: {relative}")
+            safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", target.name) or f"report-{index}.xml"
+            report_specs.append({
+                "kind": kind, "source": relative, "raw": target.read_bytes(),
+                "artifact": f"report_{index}_{safe_name}",
+            })
         staging = self.store.root / "staging" / run_id
         staging.mkdir(parents=True, exist_ok=False)
         stdout_path = staging / "stdout.bin"
@@ -680,6 +757,24 @@ class WorkProductService:
             duration = time.monotonic() - started
         stdout = stdout_path.read_bytes() if stdout_path.exists() else b""
         stderr = stderr_path.read_bytes() if stderr_path.exists() else b""
+        # REQ-WP-094/097/098：解析外部报告；失败仅标记 parse_error，原件必须保留。
+        parsed_reports = []
+        for spec in report_specs:
+            entry = {
+                "kind": spec["kind"], "source_report": spec["source"],
+                "artifact": spec["artifact"],
+                "sha256": _sha(spec["raw"]), "size": len(spec["raw"]),
+                "parser": spec["kind"], "parsed": False,
+                "findings": [], "findings_count": 0, "parse_error": None,
+                "tool_version": (versions or {}).get(spec["kind"]),
+            }
+            try:
+                entry["findings"] = _parse_external_report(spec["kind"], spec["raw"])
+                entry["findings_count"] = len(entry["findings"])
+                entry["parsed"] = True
+            except Exception as exc:  # 任何解析问题都不得吞掉原件，只记录原因
+                entry["parse_error"] = f"{type(exc).__name__}: {exc}"
+            parsed_reports.append(entry)
         execution = {
             "run_id": run_id, "test_case_id": test_case_id,
             "test_case_revision": case["revision"],
@@ -695,6 +790,7 @@ class WorkProductService:
             "env": env_snapshot,
             "provenance_incomplete": provenance_incomplete,
             "execution_mode": "REAL",
+            "external_reports": parsed_reports,
             "interpretation": "PASS only when the real process exit code is zero; NOT_RUN/SKIPPED are not PASS",
         }
         execution_raw = _json_bytes(execution)
@@ -711,6 +807,13 @@ class WorkProductService:
                 ("execution", f"objects/{run_id}/artifacts/execution.json", execution_raw),
             )
         }
+        # REQ-WP-094：外部报告原件与执行原始字节同等对待，一并归档并计入 SHA。
+        for spec in report_specs:
+            rel = f"objects/{run_id}/artifacts/{spec['artifact']}"
+            artifact_bytes[rel] = spec["raw"]
+            artifacts[spec["artifact"]] = {
+                "path": rel, "sha256": _sha(spec["raw"]), "size": len(spec["raw"]),
+            }
         data = {
             "title": f"Execution of {case.get('title') or test_case_id}",
             "content": "",
@@ -725,6 +828,11 @@ class WorkProductService:
             "duration_s": duration, "timeout_s": timeout, "artifacts": artifacts,
             "commit_sha": commit_sha, "tool_versions": versions, "env": env_snapshot,
             "provenance_incomplete": provenance_incomplete, "execution_mode": "REAL",
+            # REQ-WP-098：派生指标随附来源报告与工具版本；明细见 execution.json 原件。
+            "external_reports": [
+                {k: v for k, v in entry.items() if k != "findings"}
+                for entry in parsed_reports
+            ],
         }
 
         def validate_run(candidate):

@@ -287,11 +287,19 @@ class WorkProductStore:
             raise IntegrityError("artifacts must be an object")
         object_id = record["id"]
         for stream, meta in artifacts.items():
-            if stream not in ("stdout", "stderr", "execution") or not isinstance(meta, dict):
+            if not isinstance(stream, str) or not isinstance(meta, dict):
                 raise IntegrityError("unknown execution artifact")
-            expected_name = {"stdout": "stdout.bin", "stderr": "stderr.bin", "execution": "execution.json"}[stream]
-            expected_rel = f"objects/{object_id}/artifacts/{expected_name}"
-            if meta.get("path") != expected_rel:
+            # REQ-WP-094：允许外部报告原件，但路径必须落在本对象 artifacts/ 单层之下，
+            # 且固定流名仍必须对应其约定文件名，不放宽身份约束。
+            expected_rel = meta.get("path")
+            prefix = f"objects/{object_id}/artifacts/"
+            if not isinstance(expected_rel, str) or not expected_rel.startswith(prefix):
+                raise IntegrityError("execution artifact path identity mismatch")
+            suffix = expected_rel[len(prefix):]
+            if not suffix or "/" in suffix or "\\" in suffix or ".." in suffix:
+                raise IntegrityError("execution artifact path identity mismatch")
+            fixed = {"stdout": "stdout.bin", "stderr": "stderr.bin", "execution": "execution.json"}
+            if stream in fixed and suffix != fixed[stream]:
                 raise IntegrityError("execution artifact path identity mismatch")
             path = self.root / expected_rel
             if path.is_symlink() or not path.is_file():
@@ -667,16 +675,24 @@ class WorkProductStore:
 
     def read_raw(self, run_id: str, stream: str) -> bytes:
         names = {"stdout": "stdout.bin", "stderr": "stderr.bin", "execution": "execution.json"}
-        if stream not in names:
-            raise ValueError("stream must be stdout, stderr or execution")
         with self.locked(recover=True):
             self._verify_integrity_unlocked()
             run = self._load_current_unlocked(run_id)
             if run["object_type"] != "TestRun":
                 raise NotFoundError(f"TestRun not found: {run_id}")
-            meta = (run.get("artifacts") or {}).get(stream) or {}
-            expected = f"objects/{run_id}/artifacts/{names[stream]}"
-            if meta.get("path") != expected:
+            meta = (run.get("artifacts") or {}).get(stream)
+            if not isinstance(meta, dict):
+                raise ValueError(f"unknown artifact stream: {stream}")
+            # REQ-WP-094：外部报告原件也需可读取，故按 artifacts 元数据取路径，
+            # 但仍强制"路径必须落在本对象 artifacts/ 单层之下"，不放宽身份校验。
+            prefix = f"objects/{run_id}/artifacts/"
+            expected = meta.get("path")
+            if not isinstance(expected, str) or not expected.startswith(prefix):
+                raise IntegrityError("raw path identity mismatch")
+            suffix = expected[len(prefix):]
+            if not suffix or "/" in suffix or "\\" in suffix or ".." in suffix:
+                raise IntegrityError("raw path identity mismatch")
+            if stream in names and suffix != names[stream]:
                 raise IntegrityError("raw path identity mismatch")
             raw = (self.root / expected).read_bytes()
             if meta.get("sha256") != _sha(raw) or meta.get("size") != len(raw):
