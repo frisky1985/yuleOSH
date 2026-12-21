@@ -365,3 +365,26 @@ def test_ai_rejects_non_chinese_body_and_hollow_section(tmp_path):
             "Requirement", {"title": "R2"}, actor=actor()
         ))
     assert service.list() == []
+
+
+def test_audit_pack_has_human_index_and_unreferenced_evidence(tmp_path):
+    """审核包需含人类可读索引；盘上未被记录引用的原始证据也要如实打包。"""
+    service = WorkProductService(tmp_path)
+    obj = service.create("Requirement", {"title": "R", "content": long_doc()}, actor=actor())
+    artifacts = service.store.root / "objects" / obj["id"] / "artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    (artifacts / "orphan.bin").write_bytes(b"raw-bytes-without-record")
+
+    path = create_audit_pack(service)
+    assert verify_audit_pack(path)["ok"] is True
+    rel = f"unreferenced/objects/{obj['id']}/artifacts/orphan.bin"
+    with zipfile.ZipFile(path) as zf:
+        names = set(zf.namelist())
+        assert rel in names
+        index = zf.read("index.html").decode("utf-8")
+        assert obj["id"] in index and "人工" in index
+        assert "certification=false" in index
+        manifest = json.loads(zf.read("manifest.json"))
+        assert rel in manifest["entries"]
+        extra = json.loads(zf.read("unreferenced-evidence.json"))
+        assert extra["entries"] == [rel]

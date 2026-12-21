@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import io
 import json
 import os
@@ -67,6 +68,91 @@ def _aspice_from_snapshot(objects: list[dict]) -> dict:
     }
 
 
+def _unreferenced_artifacts(root: Path, files: dict[str, bytes]) -> dict[str, bytes]:
+    """收集磁盘上存在但未被任何 TestRun 记录引用的原始证据。
+
+    证据一旦写盘就应可被外部评审看到；引用关系缺失不能让它消失。
+    仅收录 ``objects/<id>/artifacts/`` 下的普通文件，符号链接与目录一律跳过。
+    """
+    extra: dict[str, bytes] = {}
+    objects_dir = root / "objects"
+    if not objects_dir.is_dir():
+        return extra
+    for object_dir in sorted(objects_dir.iterdir()):
+        artifacts = object_dir / "artifacts"
+        if artifacts.is_symlink() or not artifacts.is_dir():
+            continue
+        for path in sorted(artifacts.iterdir()):
+            if path.is_symlink() or not path.is_file():
+                continue
+            rel = path.relative_to(root).as_posix()
+            if rel in files:
+                continue
+            try:
+                extra[f"unreferenced/{rel}"] = path.read_bytes()
+            except OSError:
+                continue
+    return extra
+
+
+def _index_html(objects: list[dict], aspice: dict, non_real: list[dict]) -> bytes:
+    """生成人类可读的审核索引；只陈述快照事实，不作任何合规结论。"""
+    esc = lambda value: html.escape(str(value if value is not None else ""), quote=True)
+
+    def rows(values: list[str]) -> str:
+        return "".join(values) or '<tr><td colspan="6">（无条目）</td></tr>'
+
+    object_rows = rows([
+        "<tr>"
+        f"<td>{esc(item.get('id'))}</td><td>{esc(item.get('object_type'))}</td>"
+        f"<td>{esc(item.get('title'))}</td><td>{esc(item.get('status'))}</td>"
+        f"<td>{esc(item.get('revision'))}</td><td><code>{esc(item.get('sha256'))}</code></td>"
+        "</tr>"
+        for item in objects
+    ])
+    process_rows = rows([
+        "<tr>"
+        f"<td>{esc(name)}</td><td>{esc(process.get('evidence_count', len(process.get('evidence') or [])))}</td>"
+        f"<td>{esc(process.get('coverage_pct'))}</td><td>{esc(process.get('certification'))}</td>"
+        "</tr>"
+        for name, process in (aspice.get("processes") or {}).items()
+    ])
+    non_real_rows = rows([
+        "<tr>"
+        f"<td>{esc(item.get('object_id'))}</td><td>{esc(item.get('execution_mode'))}</td>"
+        f"<td>{esc(item.get('tool_status'))}</td><td>{esc(item.get('execution_status'))}</td>"
+        "</tr>"
+        for item in non_real
+    ])
+    body = f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>审核包索引 — 仅供人工评审</title>
+<style>
+body{{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:24px;color:#111}}
+table{{border-collapse:collapse;width:100%;margin:8px 0 24px}}
+th,td{{border:1px solid #ccc;padding:6px 8px;font-size:13px;text-align:left}}
+th{{background:#f3f4f6}}code{{font-size:12px}}
+.notice{{border-left:4px solid #b45309;background:#fffbeb;padding:8px 12px;margin:12px 0}}
+</style></head><body>
+<h1>审核包索引</h1>
+<p>本索引由 yuleosh 在单一快照点生成；包内 <code>manifest.json</code> 记录每个条目的 SHA-256 与字节数，可独立复算。</p>
+<div class="notice">完整性不等于人工批准。本索引不构成 ASPICE 认证或合规结论，最终判断必须由具备资质的人员作出。</div>
+<h2>工作产品（{len(objects)}）</h2>
+<table><thead><tr><th>ID</th><th>类型</th><th>标题</th><th>状态</th><th>修订</th><th>SHA-256</th></tr></thead>
+<tbody>{object_rows}</tbody></table>
+<h2>ASPICE 证据映射（certification=false）</h2>
+<table><thead><tr><th>过程域</th><th>证据数</th><th>覆盖率(%)</th><th>certification</th></tr></thead>
+<tbody>{process_rows}</tbody></table>
+<h2>非真实执行项（{len(non_real)}）</h2>
+<p>以下执行证据为模拟/桩/未执行或工具不可用，不得作为验证证据。</p>
+<table><thead><tr><th>对象</th><th>execution_mode</th><th>tool_status</th><th>执行状态</th></tr></thead>
+<tbody>{non_real_rows}</tbody></table>
+<p>完整性校验方式：解压后按 <code>manifest.json</code> 逐项复算 SHA-256，或使用 <code>verify_audit_pack</code> 独立复算。</p>
+</body></html>
+"""
+    return body.encode("utf-8")
+
+
 def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None,
                       baseline_id: str | None = None) -> Path:
     # snapshot_files holds the store's exclusive lock while reading current,
@@ -74,7 +160,8 @@ def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None
     # that same byte snapshot, not from a later store state.
     files = service.store.snapshot_files(baseline_id=baseline_id)
     objects = _snapshot_objects(files)
-    files["aspice.json"] = _json_bytes(_aspice_from_snapshot(objects))
+    aspice = _aspice_from_snapshot(objects)
+    files["aspice.json"] = _json_bytes(aspice)
     files["integrity.json"] = _json_bytes({
         "ok": True, "verified_at": _now(),
         "snapshot": json.loads(files["snapshot-integrity.json"]),
@@ -113,6 +200,18 @@ def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None
         "count": len(non_real),
         "items": non_real,
     })
+    unreferenced = _unreferenced_artifacts(service.store.root, files)
+    if unreferenced:
+        files.update(unreferenced)
+        files["unreferenced-evidence.json"] = _json_bytes({
+            "statement": (
+                "以下原始证据存在于磁盘但未被任何 TestRun 记录引用；"
+                "如实打包供审核人员判断，不推断其有效性，也不据此判定通过。"
+            ),
+            "count": len(unreferenced),
+            "entries": sorted(unreferenced),
+        })
+    files["index.html"] = _index_html(objects, aspice, non_real)
     manifest = {
         "format": "yuleosh-workproduct-audit-pack-v1", "created_at": _now(),
         "project_id": service.project_id, "baseline_id": baseline_id,
