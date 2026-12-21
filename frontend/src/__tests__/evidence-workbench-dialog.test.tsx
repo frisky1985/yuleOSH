@@ -266,7 +266,7 @@ describe("EvidenceWorkbenchDialog", () => {
     });
   });
 
-  it("ASPICE 视图显示 SWE1-6/SUP8-10、gaps 与 certification false", async () => {
+  it("ASPICE 视图显示 SWE1-6/SUP8-10/MAN.3、gaps 与 certification false", async () => {
     installDefaultApi();
     renderDialog();
     await screen.findByTestId("workproduct-editor");
@@ -282,11 +282,47 @@ describe("EvidenceWorkbenchDialog", () => {
 
     const view = await screen.findByTestId("aspice-view");
     await within(view).findByTestId("aspice-row-SWE.1");
-    expect(within(view).getAllByTestId(/^aspice-row-/)).toHaveLength(9);
+    expect(within(view).getAllByTestId(/^aspice-row-/)).toHaveLength(10);
     expect(view).toHaveTextContent("SWE.6");
     expect(view).toHaveTextContent("SUP.10");
+    expect(view).toHaveTextContent("MAN.3");
     expect(view).toHaveTextContent("缺少配置基线");
     expect(screen.getByTestId("aspice-certification")).toHaveTextContent("certification: false");
+  });
+
+  it("ASPICE 过程域可下钻到 BP，无证据 BP 显示「无证据」", async () => {
+    installDefaultApi();
+    renderDialog();
+    await screen.findByTestId("workproduct-editor");
+    fetchMock.mockImplementationOnce((input: RequestInfo | URL) => {
+      expect(String(input)).toBe(`${BASE}/aspice`);
+      return jsonResponse({
+        processes: {
+          "SWE.1": {
+            evidence_count: 1, coverage_pct: 50, bp_count: 2, bp_with_evidence: 1,
+            bps: [
+              {
+                id: "SWE.1.BP1", title: "识别需求", evidence_count: 1,
+                latest_review_status: "APPROVED", missing: false,
+              },
+              {
+                id: "SWE.1.BP2", title: "分析需求", evidence_count: 0,
+                latest_review_status: "NO_EVIDENCE", missing: true, gap: "无证据：未找到该 BP 的证据",
+              },
+            ],
+          },
+        },
+      });
+    });
+    fireEvent.click(screen.getByTestId("tab-aspice"));
+
+    const view = await screen.findByTestId("aspice-view");
+    fireEvent.click(await within(view).findByTestId("aspice-row-SWE.1"));
+    const bp1 = await within(view).findByTestId("aspice-bp-SWE.1.BP1");
+    expect(bp1).toHaveTextContent("APPROVED");
+    const bp2 = within(view).getByTestId("aspice-bp-SWE.1.BP2");
+    expect(bp2).toHaveTextContent("无证据");
+    expect(bp2).toHaveTextContent("0");
   });
 
   it("送审调用独立 submit 生命周期并携带 expected_revision", async () => {

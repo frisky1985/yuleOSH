@@ -1170,24 +1170,9 @@ class WorkProductService:
                 f"Corrupt issue record: {entry['details']['error']}")
         return {"items": items, "queue": items, "counts": counts, "total": len(items)}
 
-    def aspice_mapping(self) -> dict:
-        objects = self.store.list()
-        mapping = {
-            "SWE.1": ("Requirement",), "SWE.2": ("DesignItem",),
-            "SWE.3": ("DesignItem", "CodeChange"), "SWE.4": ("CodeChange", "TestCase"),
-            "SWE.5": ("TestCase", "TestRun"), "SWE.6": ("Requirement", "TestCase", "TestRun"),
-            "SUP.8": ("Baseline",), "SUP.9": ("Defect",), "SUP.10": ("Review", "Defect"),
-        }
-        processes = {}
-        for process, kinds in mapping.items():
-            evidence = [{"object_id": item["id"], "object_type": item["object_type"],
-                         "revision": item["revision"], "sha256": item["sha256"]}
-                        for item in objects if item["object_type"] in kinds]
-            processes[process] = {
-                "evidence": evidence, "evidence_types": list(kinds),
-                "certification": False, "compliant": None,
-            }
-        return {
-            "processes": processes, "certification": False, "compliant": None,
-            "statement": "仅为 ASPICE SWE.1-.6 / SUP.8-.10 证据映射；不构成认证或自动合规结论，必须由具备资质的人工判断。",
-        }
+    def aspice_mapping(self, profile_dir: str | os.PathLike[str] | None = None) -> dict:
+        # REQ-WP-130/134~139：BP 清单来自版本化 profile，视图只陈述证据与缺口。
+        from yuleosh.evidence.aspice_view import build_aspice_view
+        return build_aspice_view(
+            self.store.list(), project_dir=self.project_dir, profile_dir=profile_dir,
+        )

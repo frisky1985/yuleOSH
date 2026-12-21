@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from yuleosh.evidence.audit_pack import create_audit_pack
 from yuleosh.evidence.workproduct_ai import AIGenerationError, WorkProductAI
 from yuleosh.evidence.workproduct_service import ValidationError, WorkProductService
 from yuleosh.evidence.workproduct_store import IntegrityError
@@ -677,3 +678,96 @@ def test_corrupt_issue_is_reported_without_hiding_other_defects(tmp_path, monkey
     queue = service.exception_queue()
     integrity = [item for item in queue["items"] if item["category"] == "EVIDENCE_INTEGRITY"]
     assert any(item["object_id"] == "BROKEN" for item in integrity)
+
+
+def test_aspice_view_drills_down_to_bp_and_never_hides_empty_bp(tmp_path):
+    """AC-28：过程域 → BP → 证据三层下钻；无证据 BP 如实显示而非隐藏。"""
+    service = WorkProductService(tmp_path)
+    req = service.create("Requirement", {
+        "title": "R", "content": document(), "process_area": "SWE.1", "bp": "SWE.1.BP1",
+    }, actor=actor("developer"))
+
+    swe1 = service.aspice_mapping()["processes"]["SWE.1"]
+    by_id = {bp["id"]: bp for bp in swe1["bps"]}
+    assert by_id["SWE.1.BP1"]["evidence_count"] == 1
+    assert by_id["SWE.1.BP1"]["evidence"][0]["object_id"] == req["id"]
+    empty = [bp for bp in swe1["bps"] if bp["id"] != "SWE.1.BP1"]
+    assert empty, "profile 中 SWE.1 应有多个 BP"
+    assert all(bp["missing"] and bp["gap"].startswith("无证据") for bp in empty)
+    assert swe1["bp_with_evidence"] == 1
+    assert swe1["coverage_pct"] < 100
+    assert any("无证据" in gap["message"] for gap in swe1["gaps"])
+    assert swe1["certification"] is False and swe1["compliant"] is None
+
+
+def test_man3_maps_existing_project_assets_without_new_objects(tmp_path, monkeypatch):
+    """AC-29：MAN.3 复用项目计划/里程碑/风险/问题记录，不另造项目管理对象。"""
+    monkeypatch.setenv("YULEOSH_DESKTOP_HOME", str(tmp_path))
+    project = tmp_path / "p"
+    project.mkdir()
+    (project / "project.json").write_text(json.dumps({"id": "p", "name": "P"}), encoding="utf-8")
+    service = WorkProductService(project, project_id="p")
+    (project / "docs").mkdir()
+    (project / "docs" / "project-plan.md").write_text("# 项目计划\n\n真实计划内容。\n", encoding="utf-8")
+    (project / ".osh" / "project").mkdir(parents=True)
+    (project / ".osh" / "project" / "milestones.json").write_text(json.dumps([
+        {"id": "MS-1", "title": "里程碑一", "status": "in_progress", "target_date": "2027-01-01"},
+        {"id": "MS-2", "title": "里程碑二", "status": "not_started", "target_date": "2027-02-01"},
+    ]), encoding="utf-8")
+    (project / ".osh" / "risks").mkdir(parents=True)
+    (project / ".osh" / "risks" / "RSK-1.json").write_text(json.dumps({
+        "id": "RSK-1", "description": "进度风险", "status": "open", "level": "medium",
+    }), encoding="utf-8")
+    defect = service.create_defect({"title": "进度偏差", "description": "里程碑延期"}, actor=actor("developer"))
+
+    man3 = service.aspice_mapping()["processes"]["MAN.3"]
+    by_id = {bp["id"]: bp for bp in man3["bps"]}
+    assert by_id["MAN.3.BP1"]["evidence"][0]["path"] == "docs/project-plan.md"
+    assert by_id["MAN.3.BP1"]["evidence"][0]["sha256"]
+    assert {item["id"] for item in by_id["MAN.3.BP3"]["evidence"]} == {"MS-1", "MS-2"}
+    assert [item["id"] for item in by_id["MAN.3.BP2"]["evidence"]] == ["MS-1"]
+    bp4_kinds = {item["kind"] for item in by_id["MAN.3.BP4"]["evidence"]}
+    assert bp4_kinds == {"risk", "issue_record"}
+    assert any(item.get("object_id") == defect["id"] for item in by_id["MAN.3.BP4"]["evidence"])
+    allowed = {"project_file", "milestone", "milestone_progress", "risk", "issue_record"}
+    assert all(item["kind"] in allowed for bp in man3["bps"] for item in bp["evidence"])
+
+
+def test_bp_catalog_comes_from_versioned_profile_file(tmp_path):
+    """REQ-WP-137：BP 清单必须来自 profile 文件，换文件即换清单。"""
+    profiles = tmp_path / "profiles"
+    profiles.mkdir()
+    (profiles / "custom.yaml").write_text(
+        "swe.1:\n"
+        "  id: \"SWE.1\"\n"
+        "  title: \"自定义 SWE.1\"\n"
+        "  base_practices:\n"
+        "    - id: \"SWE.1.BP9\"\n"
+        "      title: \"自定义实践\"\n"
+        "      output_evidence:\n"
+        "        - type: \"document\"\n"
+        "          path: \"docs/custom.md\"\n",
+        encoding="utf-8",
+    )
+    view = WorkProductService(tmp_path / "project").aspice_mapping(profile_dir=profiles)
+    swe1 = view["processes"]["SWE.1"]
+    assert [bp["id"] for bp in swe1["bps"]] == ["SWE.1.BP9"]
+    assert swe1["bp_count"] == 1
+    assert view["processes"]["MAN.3"]["bp_count"] == 0
+    assert any("BP 定义文件" in gap["message"] for gap in view["processes"]["MAN.3"]["gaps"])
+    assert view["bp_catalog"]["source_files"] == ["custom.yaml"]
+
+
+def test_audit_pack_carries_bp_level_aspice_coverage(tmp_path):
+    """REQ-WP-139：BP 级覆盖结果随审核包离线可读。"""
+    service = WorkProductService(tmp_path)
+    service.create("Requirement", {
+        "title": "R", "content": document(), "process_area": "SWE.1", "bp": "SWE.1.BP1",
+    }, actor=actor("developer"))
+    path = create_audit_pack(service)
+    with zipfile.ZipFile(path) as zf:
+        aspice = json.loads(zf.read("aspice.json"))
+    assert "MAN.3" in aspice["processes"]
+    swe1 = aspice["processes"]["SWE.1"]
+    assert any(bp["id"] == "SWE.1.BP1" and bp["evidence_count"] == 1 for bp in swe1["bps"])
+    assert all("bps" in process for process in aspice["processes"].values())

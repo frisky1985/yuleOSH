@@ -46,6 +46,7 @@ export const ASPICE_PROCESSES = [
   "SUP.8",
   "SUP.9",
   "SUP.10",
+  "MAN.3",
 ] as const;
 
 export interface AspiceGap {
@@ -54,12 +55,24 @@ export interface AspiceGap {
   objectId: string;
 }
 
+export interface AspiceBp {
+  id: string;
+  title: string;
+  evidenceCount: number;
+  status: string;
+  missing: boolean;
+  gap: string;
+}
+
 export interface AspiceRow {
   process: string;
   coveragePct: number | null;
   evidenceCount: number;
   status: string;
   missing: boolean;
+  bpCount: number;
+  bpCovered: number;
+  bps: AspiceBp[];
 }
 
 export interface AspiceView {
@@ -266,12 +279,34 @@ export function buildAspiceView(payload: unknown): AspiceView {
       raw?.evidence_count ?? raw?.count ?? (Array.isArray(evidence) ? evidence.length : 0),
     );
     const count = Number.isFinite(evidenceCount) ? evidenceCount : 0;
+    const rawBps = Array.isArray(raw?.bps) ? raw.bps.map(recordOf) : [];
+    const bps: AspiceBp[] = rawBps.map((bp) => {
+      const bpEvidence = bp.evidence;
+      const bpCount = Number(
+        bp.evidence_count ?? bp.count ?? (Array.isArray(bpEvidence) ? bpEvidence.length : 0),
+      );
+      const bpEvidenceCount = Number.isFinite(bpCount) ? bpCount : 0;
+      return {
+        id: textOf(bp.id ?? bp.bp),
+        title: textOf(bp.title),
+        evidenceCount: bpEvidenceCount,
+        status: textOf(bp.latest_review_status) || (bpEvidenceCount > 0 ? "MAPPED" : "NO_EVIDENCE"),
+        // REQ-WP-138：无证据的 BP 必须可见并显示为「无证据」，不得折叠为通过。
+        missing: bp.missing === true || bpEvidenceCount === 0,
+        gap: textOf(bp.gap),
+      };
+    });
+    const bpCount = Number(raw?.bp_count ?? bps.length);
+    const bpCovered = Number(raw?.bp_with_evidence ?? bps.filter((bp) => !bp.missing).length);
     return {
       process,
       coveragePct: numberOrNull(raw?.coverage_pct ?? raw?.percent ?? raw?.coverage),
       evidenceCount: count,
       status: textOf(raw?.status) || (count > 0 ? "MAPPED" : "NOT_RUN"),
       missing: count === 0 || gaps.some((gap) => gap.process === process),
+      bpCount: Number.isFinite(bpCount) ? bpCount : 0,
+      bpCovered: Number.isFinite(bpCovered) ? bpCovered : 0,
+      bps,
     };
   });
   const derivedGaps = rows

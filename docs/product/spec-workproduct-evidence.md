@@ -508,7 +508,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | AC-20 | 前端批准需意见且二次确认；`NOT_RUN` 不显示为 PASS；常驻非裁决声明 | 173–178 | `evidence-workbench-dialog.test.tsx`、`evidence-workbench.test.ts` |
 | AC-21 | 后端全量回归通过；前端 Jest 全量通过；`tsc` 与生产构建通过 | 183, 184 | CI 全量执行 |
 
-### 18.1 v1.1 新增验收标准（当前均未实现，见 §20.3）
+### 18.1 v1.1 新增验收标准（覆盖情况见 §20.3）
 
 | 编号 | 验收断言 | 覆盖需求 |
 |:--|:--|:--|
@@ -560,7 +560,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 
 ### 20.3 v1.1 新增需求的实现状态
 
-以下需求为 v1.1 新增，**当前均未实现**。在全部实现并通过 AC-22 ~ AC-32 之前：
+以下需求为 v1.1 新增，未完成项**SHALL NOT** 计入完成度。在全部实现并通过 AC-22 ~ AC-32 之前：
 
 - 本模块**SHALL NOT** 被表述为"已按 PRD v1.1 完成"；
 - 审核包**SHALL** 标注适用的 PRD 版本与未实现项。
@@ -574,7 +574,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 决策签名（生成/离线验签/失效检测/基线门禁） | 044–047, 049 | **已实现**（复用 `desktop/signature.py`，篡改即失效，无有效签名不得入基线） | AC-23 已覆盖 |
 | 签名器不可用时的 `unsigned` 显式标注 | 048 | 未实现（当前仅表现为基线拒绝，未在界面单独标注 `unsigned`） | AC-23 部分 |
 | 真相源与投影降级 | 067–069, 076–077 | 未实现（仅本 PRD 确立决策） | AC-25 |
-| BP 级映射与 MAN.3 | 130, 134–139 | 未实现 | AC-28, AC-29 |
+| BP 级映射与 MAN.3 | 130, 134–139 | **已实现**（`evidence/aspice_view.py`：过程域→BP→证据三层下钻；BP 清单来自 `compliance/profiles/*.yaml`；无证据 BP 显示「无证据」；MAN.3 复用项目计划/里程碑/风险/问题记录；审核包携带 BP 级覆盖） | AC-28、AC-29 已覆盖 |
 | 机器溯源锚点（采集与基线门禁） | 092, 093, 095, 096 | **已实现**（commit/工具版本/环境采集、`provenance_incomplete`、基线拒绝不完整证据） | AC-26 已覆盖 |
 | 外部报告原件归档与解析回指 | 094, 097, 098 | **已实现**（原件+SHA 归档、cppcheck/junit/cobertura 解析并可回指文件与行、解析失败保留原件、审核包可复算原件篡改） | AC-27 已覆盖 |
 | 重复执行历史保留 | 099 | 由不可变修订存储保证，无独立测试 | — |
@@ -583,7 +583,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 分期交付与端到端切片 | 200–205 | 未实现 | AC-32 |
 | 异常队列扩展至 10 类 | 120, 125–129 | **已实现**（新增 `AI_UNREVIEWED`、`BP_UNMAPPED`；溯源缺失归入 `EVIDENCE_INTEGRITY`；每项可定位对象） | AC-31 已覆盖 |
 
-> v1.0 的 AC-01 ~ AC-21 已由现有测试覆盖；v1.1 的 AC-22 ~ AC-32 **尚无对应实现与测试**，不得计入完成度。
+> v1.0 的 AC-01 ~ AC-21 已由现有测试覆盖；v1.1 各项的覆盖情况以上表状态为准，标为未实现的项不得计入完成度。
 
 ---
 
@@ -597,7 +597,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | Q-4 | 基线是否允许多级（项目级 / 交付级） | 质量负责人 |
 | Q-5 | `DesignItem` 迁移到 `Architecture`/`Component` 是原地改名还是双写过渡期 | 架构负责人 |
 | Q-6 | 决策签名使用对称 HMAC 还是非对称签名（便于外部独立验签） | 安全负责人 |
-| Q-7 | `MAN.3` 的 BP 映射粒度：复用现有风险/里程碑对象，还是补充独立的项目计划对象 | 产品方 |
+| Q-7 | `MAN.3` 的 BP 映射粒度：复用现有风险/里程碑对象，还是补充独立的项目计划对象 | 已决：复用既有项目计划/里程碑/风险/问题记录（REQ-WP-136，见 §12.1 与 `evidence/aspice_view.py`） |
 | Q-8 | 首期端到端切片选取哪一条真实需求作为示范链路 | 产品方 |
 
 ---
@@ -610,11 +610,12 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 状态机/追溯/执行 | `evidence/workproduct_service.py` | `tests/test_workproduct_service.py` |
 | AI 候选 | `evidence/workproduct_ai.py` | `tests/test_workproduct_ai_audit_api.py` |
 | 审核包 | `evidence/audit_pack.py` | `tests/test_workproduct_ai_audit_api.py` |
+| ASPICE BP 视图 | `evidence/aspice_view.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_service.py` |
 | API/RBAC | `api/desktop_domains/workproducts.py` | `tests/test_workproduct_ai_audit_api.py` |
 | 验收对照 | — | `tests/test_workproduct_acceptance.py` |
 | 前端工作台 | `frontend/src/lib/evidence-workbench.ts`、`components/desktop/evidence-workbench-dialog.tsx` | `frontend/src/__tests__/evidence-workbench*.test.*` |
 
-> v1.1 新增需求（REQ-WP-006~009、016~019、023~026、044~049、067~069、076~077、092~099、134~139、190~205）**尚无实现与测试**，故未列入上表。
+> 上表只列已接入实现与测试的需求域；v1.1 中尚未实现的项见 §20.3。
 
 ---
 

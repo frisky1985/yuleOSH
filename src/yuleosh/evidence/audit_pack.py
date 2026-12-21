@@ -48,24 +48,10 @@ def _snapshot_objects(files: dict[str, bytes]) -> list[dict]:
     return objects
 
 
-def _aspice_from_snapshot(objects: list[dict]) -> dict:
-    mapping = {
-        "SWE.1": ("Requirement",), "SWE.2": ("DesignItem",),
-        "SWE.3": ("DesignItem", "CodeChange"), "SWE.4": ("CodeChange", "TestCase"),
-        "SWE.5": ("TestCase", "TestRun"), "SWE.6": ("Requirement", "TestCase", "TestRun"),
-        "SUP.8": ("Baseline",), "SUP.9": ("Defect",), "SUP.10": ("Review", "Defect"),
-    }
-    processes = {}
-    for process, types in mapping.items():
-        processes[process] = {
-            "evidence": [{"object_id": obj["id"], "revision": obj["revision"], "sha256": obj["sha256"],
-                          "object_type": obj["object_type"]} for obj in objects if obj["object_type"] in types],
-            "evidence_types": list(types), "certification": False, "compliant": None,
-        }
-    return {
-        "processes": processes, "certification": False, "compliant": None,
-        "statement": "仅为 ASPICE 证据映射；certification=False、compliant=None，最终合规性必须由人工判断。",
-    }
+def _aspice_from_snapshot(objects: list[dict], project_dir: str | os.PathLike[str] | None = None) -> dict:
+    # REQ-WP-139：BP 级覆盖与工作台同一实现，保证审核包与在线视图口径一致。
+    from yuleosh.evidence.aspice_view import build_aspice_view
+    return build_aspice_view(objects, project_dir=project_dir)
 
 
 def _unreferenced_artifacts(root: Path, files: dict[str, bytes]) -> dict[str, bytes]:
@@ -160,7 +146,7 @@ def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None
     # that same byte snapshot, not from a later store state.
     files = service.store.snapshot_files(baseline_id=baseline_id)
     objects = _snapshot_objects(files)
-    aspice = _aspice_from_snapshot(objects)
+    aspice = _aspice_from_snapshot(objects, service.project_dir)
     files["aspice.json"] = _json_bytes(aspice)
     files["integrity.json"] = _json_bytes({
         "ok": True, "verified_at": _now(),

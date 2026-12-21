@@ -69,16 +69,27 @@ describe("evidence-workbench 纯函数", () => {
     expect(testStatusLabel("PASSED")).toBe("PASS");
   });
 
-  it("ASPICE 始终覆盖 SWE1-6/SUP8-10，缺项形成 gap，且 certification 永远为 false", () => {
+  it("ASPICE 始终覆盖 SWE1-6/SUP8-10/MAN.3，缺项形成 gap，且 certification 永远为 false", () => {
     const view = buildAspiceView({
       certification: true,
-      coverage: [{ process: "SWE.1", coverage_pct: 100, evidence_count: 3 }],
+      coverage: [{
+        process: "SWE.1", coverage_pct: 33, evidence_count: 1,
+        bps: [
+          { id: "SWE.1.BP1", title: "识别需求", evidence_count: 1, latest_review_status: "APPROVED" },
+          { id: "SWE.1.BP2", title: "分析需求", evidence_count: 0, missing: true, gap: "无证据" },
+        ],
+      }],
       gaps: [{ process: "SUP.8", message: "缺少基线", object_id: "wp-8" }],
     });
 
     expect(view.rows.map((row) => row.process)).toEqual(ASPICE_PROCESSES);
-    expect(view.rows).toHaveLength(9);
+    expect(view.rows).toHaveLength(10);
     expect(view.rows.find((row) => row.process === "SWE.2")?.missing).toBe(true);
+    const swe1 = view.rows.find((row) => row.process === "SWE.1");
+    expect(swe1?.bpCount).toBe(2);
+    expect(swe1?.bpCovered).toBe(1);
+    // REQ-WP-138：无证据 BP 保留并标记 missing，而不是被隐藏。
+    expect(swe1?.bps[1]).toMatchObject({ id: "SWE.1.BP2", missing: true, evidenceCount: 0 });
     expect(view.gaps[0]).toMatchObject({ process: "SUP.8", objectId: "wp-8" });
     expect(view.certification).toBe(false);
   });

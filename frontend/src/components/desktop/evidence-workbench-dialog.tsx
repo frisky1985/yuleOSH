@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bot,
@@ -571,6 +571,7 @@ export function EvidenceWorkbenchDialog({
 
   const [aspice, setAspice] = useState<AspiceView | null>(null);
   const [aspiceLoading, setAspiceLoading] = useState(false);
+  const [expandedProcess, setExpandedProcess] = useState<string | null>(null);
   const [auditBaselineId, setAuditBaselineId] = useState("");
   const [auditPack, setAuditPack] = useState<AuditPackState | null>(null);
   const [auditPath, setAuditPath] = useState("");
@@ -1599,10 +1600,38 @@ export function EvidenceWorkbenchDialog({
                   <div className="space-y-3" data-testid="aspice-view">
                     <section className="rounded-md border border-[#f59e0b]/30 bg-[#f59e0b]/5 p-3">
                       <div className="flex flex-wrap items-center gap-2"><ShieldAlert className="h-4 w-4 text-[#fbbf24]" /><span className="text-xs font-semibold text-[#e2e8f0]">ASPICE 证据覆盖，不是认证证书</span><span data-testid="aspice-certification" className="rounded-full border border-[#64748b]/40 px-2 py-0.5 font-mono text-[10px] text-[#94a3b8]">certification: false</span><Button size="sm" variant="ghost" onClick={() => void loadAspice()} disabled={aspiceLoading} className="ml-auto h-6 text-[#94a3b8]"><RefreshCw className={`h-3 w-3 ${aspiceLoading ? "animate-spin" : ""}`} />刷新覆盖</Button></div>
-                      <p className="mt-1 text-[10px] text-[#64748b]">覆盖 SWE.1–SWE.6 与 SUP.8–SUP.10；gaps 需要人补充证据并判断，不能由覆盖率自动批准。</p>
+                      <p className="mt-1 text-[10px] text-[#64748b]">覆盖 SWE.1–SWE.6、SUP.8–SUP.10 与 MAN.3；点击过程域可下钻到 BP 与具体证据，无证据的 BP 显示「无证据」而不是折叠为通过。</p>
                     </section>
                     {aspiceLoading && !aspice ? <div className="flex items-center gap-2 py-8 text-xs text-[#64748b]"><Loader2 className="h-4 w-4 animate-spin" />加载 ASPICE 覆盖与 gaps…</div> : aspice && <>
-                      <div className="overflow-x-auto rounded-md border border-[#1e293b]"><table className="w-full text-left text-[11px]"><thead className="bg-[#0b1020] text-[#64748b]"><tr><th className="px-3 py-2 font-medium">过程域</th><th className="px-3 py-2 font-medium">状态</th><th className="px-3 py-2 font-medium">证据数</th><th className="px-3 py-2 font-medium">覆盖率</th><th className="px-3 py-2 font-medium">缺口</th></tr></thead><tbody>{aspice.rows.map((row) => <tr key={row.process} data-testid={`aspice-row-${row.process}`} className="border-t border-[#1e293b]"><td className="px-3 py-2 font-mono text-[#e2e8f0]">{row.process}</td><td className="px-3 py-2"><StatusPill status={row.status} /></td><td className="px-3 py-2 tabular-nums text-[#94a3b8]">{row.evidenceCount}</td><td className="px-3 py-2 tabular-nums text-[#94a3b8]">{row.coveragePct === null ? "—" : `${row.coveragePct}%`}</td><td className={`px-3 py-2 ${row.missing ? "text-[#fbbf24]" : "text-[#64748b]"}`}>{row.missing ? "存在 gap / 待补证据" : "未报告 gap"}</td></tr>)}</tbody></table></div>
+                      <div className="overflow-x-auto rounded-md border border-[#1e293b]"><table className="w-full text-left text-[11px]"><thead className="bg-[#0b1020] text-[#64748b]"><tr><th className="px-3 py-2 font-medium">过程域</th><th className="px-3 py-2 font-medium">状态</th><th className="px-3 py-2 font-medium">证据数</th><th className="px-3 py-2 font-medium">覆盖率</th><th className="px-3 py-2 font-medium">缺口</th></tr></thead><tbody>{aspice.rows.map((row) => (
+                        <Fragment key={row.process}>
+                          <tr data-testid={`aspice-row-${row.process}`} onClick={() => setExpandedProcess(expandedProcess === row.process ? null : row.process)} className="cursor-pointer border-t border-[#1e293b] hover:bg-[#0b1020]/60">
+                            <td className="px-3 py-2 font-mono text-[#e2e8f0]">{expandedProcess === row.process ? "▾" : "▸"} {row.process}{row.bpCount > 0 && <span className="ml-1 text-[10px] text-[#64748b]">BP {row.bpCovered}/{row.bpCount}</span>}</td>
+                            <td className="px-3 py-2"><StatusPill status={row.status} /></td>
+                            <td className="px-3 py-2 tabular-nums text-[#94a3b8]">{row.evidenceCount}</td>
+                            <td className="px-3 py-2 tabular-nums text-[#94a3b8]">{row.coveragePct === null ? "—" : `${row.coveragePct}%`}</td>
+                            <td className={`px-3 py-2 ${row.missing ? "text-[#fbbf24]" : "text-[#64748b]"}`}>{row.missing ? "存在 gap / 待补证据" : "未报告 gap"}</td>
+                          </tr>
+                          {expandedProcess === row.process && (
+                            <tr data-testid={`aspice-bp-panel-${row.process}`}><td colSpan={5} className="bg-[#0b1020]/60 px-3 py-2">
+                              {row.bps.length === 0 ? <div className="text-[11px] text-[#fbbf24]">未找到该过程域的 BP 定义文件；视图不会伪造 BP 清单。</div> : (
+                                <table className="w-full text-left text-[11px]">
+                                  <thead className="text-[#64748b]"><tr><th className="py-1 font-medium">BP</th><th className="py-1 font-medium">标题</th><th className="py-1 font-medium">证据数</th><th className="py-1 font-medium">最新评审状态</th><th className="py-1 font-medium">缺口</th></tr></thead>
+                                  <tbody>{row.bps.map((bp) => (
+                                    <tr key={bp.id} data-testid={`aspice-bp-${bp.id}`} className="border-t border-[#1e293b]">
+                                      <td className="py-1 font-mono text-[#e2e8f0]">{bp.id}</td>
+                                      <td className="py-1 text-[#94a3b8]">{bp.title}</td>
+                                      <td className="py-1 tabular-nums text-[#94a3b8]">{bp.evidenceCount}</td>
+                                      <td className="py-1 font-mono text-[#94a3b8]">{bp.status}</td>
+                                      <td className={`py-1 ${bp.missing ? "text-[#fbbf24]" : "text-[#64748b]"}`}>{bp.missing ? bp.gap || "无证据" : "—"}</td>
+                                    </tr>
+                                  ))}</tbody>
+                                </table>
+                              )}
+                            </td></tr>
+                          )}
+                        </Fragment>
+                      ))}</tbody></table></div>
                       <section className="rounded-md border border-[#1e293b] p-3"><PanelTitle>ASPICE gaps（{aspice.gaps.length}）</PanelTitle>{aspice.gaps.length === 0 ? <EmptyState>未返回 gaps；仍需人工判断证据充分性。</EmptyState> : <div className="space-y-1">{aspice.gaps.map((gap, index) => <div key={`${gap.process}-${index}`} className="flex items-start gap-2 rounded border border-[#f59e0b]/20 px-2 py-1.5 text-[11px]"><span className="shrink-0 font-mono text-[#fbbf24]">{gap.process || "ASPICE"}</span><span className="text-[#94a3b8]">{gap.message}</span>{gap.objectId && <button type="button" onClick={() => locateObject(gap.objectId)} data-testid={`aspice-gap-locate-${gap.objectId}`} className="ml-auto shrink-0 text-[#93c5fd] hover:underline">定位 {gap.objectId}</button>}</div>)}</div>}</section>
                     </>}
                   </div>

@@ -286,6 +286,14 @@ def test_queue_has_eight_categories_and_aspice_makes_no_certification_claim(tmp_
     }
     assert any(i["category"] == "REVIEW_PENDING" for i in queue["items"])
     aspice = service.aspice_mapping()
-    assert set(aspice["processes"]) == {"SWE.1", "SWE.2", "SWE.3", "SWE.4", "SWE.5", "SWE.6", "SUP.8", "SUP.9", "SUP.10"}
+    # REQ-WP-130：视图覆盖 SWE.1–6、SUP.8–10 与 MAN.3。
+    assert set(aspice["processes"]) == {
+        "SWE.1", "SWE.2", "SWE.3", "SWE.4", "SWE.5", "SWE.6",
+        "SUP.8", "SUP.9", "SUP.10", "MAN.3",
+    }
     assert all(p["certification"] is False and p["compliant"] is None for p in aspice["processes"].values())
     assert "人工" in aspice["statement"]
+    # REQ-WP-137：BP 清单来自版本化 profile，而非服务端硬编码。
+    swe1 = aspice["processes"]["SWE.1"]
+    assert swe1["bp_count"] >= 3 and swe1["bps"][0]["id"].startswith("SWE.1.BP")
+    assert aspice["bp_catalog"]["source_files"]
