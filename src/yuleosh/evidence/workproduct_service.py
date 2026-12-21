@@ -104,6 +104,8 @@ def _parse_external_report(kind: str, raw: bytes) -> list[dict]:
 QUEUE_CATEGORIES = (
     "EVIDENCE_INTEGRITY", "STALE", "TEST_FAILED", "CHECK_FAILED",
     "REJECTED", "TRACE_DRIFT", "MISSING_TRACE", "REVIEW_PENDING",
+    # REQ-WP-120：v1.1 由 8 类扩为 10 类。
+    "AI_UNREVIEWED", "BP_UNMAPPED",
 )
 
 # Links are stored at both ends.  The matrix is symmetric unless stated otherwise.
@@ -1045,6 +1047,19 @@ class WorkProductService:
             status = item.get("status")
             if status == "STALE":
                 add("STALE", item["id"], "Linked evidence changed")
+            # REQ-WP-127：溯源不完整的执行归入证据完整性，不新增第 11 类。
+            if item["object_type"] == "TestRun" and item.get("provenance_incomplete"):
+                add("EVIDENCE_INTEGRITY", item["id"],
+                    "Execution lacks commit/tool provenance anchors")
+            # REQ-WP-126：AI 生成且尚未被人工接管的材料必须可被单独筛出。
+            if status in ("DRAFT", "AI_DRAFT") and (item.get("metadata") or {}).get("ai_provenance"):
+                add("AI_UNREVIEWED", item["id"],
+                    "AI-generated candidate awaiting human takeover")
+            # REQ-WP-125：缺少过程域/BP 映射，无法进入 ASPICE 过程域视图。
+            if item["object_type"] in ("Requirement", "DesignItem", "CodeChange", "TestCase"):
+                if not item.get("process_area") or not item.get("bp"):
+                    add("BP_UNMAPPED", item["id"],
+                        "No process_area/bp mapping; cannot enter the ASPICE BP view")
             if item["object_type"] == "TestRun" and status != "PASS":
                 add("TEST_FAILED", item["id"], f"Real execution result: {status}")
             check = item.get("machine_check") or {}

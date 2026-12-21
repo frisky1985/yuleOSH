@@ -279,6 +279,8 @@ def test_queue_has_eight_categories_and_aspice_makes_no_certification_claim(tmp_
     assert set(queue["counts"]) == {
         "EVIDENCE_INTEGRITY", "STALE", "TEST_FAILED", "CHECK_FAILED",
         "REJECTED", "TRACE_DRIFT", "MISSING_TRACE", "REVIEW_PENDING",
+        # REQ-WP-120：v1.1 扩展为 10 类。
+        "AI_UNREVIEWED", "BP_UNMAPPED",
     }
     assert any(i["category"] == "REVIEW_PENDING" for i in queue["items"])
     aspice = service.aspice_mapping()

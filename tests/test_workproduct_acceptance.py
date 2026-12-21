@@ -347,6 +347,58 @@ def test_audit_pack_lists_non_real_executions_separately(tmp_path):
     assert "不构成质量或合规结论" in listed["statement"]
 
 
+def test_queue_expands_to_ten_categories_with_ai_and_bp_signals(tmp_path):
+    """REQ-WP-120/125/126/128：队列恒含 10 类，AI 未复核与 BP 未映射可被单独筛出。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    ai_item = service.create("Requirement", {
+        "title": "AI 候选", "content": document("Requirement"),
+        "metadata": {"ai_provenance": {"provider": "p", "model": "m"}},
+    }, actor=dev)
+    mapped = service.create("Requirement", {
+        "title": "已映射需求", "content": document("Requirement"),
+        "process_area": "SWE.1", "bp": "SWE.1.BP1",
+    }, actor=dev)
+
+    queue = service.exception_queue()
+
+    assert set(queue["counts"]) == {
+        "EVIDENCE_INTEGRITY", "STALE", "TEST_FAILED", "CHECK_FAILED",
+        "REJECTED", "TRACE_DRIFT", "MISSING_TRACE", "REVIEW_PENDING",
+        "AI_UNREVIEWED", "BP_UNMAPPED",
+    }
+    assert len(queue["counts"]) == 10
+
+    by_category = {}
+    for item in queue["items"]:
+        by_category.setdefault(item["category"], []).append(item["object_id"])
+
+    assert ai_item["id"] in by_category["AI_UNREVIEWED"]
+    assert ai_item["id"] in by_category["BP_UNMAPPED"]
+    # 已声明映射的对象不应再报 BP_UNMAPPED
+    assert mapped["id"] not in by_category.get("BP_UNMAPPED", [])
+    # 每一项都必须能定位到对象，便于一键跳转原始证据
+    assert all(item.get("object_id") for item in queue["items"])
+
+
+def test_queue_flags_incomplete_provenance_under_integrity(tmp_path):
+    """REQ-WP-127：溯源不完整的执行归入 EVIDENCE_INTEGRITY，不新增类别。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    case = service.create(
+        "TestCase", {"title": "溯源缺失", "content": document("TestCase")}, actor=dev
+    )
+    run = service.execute_test(case["id"], [sys.executable, "-c", "print('ok')"], actor=dev)
+    assert run["provenance_incomplete"] is True
+
+    queue = service.exception_queue()
+    integrity_ids = [
+        item["object_id"] for item in queue["items"]
+        if item["category"] == "EVIDENCE_INTEGRITY"
+    ]
+    assert run["id"] in integrity_ids
+
+
 def test_markdown_test_case_is_a_detailed_document_with_steps(tmp_path):
     service = WorkProductService(tmp_path)
     case = service.create("TestCase", {"title": "Markdown 用例", "content": document("TestCase")}, actor=actor("developer"))
