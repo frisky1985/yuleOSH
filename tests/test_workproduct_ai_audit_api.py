@@ -282,19 +282,56 @@ def test_api_execute_raw_405_404_and_queue_aspice(monkeypatch, tmp_path):
     payload, status = _call(pid, "POST", "test-runs/execute", {"test_case_id": case["id"], "expected_revision": 1, "argv": [sys.executable, "-c", "import sys;sys.stdout.buffer.write(b'xyz')"], "timeout_s": 5}, user=actor())
     assert status == 201
     run = payload["test_run"]
+    payload, status = _call(pid, "POST", "test-runs/execute", {
+        "test_case_id": case["id"], "argv": [sys.executable, "-c", "print('retry')"],
+        "retry_of": run["id"],
+    }, user=actor())
+    assert status == 201 and payload["test_run"]["attempt"] == 2
+    assert payload["test_run"]["retry_of"] == run["id"]
     payload, status = _call(pid, "GET", f"test-runs/{run['id']}/raw", query={"stream": "stdout"}, user=actor("viewer"))
     assert status == 200 and base64.b64decode(payload["data_base64"]) == b"xyz"
     assert payload["sha256"] == hashlib.sha256(b"xyz").hexdigest()
     _, status = _call(pid, "GET", f"test-runs/{run['id']}/raw", query={"stream": "bad"}, user=actor("viewer"))
     assert status == 400
     _, status = _call(pid, "DELETE", case["id"], user=actor())
-    assert status == 405
+    # DELETE 现在表示保留审计的草稿撤回；已机器校验/有执行证据的对象仍拒绝。
+    assert status == 409
     _, status = _call(pid, "GET", "does-not-exist", user=actor())
     assert status == 404
     payload, status = _call(pid, "GET", "queue", user=actor("viewer"))
     assert status == 200 and "counts" in payload
     payload, status = _call(pid, "GET", "aspice", user=actor("auditor"))
     assert status == 200 and payload["certification"] is False and payload["compliant"] is None
+
+
+def test_api_withdraw_notifications_completion_and_exclusion_permissions(monkeypatch, tmp_path):
+    """REQ-WP-210~215：新运行期接口复用 RBAC，viewer 不得执行治理写操作。"""
+    pid = _project(monkeypatch, tmp_path)
+    payload, status = _call(pid, "POST", "", {
+        "object_type": "Requirement", "title": "待撤回", "content": "草稿",
+    }, user=actor("developer", "author-1"))
+    assert status == 201
+    obj = payload["workproduct"]
+
+    _, status = _call(pid, "DELETE", obj["id"], {"reason": "无权限"}, user=actor("viewer"))
+    assert status == 403
+    _, status = _call(pid, "POST", f"{obj['id']}/impact/exclusions", {
+        "target_id": "WP-other", "reason": "无权限", "expected_revision": 1,
+    }, user=actor("viewer"))
+    assert status == 403
+    payload, status = _call(pid, "DELETE", obj["id"], {"reason": "误建草稿"},
+                            user=actor("developer", "author-1"))
+    assert status == 200 and payload["workproduct"]["status"] == "WITHDRAWN"
+
+    payload, status = _call(pid, "GET", "notifications", user=actor("viewer"))
+    assert status == 200 and payload["channel"] == "IN_APP"
+    assert payload["external_delivery"] == "NOT_CONFIGURED"
+    _, status = _call(pid, "GET", "completion", user=actor("viewer"))
+    assert status == 400
+    payload, status = _call(pid, "GET", "completion", query={"member_ids": obj["id"]},
+                            user=actor("auditor"))
+    assert status == 200 and payload["complete"] is False
+    assert payload["certification"] is False and payload["compliant"] is None
 
 
 def _fake(content: str) -> SimpleNamespace:

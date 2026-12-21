@@ -7,6 +7,8 @@ export const EXCEPTION_DEFINITIONS = [
   { key: "TRACE_DRIFT", label: "追溯漂移", hint: "链接端点 revision 或 SHA 已变化" },
   { key: "MISSING_TRACE", label: "追溯缺失", hint: "工程对象没有版本化追溯链接" },
   { key: "REVIEW_PENDING", label: "待人工评审", hint: "等待可归责的人作出决定" },
+  { key: "AI_UNREVIEWED", label: "AI 候选未接管", hint: "机器生成内容尚未经人工接管" },
+  { key: "BP_UNMAPPED", label: "BP 映射缺失", hint: "缺少 process_area/bp，无法进入证据视图" },
 ] as const;
 
 export type ExceptionKey = (typeof EXCEPTION_DEFINITIONS)[number]["key"];
@@ -125,6 +127,8 @@ const EXCEPTION_ALIASES: Record<string, ExceptionKey> = {
   REVIEW_PENDING: "REVIEW_PENDING",
   PENDING_REVIEW: "REVIEW_PENDING",
   READY_FOR_REVIEW: "REVIEW_PENDING",
+  AI_UNREVIEWED: "AI_UNREVIEWED",
+  BP_UNMAPPED: "BP_UNMAPPED",
 };
 
 function exceptionKey(value: unknown): string {
@@ -145,14 +149,14 @@ function exceptionItem(value: unknown): ExceptionItem {
     title: textOf(raw.title ?? raw.object_title ?? nested.title) || textOf(raw.object_id ?? raw.id),
     status: textOf(raw.status ?? raw.object_status ?? nested.status),
     kind: textOf(raw.kind ?? raw.object_type ?? raw.object_kind ?? nested.object_type ?? nested.kind),
-    severity: textOf(raw.severity),
+    severity: textOf(raw.severity ?? raw.level),
     message: textOf(raw.message ?? raw.detail ?? raw.description ?? raw.reason),
     ...(Number.isFinite(revision) && revision > 0 ? { revision } : {}),
     raw,
   };
 }
 
-/** 将分组或扁平 queue 响应统一为稳定的八类异常视图。 */
+/** 将分组或扁平 queue 响应统一为稳定的十类异常视图。 */
 export function normalizeExceptionQueue(payload: unknown): ExceptionGroup[] {
   const root = recordOf(payload);
   const source = root.queue ?? root.groups ?? root.exceptions ?? payload;
@@ -199,6 +203,56 @@ export function normalizeExceptionQueue(payload: unknown): ExceptionGroup[] {
       items: buckets.get(key) ?? [],
     }));
   return [...known, ...unknown];
+}
+
+export interface WorkNotification {
+  id: string;
+  objectId: string;
+  message: string;
+  eventType: string;
+  createdAt: string;
+}
+
+/** REQ-WP-213：只保留任务入口字段，不把通知解析成审批动作。 */
+export function normalizeNotifications(payload: unknown): WorkNotification[] {
+  const root = recordOf(payload);
+  const values = root.notifications ?? root.items;
+  if (!Array.isArray(values)) return [];
+  return values.map((value, index) => {
+    const raw = recordOf(value);
+    return {
+      id: textOf(raw.id ?? raw.event_id) || `notification-${index + 1}`,
+      objectId: textOf(raw.object_id ?? raw.objectId),
+      message: textOf(raw.message),
+      eventType: textOf(raw.event_type ?? raw.eventType),
+      createdAt: textOf(raw.created_at ?? raw.createdAt),
+    };
+  });
+}
+
+export interface ImpactExclusion {
+  targetId: string;
+  reason: string;
+  actorId: string;
+  active: boolean;
+  recordedAt: string;
+}
+
+/** REQ-WP-214：排除历史始终可见；active=false 表示来源已有新修订。 */
+export function impactExclusionsFrom(payload: unknown): ImpactExclusion[] {
+  const root = recordOf(recordOf(payload).impact ?? payload);
+  const values = root.excluded;
+  if (!Array.isArray(values)) return [];
+  return values.map((value) => {
+    const raw = recordOf(value);
+    return {
+      targetId: textOf(raw.target_id ?? raw.targetId),
+      reason: textOf(raw.reason),
+      actorId: textOf(raw.actor_id ?? raw.actorId),
+      active: raw.active === true,
+      recordedAt: textOf(raw.recorded_at ?? raw.recordedAt),
+    };
+  });
 }
 
 /** argv 可粘贴 JSON 字符串数组；普通文本按每行一个 argv 元素处理。 */

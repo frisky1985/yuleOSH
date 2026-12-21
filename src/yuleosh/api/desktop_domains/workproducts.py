@@ -132,6 +132,18 @@ def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
             return _json({"ok": False, "error": "Method not allowed"}, 405)
         return _json({"ok": True, **service.aspice_mapping()})
 
+    if head == "notifications" and len(parts) == 1:
+        if method != "GET":
+            return _json({"ok": False, "error": "Method not allowed"}, 405)
+        return _json({"ok": True, **service.notifications(actor)})
+
+    if head == "completion" and len(parts) == 1:
+        if method != "GET":
+            return _json({"ok": False, "error": "Method not allowed"}, 405)
+        raw_scope = _query_one(query, "member_ids") or ""
+        member_ids = [item.strip() for item in raw_scope.split(",") if item.strip()]
+        return _json({"ok": True, **service.completion_contract(member_ids)})
+
     if head == "acceptance-reviews" and len(parts) == 1:
         if method == "GET":
             return _json({"ok": True, "reviews": service.acceptance_reviews()})
@@ -179,7 +191,7 @@ def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
                 str(data.get("test_case_id") or ""), data.get("argv"),
                 data.get("timeout_s", 60), actor=actor,
                 expected_revision=data.get("expected_revision"),
-                test_level=data.get("test_level"),
+                test_level=data.get("test_level"), retry_of=data.get("retry_of"),
             )
             return _json({"ok": True, "test_run": run, "workproduct": run}, 201)
         if len(parts) == 3 and parts[2] == "raw":
@@ -292,9 +304,27 @@ def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
                 return denied
             obj = service.update(object_id, _editable(data), _expected(data), actor=actor)
             return _json({"ok": True, "workproduct": obj, "object": obj})
+        if method == "DELETE":
+            denied = _deny(user, "code", "edit")
+            if denied:
+                return denied
+            obj = service.withdraw_draft(object_id, str(data.get("reason") or ""), actor=actor)
+            return _json({"ok": True, "workproduct": obj, "object": obj})
         return _json({"ok": False, "error": "Method not allowed"}, 405)
 
     action = parts[1]
+    if len(parts) == 3 and action == "impact" and parts[2] == "exclusions":
+        if method != "POST":
+            return _json({"ok": False, "error": "Method not allowed"}, 405)
+        denied = _deny(user, "review", "approve")
+        if denied:
+            return denied
+        exclusion = service.exclude_impact(
+            object_id, str(data.get("target_id") or ""), str(data.get("reason") or ""),
+            _expected(data), actor=actor,
+        )
+        return _json({"ok": True, "exclusion": exclusion}, 201)
+
     if len(parts) == 2 and action in ("events", "trace", "impact"):
         if method != "GET":
             return _json({"ok": False, "error": "Method not allowed"}, 405)

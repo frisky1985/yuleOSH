@@ -14,7 +14,9 @@ import pytest
 
 from yuleosh.evidence.audit_pack import create_audit_pack, verify_audit_pack
 from yuleosh.evidence.workproduct_ai import AIGenerationError, WorkProductAI
-from yuleosh.evidence.workproduct_service import TraceError, ValidationError, WorkProductService
+from yuleosh.evidence.workproduct_service import (
+    InvalidTransition, TraceError, ValidationError, WorkProductService,
+)
 from yuleosh.evidence.workproduct_store import IntegrityError
 
 
@@ -1363,4 +1365,138 @@ def test_committed_rs005_sample_pack_is_independently_recomputable():
     assert {"manifest.json", "aspice.json", "index.html", "integrity.json"} <= names
     # 索引必须写明"完整性不等于人工批准"，避免被当成放行材料。
     assert "人工" in index and "certification=false" in index
+
+
+def test_queue_has_three_levels_actions_and_blocking_order(tmp_path):
+    """REQ-WP-210：十类异常保持不变，但每项必须有等级、建议与处置影响。"""
+    service = WorkProductService(tmp_path)
+    obj = service.create("Requirement", {
+        "title": "短需求", "content": "## 功能需求\n不足",
+    }, actor=actor("developer"))
+    service.machine_check(obj["id"], 1, actor=actor("developer"))
+    result = service.exception_queue()
+    assert set(result["counts"]) == {
+        "EVIDENCE_INTEGRITY", "STALE", "TEST_FAILED", "CHECK_FAILED", "REJECTED",
+        "TRACE_DRIFT", "MISSING_TRACE", "REVIEW_PENDING", "AI_UNREVIEWED", "BP_UNMAPPED",
+    }
+    by_category = {item["category"]: item for item in result["items"]}
+    assert by_category["CHECK_FAILED"]["level"] == "BLOCKING"
+    assert by_category["MISSING_TRACE"]["level"] == "PENDING"
+    assert by_category["BP_UNMAPPED"]["level"] == "PENDING"
+    assert all(item["suggested_action"] and item["effect"] for item in result["items"])
+    assert result["items"][0]["level"] == "BLOCKING"
+    assert result["level_counts"]["INFO"] == 0
+    assert "质量评分" in result["note"]
+
+
+def test_failed_execution_retry_creates_new_immutable_run(tmp_path):
+    """REQ-WP-211：重试保留失败原件，并显式记录 retry_of 与递增 attempt。"""
+    service = WorkProductService(tmp_path)
+    case = service.create("TestCase", {
+        "title": "重试用例", "content": document("TestCase"),
+    }, actor=actor("developer"))
+    failed = service.execute_test(
+        case["id"], [sys.executable, "-c", "import sys;sys.exit(7)"], actor=actor("developer"),
+    )
+    retried = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('fixed')"], actor=actor("developer"),
+        retry_of=failed["id"],
+    )
+    assert failed["status"] == "FAIL" and failed["attempt"] == 1
+    assert retried["status"] == "PASS" and retried["attempt"] == 2
+    assert retried["retry_of"] == failed["id"] and retried["id"] != failed["id"]
+    assert service.get(failed["id"])["status"] == "FAIL"
+    assert service.read_raw(retried["id"], "stdout") == b"fixed\n"
+
+    other = service.create("TestCase", {
+        "title": "其他用例", "content": document("TestCase"),
+    }, actor=actor("developer"))
+    with pytest.raises(ValidationError, match="same TestCase"):
+        service.execute_test(
+            other["id"], [sys.executable, "-c", "print('bad')"],
+            actor=actor("developer"), retry_of=failed["id"],
+        )
+
+
+def test_only_unsubmitted_draft_can_be_withdrawn_with_retained_history(tmp_path):
+    """REQ-WP-212：撤回不是物理删除；其他状态只能走既有生命周期。"""
+    service = WorkProductService(tmp_path)
+    draft = service.create("Requirement", {"title": "撤回我", "content": "草稿"},
+                           actor=actor("developer"))
+    withdrawn = service.withdraw_draft(draft["id"], "误建草稿", actor=actor("developer"))
+    assert withdrawn["status"] == "WITHDRAWN"
+    assert withdrawn["withdrawal"]["reason"] == "误建草稿"
+    assert service.get(draft["id"], 1)["record_sha256"] == draft["record_sha256"]
+    assert any(event["event_type"] == "draft-withdrawn" for event in service.events(draft["id"]))
+    assert service.get(draft["id"])["status"] == "WITHDRAWN"
+    with pytest.raises(InvalidTransition, match="read-only"):
+        service.update(draft["id"], {"title": "再改"}, withdrawn["revision"], actor=actor("developer"))
+
+    ai_draft = service.create("Requirement", {"title": "AI", "content": "候选"},
+                              actor=actor("developer"), status="AI_DRAFT")
+    with pytest.raises(InvalidTransition, match="human takeover"):
+        service.withdraw_draft(ai_draft["id"], "不允许直接删 AI 草稿", actor=actor("developer"))
+    with pytest.raises(InvalidTransition):
+        service.machine_check(draft["id"], withdrawn["revision"], actor=actor("developer"))
+
+
+def test_impact_exclusion_is_reasoned_audited_and_expires_on_new_revision(tmp_path):
+    """REQ-WP-214：排除不删除链接，来源新修订后自动失效。"""
+    service = WorkProductService(tmp_path)
+    source = service.create("Requirement", {"title": "源", "content": document("Requirement")},
+                            actor=actor("developer"))
+    target = service.create("Architecture", {"title": "下游", "content": document("Architecture")},
+                            actor=actor("developer"))
+    linked, _ = service.link(source["id"], target["id"], source["revision"],
+                             actor=actor("developer"), target_expected_revision=target["revision"])
+    exclusion = service.exclude_impact(
+        source["id"], target["id"], "仅文字澄清，不影响架构接口",
+        linked["revision"], actor=actor("reviewer", "impact-reviewer"),
+    )
+    current = service.impact(source["id"])
+    assert current["impacted"] == []
+    assert current["excluded"][0]["active"] is True
+    assert current["excluded"][0]["reason"] == exclusion["reason"]
+    assert len(service.get(source["id"])["links"]) == 1
+
+    updated = service.update(source["id"], {"title": "实质需求变化"}, linked["revision"],
+                             actor=actor("developer"))
+    refreshed = service.impact(source["id"])
+    assert [item["object_id"] for item in refreshed["impacted"]] == [target["id"]]
+    assert refreshed["excluded"][0]["active"] is False
+    assert any(event["event_type"] == "impact-excluded" for event in service.events(source["id"]))
+    assert updated["revision"] > linked["revision"]
+
+
+def test_notifications_are_scoped_and_completion_requires_exact_baseline(tmp_path):
+    """REQ-WP-213/215：通知只给任务入口；complete 不是合规或放行。"""
+    service = WorkProductService(tmp_path)
+    approved = _approved(service)
+    before = service.completion_contract([approved["id"]])
+    assert before["ready_for_baseline"] is True and before["complete"] is False
+    assert before["certification"] is False and before["compliant"] is None
+
+    submitted = service.notifications(actor("reviewer", "reviewer-1"))
+    assert any(item["event_type"] == "submitted" for item in submitted["items"])
+    assert all(item["action"]["type"] == "open_object" for item in submitted["items"])
+
+    baseline = service.freeze_baseline("完成基线", [approved["id"]],
+                                       actor=actor("quality_manager", "qm-complete"))
+    after = service.completion_contract([approved["id"]])
+    assert after["complete"] is True
+    assert after["ready_for_baseline"] is False  # 成员已进入 BASELINED，不再待冻结。
+    inbox = service.notifications(actor("quality_manager", "qm-complete"))
+    assert any(item["object_id"] == baseline["id"] and item["event_type"] == "baseline-frozen"
+               for item in inbox["items"])
+
+    rejected = service.create("Requirement", {"title": "退回", "content": document("Requirement")},
+                              actor=actor("developer"))
+    service.machine_check(rejected["id"], 1, actor=actor("developer"))
+    service.submit(rejected["id"], 1, actor=actor("developer"))
+    service.review(rejected["id"], 1, "REJECTED", "需要补充验收证据",
+                   actor=actor("reviewer", "reviewer-1"))
+    author_inbox = service.notifications(actor("developer"))
+    assert any(item["object_id"] == rejected["id"] for item in author_inbox["items"])
+    assert all(item["object_id"] != approved["id"] or item["event_type"] != "submitted"
+               for item in author_inbox["items"])
 

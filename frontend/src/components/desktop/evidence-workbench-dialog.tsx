@@ -36,13 +36,17 @@ import { apiFetch } from "@/lib/api-fetch";
 import {
   buildAspiceView,
   decodeBase64Text,
+  impactExclusionsFrom,
   isRevisionConflict,
   normalizeExceptionQueue,
+  normalizeNotifications,
   parseArgvInput,
   testStatusLabel,
   type AspiceView,
   type ExceptionGroup,
+  type ImpactExclusion,
   type RawLogPayload,
+  type WorkNotification,
 } from "@/lib/evidence-workbench";
 
 export interface EvidenceWorkProduct {
@@ -554,6 +558,7 @@ export function EvidenceWorkbenchDialog({
   const [tab, setTab] = useState<WorkbenchTab>("editor");
   const [workproducts, setWorkproducts] = useState<EvidenceWorkProduct[]>([]);
   const [queue, setQueue] = useState<ExceptionGroup[]>(() => normalizeExceptionQueue({ queue: [] }));
+  const [notifications, setNotifications] = useState<WorkNotification[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<EvidenceWorkProduct | null>(null);
   const [loading, setLoading] = useState(false);
@@ -580,6 +585,9 @@ export function EvidenceWorkbenchDialog({
 
   const [trace, setTrace] = useState<TraceState>({ upstream: [], downstream: [], drift: [] });
   const [impact, setImpact] = useState<RelationRow[]>([]);
+  const [impactExclusions, setImpactExclusions] = useState<ImpactExclusion[]>([]);
+  const [impactTarget, setImpactTarget] = useState("");
+  const [impactReason, setImpactReason] = useState("");
   const [events, setEvents] = useState<EvidenceEvent[]>([]);
   const [traceLoading, setTraceLoading] = useState(false);
   const [traceTarget, setTraceTarget] = useState("");
@@ -657,9 +665,10 @@ export function EvidenceWorkbenchDialog({
     if (!base) return;
     setLoading(true);
     setError("");
-    const [objectsResult, queueResult] = await Promise.allSettled([
+    const [objectsResult, queueResult, notificationsResult] = await Promise.allSettled([
       apiFetch<unknown>(base),
       apiFetch<unknown>(`${base}/queue`),
+      apiFetch<unknown>(`${base}/notifications`),
     ]);
     if (objectsResult.status === "fulfilled") {
       const list = workproductsFrom(objectsResult.value);
@@ -673,7 +682,10 @@ export function EvidenceWorkbenchDialog({
     if (queueResult.status === "fulfilled") {
       setQueue(normalizeExceptionQueue(queueResult.value));
     }
-    const failures = [objectsResult, queueResult]
+    if (notificationsResult.status === "fulfilled") {
+      setNotifications(normalizeNotifications(notificationsResult.value));
+    }
+    const failures = [objectsResult, queueResult, notificationsResult]
       .filter((result): result is PromiseRejectedResult => result.status === "rejected")
       .map((result) => result.reason instanceof Error ? result.reason.message : "加载失败");
     if (failures.length) setError(failures.join("；"));
@@ -922,12 +934,39 @@ export function EvidenceWorkbenchDialog({
       apiFetch<unknown>(`${base}/${id}/events`),
     ]);
     if (results[0].status === "fulfilled") setTrace(traceFrom(results[0].value));
-    if (results[1].status === "fulfilled") setImpact(descendantsFrom(results[1].value));
+    if (results[1].status === "fulfilled") {
+      setImpact(descendantsFrom(results[1].value));
+      setImpactExclusions(impactExclusionsFrom(results[1].value));
+    }
     if (results[2].status === "fulfilled") setEvents(eventsFrom(results[2].value));
     const failure = results.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") actionError(failure.reason, "加载追溯或影响分析失败");
     setTraceLoading(false);
   }, [actionError, base, selectedId]);
+
+  const excludeImpact = async () => {
+    if (!base || !selected || !impactTarget || !impactReason.trim() || working) return;
+    setWorking(true);
+    setError("");
+    try {
+      await apiFetch<unknown>(`${base}/${encodeURIComponent(selected.id)}/impact/exclusions`, {
+        method: "POST",
+        body: JSON.stringify({
+          target_id: impactTarget,
+          reason: impactReason.trim(),
+          expected_revision: selected.revision,
+        }),
+      });
+      setImpactReason("");
+      setImpactTarget("");
+      await loadTrace();
+      setNotice("已记录人工影响排除及理由；追溯链接与历史事件均保留。");
+    } catch (cause) {
+      actionError(cause, "记录影响排除失败");
+    } finally {
+      setWorking(false);
+    }
+  };
 
   const mutateTrace = async (sourceId: string, targetId: string, method: "POST" | "DELETE") => {
     if (!base || !sourceId || !targetId || working) return;
@@ -1350,6 +1389,7 @@ export function EvidenceWorkbenchDialog({
                           >
                             <span className="flex items-center gap-1">
                               <span className="min-w-0 flex-1 truncate text-[11px] text-[#e2e8f0]">{item.title || item.objectId || item.message || "全局证据异常"}</span>
+                              {item.severity && <span data-testid={`exception-level-${group.key}`} className={`shrink-0 rounded px-1 text-[9px] ${item.severity === "BLOCKING" ? "bg-[#7f1d1d] text-[#fca5a5]" : item.severity === "PENDING" ? "bg-[#78350f] text-[#fbbf24]" : "bg-[#1e293b] text-[#94a3b8]"}`}>{item.severity}</span>}
                               <span className="shrink-0 text-[9px] text-[#fbbf24]">{item.objectId ? "定位" : "工程级"}</span>
                             </span>
                             <span className="mt-0.5 block truncate font-mono text-[9px] text-[#64748b]">
@@ -1363,9 +1403,20 @@ export function EvidenceWorkbenchDialog({
                   </section>
                 ))}
                 {!loading && exceptionCount === 0 && (
-                  <div className="px-2 py-1 text-[10px] text-[#64748b]">当前八类异常均为空；这不代表合规通过。</div>
+                  <div className="px-2 py-1 text-[10px] text-[#64748b]">当前十类异常均为空；这不代表合规通过。</div>
                 )}
               </div>
+
+              <section className="max-h-28 shrink-0 space-y-1 overflow-y-auto border-t border-[#1e293b] pt-2 scrollbar-dark" data-testid="workbench-notifications">
+                <div className="text-[10px] font-semibold text-[#94a3b8]">项目内任务通知（{notifications.length}）</div>
+                {notifications.slice(0, 8).map((item) => (
+                  <button key={item.id} type="button" data-testid={`notification-${item.id}`} onClick={() => locateObject(item.objectId)} className="block w-full rounded px-1.5 py-1 text-left text-[10px] text-[#94a3b8] hover:bg-[#111827]">
+                    <span className="block truncate">{item.message}</span>
+                    <span className="block truncate font-mono text-[9px] text-[#64748b]">{item.objectId} · 仅打开材料</span>
+                  </button>
+                ))}
+                {notifications.length === 0 && <div className="text-[10px] text-[#64748b]">暂无当前角色的任务通知；未配置邮件或 IM 外发。</div>}
+              </section>
 
               <div className="grid shrink-0 grid-cols-[1fr_auto] gap-1 border-t border-[#1e293b] pt-2">
                 <select aria-label="新建对象类型" value={newKind} onChange={(event) => setNewKind(event.target.value)} className={SELECT_CLASS}>
@@ -1555,6 +1606,27 @@ export function EvidenceWorkbenchDialog({
                           <section className="rounded-md border border-[#1e293b] p-3" data-testid="impact-view">
                             <PanelTitle icon={<GitBranch className="h-3.5 w-3.5" />}>影响 descendants（{impact.length}）</PanelTitle>
                             {impact.length === 0 ? <EmptyState>没有 descendants 影响项。</EmptyState> : <RelationRows rows={impact} onLocate={locateObject} />}
+                            {impact.length > 0 && (
+                              <div className="mt-2 grid grid-cols-[1fr_1.5fr_auto] gap-1" data-testid="impact-exclusion-form">
+                                <select aria-label="影响排除对象" value={impactTarget} onChange={(event) => setImpactTarget(event.target.value)} className={SELECT_CLASS}>
+                                  <option value="">选择影响项</option>
+                                  {impact.map((item) => <option key={item.objectId} value={item.objectId}>{item.objectId}</option>)}
+                                </select>
+                                <Input aria-label="影响排除理由" value={impactReason} onChange={(event) => setImpactReason(event.target.value)} placeholder="必填：为何经评审不受影响" className="h-8 border-[#1e293b] bg-[#0f172a] text-[11px]" />
+                                <Button type="button" size="sm" variant="outline" onClick={() => void excludeImpact()} disabled={working || !impactTarget || !impactReason.trim()} className="h-8 border-[#1e293b] text-[10px]">记录排除</Button>
+                              </div>
+                            )}
+                            {impactExclusions.length > 0 && (
+                              <div className="mt-2 space-y-1" data-testid="impact-exclusions">
+                                {impactExclusions.map((item) => (
+                                  <div key={`${item.targetId}-${item.recordedAt}`} className="rounded border border-[#1e293b] px-2 py-1 text-[10px]">
+                                    <span className={item.active ? "text-[#fbbf24]" : "text-[#64748b]"}>{item.active ? "当前排除" : "已随新修订失效"}</span>
+                                    <span className="ml-2 font-mono text-[#94a3b8]">{item.targetId}</span>
+                                    <span className="ml-2 text-[#94a3b8]">{item.reason} · {item.actorId}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </section>
                           <section className="rounded-md border border-[#1e293b] p-3">
                             <PanelTitle icon={<FileText className="h-3.5 w-3.5" />}>对象事件（{events.length}）</PanelTitle>

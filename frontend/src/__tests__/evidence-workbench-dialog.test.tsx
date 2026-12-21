@@ -37,6 +37,7 @@ function installDefaultApi(workproduct = WP) {
       return jsonResponse({ workproducts: [workproduct], defects: [] });
     }
     if (path === `${BASE}/queue`) return jsonResponse({ queue: [] });
+    if (path === `${BASE}/notifications`) return jsonResponse({ notifications: [] });
     if (path === `${BASE}/${workproduct.id}` && method === "GET") {
       return jsonResponse({ workproduct });
     }
@@ -507,5 +508,53 @@ describe("EvidenceWorkbenchDialog", () => {
     fireEvent.click(screen.getByTestId("projection-refresh"));
     await waitFor(() => expect(callsTo("/projections", "POST")).toHaveLength(1));
     await within(view).findByText("投影与当前对象存储一致");
+  });
+
+  it("显示缺口等级和任务通知，影响排除须填理由并保留历史状态", async () => {
+    let excluded = false;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const method = init?.method || "GET";
+      if (path === BASE) return jsonResponse({ workproducts: [WP] });
+      if (path === `${BASE}/queue`) return jsonResponse({ queue: [{
+        category: "CHECK_FAILED", object_id: "wp-1", title: "需求 A", level: "BLOCKING",
+      }] });
+      if (path === `${BASE}/notifications`) return jsonResponse({ notifications: [{
+        id: "n1", object_id: "wp-1", message: "证据失效，请人工复核", event_type: "stale",
+      }] });
+      if (path === `${BASE}/wp-1` && method === "GET") return jsonResponse({ workproduct: WP });
+      if (path === `${BASE}/wp-1/trace`) return jsonResponse({ links: [] });
+      if (path === `${BASE}/wp-1/events`) return jsonResponse({ events: [] });
+      if (path === `${BASE}/wp-1/impact` && method === "GET") return jsonResponse({
+        impacted: excluded ? [] : [{ object_id: "wp-2", depth: 1 }],
+        excluded: [
+          { target_id: "wp-old", reason: "历史理由", actor_id: "reviewer-1", active: false },
+          ...(excluded ? [{ target_id: "wp-2", reason: "仅文字变化", actor_id: "reviewer-1", active: true }] : []),
+        ],
+      });
+      if (path === `${BASE}/wp-1/impact/exclusions` && method === "POST") {
+        excluded = true;
+        return jsonResponse({ exclusion: { target_id: "wp-2" } }, 201);
+      }
+      return jsonResponse({ ok: false, error: `未 mock: ${method} ${path}` }, 500);
+    });
+    renderDialog();
+
+    expect(await screen.findByTestId("exception-level-CHECK_FAILED")).toHaveTextContent("BLOCKING");
+    expect(screen.getByTestId("notification-n1")).toHaveTextContent("仅打开材料");
+    fireEvent.click(screen.getByTestId("tab-trace"));
+    expect(await screen.findByTestId("impact-exclusions")).toHaveTextContent("已随新修订失效");
+
+    fireEvent.change(screen.getByLabelText("影响排除对象"), { target: { value: "wp-2" } });
+    fireEvent.change(screen.getByLabelText("影响排除理由"), { target: { value: "仅文字变化" } });
+    fireEvent.click(screen.getByRole("button", { name: "记录排除" }));
+
+    await waitFor(() => expect(callsTo("/wp-1/impact/exclusions", "POST")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo("/wp-1/impact/exclusions", "POST")[0][1].body))).toEqual({
+      target_id: "wp-2", reason: "仅文字变化", expected_revision: 3,
+    });
+    await screen.findByText("当前排除");
+    expect(screen.getByTestId("impact-exclusions")).toHaveTextContent("仅文字变化");
+    expect(screen.getByTestId("impact-exclusions")).toHaveTextContent("历史理由");
   });
 });

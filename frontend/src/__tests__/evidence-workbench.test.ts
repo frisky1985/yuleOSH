@@ -3,8 +3,10 @@ import {
   ASPICE_PROCESSES,
   buildAspiceView,
   decodeBase64Text,
+  impactExclusionsFrom,
   isRevisionConflict,
   normalizeExceptionQueue,
+  normalizeNotifications,
   parseArgvInput,
   testStatusLabel,
 } from "@/lib/evidence-workbench";
@@ -14,7 +16,7 @@ beforeAll(() => {
 });
 
 describe("evidence-workbench 纯函数", () => {
-  it("按服务端八类异常优先级归组，并保留无对象 ID 的全局完整性异常", () => {
+  it("按服务端十类异常优先级归组，并保留无对象 ID 的全局完整性异常", () => {
     const groups = normalizeExceptionQueue({
       queue: [
         { category: "REVIEW_PENDING", object_id: "wp-review", message: "等待人工评审" },
@@ -35,6 +37,28 @@ describe("evidence-workbench 纯函数", () => {
     expect(groups.map((group) => group.key)).toEqual([
       "EVIDENCE_INTEGRITY", "STALE", "TEST_FAILED", "CHECK_FAILED",
       "REJECTED", "TRACE_DRIFT", "MISSING_TRACE", "REVIEW_PENDING",
+      "AI_UNREVIEWED", "BP_UNMAPPED",
+    ]);
+  });
+
+  it("通知只保留对象入口，影响排除保留理由与新修订失效状态", () => {
+    const notifications = normalizeNotifications({
+      notifications: [{
+        id: "n1", object_id: "wp-1", message: "请人工复核", event_type: "stale",
+        action: { type: "open_object", object_id: "wp-1" },
+      }],
+    });
+    expect(notifications).toEqual([{
+      id: "n1", objectId: "wp-1", message: "请人工复核", eventType: "stale", createdAt: "",
+    }]);
+    expect(notifications[0]).not.toHaveProperty("action");
+
+    expect(impactExclusionsFrom({ excluded: [
+      { target_id: "wp-old", reason: "历史排除", actor_id: "reviewer-1", active: false },
+      { target_id: "wp-new", reason: "当前排除", actor_id: "reviewer-1", active: true },
+    ] })).toEqual([
+      { targetId: "wp-old", reason: "历史排除", actorId: "reviewer-1", active: false, recordedAt: "" },
+      { targetId: "wp-new", reason: "当前排除", actorId: "reviewer-1", active: true, recordedAt: "" },
     ]);
   });
 

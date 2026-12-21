@@ -121,6 +121,27 @@ QUEUE_CATEGORIES = (
     # REQ-WP-120：v1.1 由 8 类扩为 10 类。
     "AI_UNREVIEWED", "BP_UNMAPPED",
 )
+# REQ-WP-210：等级与类别正交，不新增第 11 类，也不表示质量评分。
+QUEUE_LEVELS = {
+    "BLOCKING": (
+        "EVIDENCE_INTEGRITY", "STALE", "TEST_FAILED", "CHECK_FAILED",
+        "REJECTED", "TRACE_DRIFT",
+    ),
+    "PENDING": ("MISSING_TRACE", "REVIEW_PENDING", "AI_UNREVIEWED", "BP_UNMAPPED"),
+    "INFO": (),
+}
+QUEUE_ACTIONS = {
+    "EVIDENCE_INTEGRITY": "核对对象、事件链与原始证据 SHA，修复后重新校验",
+    "STALE": "查看失效原因与影响清单，更新材料并重新评审",
+    "TEST_FAILED": "读取 stdout/stderr/execution 原件；修复后以 retry_of 新建执行",
+    "CHECK_FAILED": "逐项处理机器发现，再对当前定义重新校验",
+    "REJECTED": "查看人工意见，创建新修订并重新送审",
+    "TRACE_DRIFT": "核对链接两端精确修订与 SHA，重新确认或修订追溯",
+    "MISSING_TRACE": "在产生下游对象后建立双向版本化链接",
+    "REVIEW_PENDING": "由非作者的可归责评审人核对材料后作出决定",
+    "AI_UNREVIEWED": "人工核对并接管 AI 候选，再进入正常评审旅程",
+    "BP_UNMAPPED": "补充 process_area/bp；无法映射时保留缺口，不伪造归属",
+}
 
 # REQ-WP-044/047：决策签名绑定评审正文，验签时排除签名自身字段。
 _SIGNATURE_EXCLUDED = ("signature", "decision_signature")
@@ -393,6 +414,27 @@ class WorkProductService:
         self.store.get(object_id)
         return self.store.events(object_id)
 
+    def withdraw_draft(self, object_id: str, reason: str, actor: Any = None) -> dict:
+        """REQ-WP-212：撤回未提交草稿；不可变修订与事件始终保留。"""
+        current = self.store.get(object_id)
+        if current.get("status") != "DRAFT":
+            raise InvalidTransition(
+                "Only an unsubmitted DRAFT can be withdrawn; AI_DRAFT requires human takeover first"
+            )
+        if not _actor_id(actor):
+            raise PermissionError("Withdrawal requires an attributable actor")
+        if not str(reason or "").strip():
+            raise ValidationError("A withdrawal reason is required")
+        withdrawal = {
+            "by": _actor_id(actor), "at": _now(), "reason": str(reason).strip(),
+            "record_sha256": current["record_sha256"],
+        }
+        return self.store.transition(
+            object_id, current["revision"],
+            {"status": "WITHDRAWN", "withdrawal": withdrawal}, actor=actor,
+            event_type="draft-withdrawn", details=withdrawal,
+        )
+
     def update(self, object_id: str, data: dict[str, Any], expected_revision: int,
                actor: Any = None) -> dict:
         current = self.store.get(object_id)
@@ -400,6 +442,8 @@ class WorkProductService:
             raise RevisionConflict(f"Revision conflict: expected {expected_revision}, current {current['revision']}")
         if current["object_type"] in ("Baseline", "TestRun"):
             raise InvalidTransition(f"{current['object_type']} is immutable")
+        if current.get("status") == "WITHDRAWN":
+            raise InvalidTransition("A withdrawn draft is read-only; its history is retained")
         if not isinstance(data, dict) or not data:
             raise ValidationError("At least one editable field is required")
         forbidden = {"id", "object_type", "status", "reviews", "machine_check", "created_by", "actor", "actor_id"}
@@ -853,27 +897,197 @@ class WorkProductService:
         objects = {item["id"]: item for item in self.store.list()}
         if object_id not in objects:
             raise NotFoundError(object_id)
-        queue = [(object_id, 0)]
+        source = objects[object_id]
+        queue = [(object_id, 0, [object_id])]
         seen = {object_id}
         impacted = []
         while queue:
-            current_id, depth = queue.pop(0)
+            current_id, depth, path = queue.pop(0)
             for link in objects[current_id].get("links", []) or []:
                 other_id = link.get("target_id") or link.get("source_id")
                 if not other_id or other_id in seen or other_id not in objects:
                     continue
                 seen.add(other_id)
-                impacted.append({"object_id": other_id, "depth": depth + 1,
-                                 "status": objects[other_id]["status"], "link_id": link["id"]})
-                queue.append((other_id, depth + 1))
-        return {"object_id": object_id, "impacted": impacted}
+                next_path = path + [other_id]
+                impacted.append({
+                    "object_id": other_id, "depth": depth + 1,
+                    "status": objects[other_id]["status"], "link_id": link["id"],
+                    "path": next_path,
+                    "reason": "上游对象或其追溯定义发生变化，需要人工复核影响",
+                })
+                queue.append((other_id, depth + 1, next_path))
+
+        # REQ-WP-214：排除记录绑定来源精确修订；新修订使旧排除自动失效。
+        exclusions = []
+        active_targets = set()
+        for event in self.store.events(object_id):
+            if event.get("event_type") != "impact-excluded":
+                continue
+            details = dict(event.get("details") or {})
+            active = (
+                details.get("source_revision") == source["revision"]
+                and details.get("source_record_sha256") == source["record_sha256"]
+            )
+            entry = {
+                **details, "event_id": event.get("event_id"),
+                "recorded_at": event.get("timestamp"), "active": active,
+            }
+            exclusions.append(entry)
+            if active:
+                active_targets.add(str(details.get("target_id") or ""))
+        return {
+            "object_id": object_id, "revision": source["revision"],
+            "impacted": [item for item in impacted if item["object_id"] not in active_targets],
+            "excluded": exclusions,
+            "note": "排除仅表示经人工评审暂不列入当前影响清单，不删除追溯或历史记录",
+        }
+
+    def exclude_impact(self, object_id: str, target_id: str, reason: str,
+                       expected_revision: int, actor: dict | None = None) -> dict:
+        """REQ-WP-214：以审计事件记录人工影响排除，不删除任何追溯关系。"""
+        actor_id = _actor_id(actor)
+        if not actor_id or str((actor or {}).get("role") or "") not in REVIEW_ROLES:
+            raise PermissionError("Impact exclusion requires an attributable review role")
+        if not str(reason or "").strip():
+            raise ValidationError("An impact exclusion reason is required")
+        current = self.store.get(object_id)
+        if current["revision"] != expected_revision:
+            raise RevisionConflict("Impact source revision conflict")
+        analysis = self.impact(object_id)
+        if target_id not in {item["object_id"] for item in analysis["impacted"]}:
+            raise ValidationError("target_id is not an active impacted object")
+        details = {
+            "source_id": object_id, "target_id": target_id,
+            "source_revision": current["revision"],
+            "source_record_sha256": current["record_sha256"],
+            "reason": str(reason).strip(), "actor_id": actor_id,
+            "role": str(actor.get("role") or ""),
+        }
+        self.store.transition(
+            object_id, expected_revision, {}, actor=actor,
+            event_type="impact-excluded", details=details,
+        )
+        return details
+
+    def notifications(self, actor: dict | None = None) -> dict:
+        """REQ-WP-213：从同一事件链派生项目内任务通知，不另造审批动作。"""
+        objects = {item["id"]: item for item in self.store.list()}
+        actor_id = _actor_id(actor)
+        role = str((actor or {}).get("role") or "")
+        entries = []
+        for event in self.store.events():
+            event_type = event.get("event_type")
+            details = event.get("details") or {}
+            current = objects.get(str(event.get("object_id") or ""))
+            if current is None or current.get("status") == "WITHDRAWN":
+                continue
+            recipients: list[str] = []
+            roles: list[str] = []
+            message = ""
+            if event_type == "submitted":
+                roles = sorted(REVIEW_ROLES)
+                message = "工作产品已提交，等待独立人工评审"
+            elif event_type == "reviewed" and details.get("decision") == "REJECTED":
+                recipients = [str(current.get("created_by") or "")]
+                message = "工作产品被人工退回，请查看意见并创建新修订"
+            elif event_type == "stale":
+                recipients = [str(current.get("created_by") or "")]
+                message = "关联材料变化导致证据失效，请查看影响并重新评审"
+            elif event_type == "defect-transition" and str(details.get("status") or "").lower() == "reopened":
+                recipients = [str(current.get("created_by") or "")]
+                message = "缺陷已重开，请核对新的证据与处理任务"
+            elif event_type == "baseline-frozen":
+                roles = sorted(BASELINE_ROLES)
+                message = "基线已由质量角色冻结，可查看精确成员清单"
+            else:
+                continue
+            if actor is not None and actor_id not in recipients and role not in roles:
+                continue
+            entries.append({
+                "id": event.get("event_id"), "event_type": event_type,
+                "object_id": current["id"], "revision": event.get("revision"),
+                "created_at": event.get("timestamp"), "recipients": recipients,
+                "roles": roles, "message": message,
+                # 只有打开材料的任务入口，不提供 approve/reject/baseline 动作。
+                "action": {"type": "open_object", "object_id": current["id"]},
+            })
+        entries.sort(key=lambda item: (item["created_at"], item["id"]), reverse=True)
+        return {
+            "items": entries, "notifications": entries, "total": len(entries),
+            "project_id": self.project_id, "channel": "IN_APP",
+            "external_delivery": "NOT_CONFIGURED",
+        }
+
+    def completion_contract(self, member_ids: list[str]) -> dict:
+        """REQ-WP-215：报告评审旅程完成条件；绝不产出合规或放行结论。"""
+        if not isinstance(member_ids, list) or not member_ids:
+            raise ValidationError("completion requires a non-empty member_ids scope")
+        scope = [str(item).strip() for item in member_ids]
+        if any(not item for item in scope) or len(set(scope)) != len(scope):
+            raise ValidationError("completion scope must contain unique object ids")
+        objects = {item["id"]: item for item in self.store.list()}
+        missing = [object_id for object_id in scope if object_id not in objects]
+        currents = [objects[object_id] for object_id in scope if object_id in objects]
+        scope_set = set(scope)
+        blockers = [
+            item for item in self.exception_queue()["items"]
+            if item["level"] == "BLOCKING"
+            and (not item.get("object_id") or item["object_id"] in scope_set)
+        ]
+        unreadable = []
+        run_ids = {item["id"] for item in currents if item["object_type"] == "TestRun"}
+        for item in currents:
+            if item["object_type"] == "TestCase":
+                run_ids.update(run["id"] for run in self._runs_for_case(item["id"], unlocked=False))
+        for run_id in sorted(run_ids):
+            run = self.store.get(run_id)
+            for stream in (run.get("artifacts") or {}):
+                try:
+                    self.store.read_raw(run_id, stream)
+                except (OSError, IntegrityError, ValueError) as exc:
+                    unreadable.append({"run_id": run_id, "stream": stream, "error": str(exc)})
+        exact_baselines = []
+        for baseline in objects.values():
+            if baseline["object_type"] != "Baseline":
+                continue
+            members = {member["object_id"]: member for member in baseline.get("members") or []}
+            if all(
+                object_id in members
+                and members[object_id].get("revision") == objects[object_id]["revision"]
+                and members[object_id].get("sha256") == objects[object_id]["sha256"]
+                for object_id in scope
+                if object_id in objects
+            ) and not missing:
+                exact_baselines.append(baseline["id"])
+        all_decided = not missing and all(
+            item.get("status") in ("APPROVED", "BASELINED") for item in currents
+        )
+        all_approved = not missing and all(item.get("status") == "APPROVED" for item in currents)
+        no_blockers = not blockers and not missing
+        evidence_readable = not unreadable
+        complete = bool(all_decided and no_blockers and evidence_readable and exact_baselines)
+        checks = [
+            {"id": "scope_resolved", "ok": not missing, "missing": missing},
+            {"id": "human_decisions", "ok": all_decided,
+             "statuses": {item["id"]: item.get("status") for item in currents}},
+            {"id": "no_blocking_gaps", "ok": no_blockers, "items": blockers},
+            {"id": "raw_evidence_readable", "ok": evidence_readable, "errors": unreadable},
+            {"id": "exact_baseline", "ok": bool(exact_baselines), "baseline_ids": exact_baselines},
+        ]
+        return {
+            "scope": scope, "checks": checks, "complete": complete,
+            "ready_for_baseline": bool(all_approved and no_blockers and evidence_readable),
+            "certification": False, "compliant": None,
+            "statement": "complete 仅表示材料评审与精确基线旅程完成，不表示 ASPICE 合规或放行",
+        }
 
     def execute_test(self, test_case_id: str, argv: list[str], timeout_s: float = 60,
                      actor: Any = None, expected_revision: int | None = None,
                      tool_versions: dict | None = None, commit_sha: str | None = None,
                      external_reports: list[dict] | None = None,
                      execution_mode: str = "REAL",
-                     test_level: str | None = None) -> dict:
+                     test_level: str | None = None,
+                     retry_of: str | None = None) -> dict:
         if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in argv):
             raise ValidationError("argv must be a non-empty list of non-empty strings; shell execution is forbidden")
         # REQ-WP-190：执行性质必须显式声明；未声明时不默认当成真实执行。
@@ -891,6 +1105,14 @@ class WorkProductService:
         case = self.store.get(test_case_id)
         if case["object_type"] != "TestCase":
             raise ValidationError("test_case_id must identify a TestCase")
+        # REQ-WP-211：重试是新的不可变执行，显式指向同一用例的既有 run。
+        attempt = 1
+        if retry_of is not None:
+            previous = self.store.get(str(retry_of))
+            if previous["object_type"] != "TestRun" or previous.get("test_case_id") != test_case_id:
+                raise ValidationError("retry_of must identify a TestRun of the same TestCase")
+            attempt = int(previous.get("attempt") or 1) + 1
+            retry_of = previous["id"]
         # REQ-WP-134：层级决定执行证据归属；未声明层级时不占用任何层级 BP。
         level = str(test_level).strip().upper() if test_level else None
         if level in TEST_LEVEL_MAPPING:
@@ -1015,6 +1237,7 @@ class WorkProductService:
             "provenance_incomplete": provenance_incomplete,
             "execution_mode": execution_mode,
             "test_level": level,
+            "retry_of": retry_of, "attempt": attempt,
             "tool_status": tool_status,
             "external_reports": parsed_reports,
             "interpretation": "PASS only when the real process exit code is zero; NOT_RUN/SKIPPED are not PASS",
@@ -1054,6 +1277,7 @@ class WorkProductService:
             "duration_s": duration, "timeout_s": timeout, "artifacts": artifacts,
             "commit_sha": commit_sha, "tool_versions": versions, "env": env_snapshot,
             "provenance_incomplete": provenance_incomplete, "execution_mode": execution_mode,
+            "retry_of": retry_of, "attempt": attempt,
             "tool_status": tool_status,
             # REQ-WP-134：声明测试层级时按层级归属 BP；未声明时沿用用例映射。
             "test_level": level, "process_area": run_area, "bp": run_bp,
@@ -1125,6 +1349,18 @@ class WorkProductService:
                     raise RevisionConflict(f"Baseline member revision conflict: {object_id}")
                 if item.get("status") != "APPROVED":
                     raise InvalidTransition(f"Baseline member must be currently APPROVED: {object_id}")
+                # REQ-WP-210：在锁内重算 BLOCKING 证据缺口，禁止把损坏、漂移或
+                # 当前定义未通过校验的对象冻结进基线；失败由 WAL 保证无半成品。
+                blocking_findings = (
+                    self._validate_run(item, None, unlocked=True)
+                    if item["object_type"] == "TestRun"
+                    else self._evidence_findings(item, unlocked=True)
+                )
+                if blocking_findings:
+                    raise IntegrityError(json.dumps({
+                        "message": f"Baseline member has blocking gaps: {object_id}",
+                        "findings": blocking_findings,
+                    }, ensure_ascii=False))
                 approval = next((r for r in reversed(item.get("reviews", []) or [])
                                  if r.get("decision") == "APPROVED" and r.get("revision") == item["revision"]
                                  and r.get("record_sha256") == item["record_sha256"]), None)
@@ -1261,19 +1497,54 @@ class WorkProductService:
     def exception_queue(self) -> dict:
         items = []
         counts = {category: 0 for category in QUEUE_CATEGORIES}
+        level_counts = {level: 0 for level in QUEUE_LEVELS}
+        objects_by_id: dict[str, dict] = {}
 
         def add(category, object_id=None, message=""):
             counts[category] += 1
-            items.append({"category": category, "object_id": object_id, "message": message})
+            level = next(
+                name for name, categories in QUEUE_LEVELS.items() if category in categories
+            )
+            level_counts[level] += 1
+            current = objects_by_id.get(str(object_id or "")) or {}
+            entry = {
+                "category": category, "object_id": object_id, "message": message,
+                "level": level, "severity": level,
+                "title": current.get("title") or object_id or "项目级证据完整性",
+                "status": current.get("status") or "UNKNOWN",
+                "kind": current.get("object_type") or "Project",
+                "object_revision": current.get("revision"),
+                "suggested_action": QUEUE_ACTIONS[category],
+                "effect": {
+                    "BLOCKING": "阻断相关提交与基线冻结",
+                    "PENDING": "按对象生命周期处理；不单独视为合规或放行结论",
+                    "INFO": "仅提示，不阻断状态流转",
+                }[level],
+                "evidence": (
+                    {"kind": "test_run_raw", "run_id": object_id,
+                     "api": f"/workproducts/test-runs/{object_id}/raw"}
+                    if current.get("object_type") == "TestRun"
+                    else {"kind": "workproduct", "object_id": object_id,
+                          "revision": current.get("revision")}
+                ),
+            }
+            items.append(entry)
 
         try:
             self.store.verify_integrity()
             objects = self.store.list()
+            objects_by_id = {item["id"]: item for item in objects}
         except IntegrityError as exc:
             add("EVIDENCE_INTEGRITY", message=str(exc))
-            return {"items": items, "queue": items, "counts": counts, "total": len(items)}
+            return {
+                "items": items, "queue": items, "counts": counts,
+                "level_counts": level_counts, "total": len(items),
+            }
         for item in objects:
             status = item.get("status")
+            # 撤回只退出活动工作面；其修订、事件和撤回理由仍可审计。
+            if status == "WITHDRAWN":
+                continue
             if status == "STALE":
                 add("STALE", item["id"], "Linked evidence changed")
             # REQ-WP-127：溯源不完整的执行归入证据完整性，不新增第 11 类。
@@ -1327,11 +1598,21 @@ class WorkProductService:
         for entry in issue_report["integrity_errors"]:
             add("EVIDENCE_INTEGRITY", entry.get("id"),
                 f"Corrupt issue record: {entry['details']['error']}")
-        return {"items": items, "queue": items, "counts": counts, "total": len(items)}
+        level_order = {"BLOCKING": 0, "PENDING": 1, "INFO": 2}
+        items.sort(key=lambda entry: (
+            level_order[entry["level"]], QUEUE_CATEGORIES.index(entry["category"]),
+            str(entry.get("object_id") or ""),
+        ))
+        return {
+            "items": items, "queue": items, "counts": counts,
+            "level_counts": level_counts, "total": len(items),
+            "note": "等级表示处置影响，不是质量评分或 ASPICE 合规结论",
+        }
 
     def aspice_mapping(self, profile_dir: str | os.PathLike[str] | None = None) -> dict:
         # REQ-WP-130/134~139：BP 清单来自版本化 profile，视图只陈述证据与缺口。
         from yuleosh.evidence.aspice_view import build_aspice_view
         return build_aspice_view(
-            self.store.list(), project_dir=self.project_dir, profile_dir=profile_dir,
+            [item for item in self.store.list() if item.get("status") != "WITHDRAWN"],
+            project_dir=self.project_dir, profile_dir=profile_dir,
         )

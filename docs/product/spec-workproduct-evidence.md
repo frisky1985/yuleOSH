@@ -21,8 +21,9 @@ v1.1 不推翻 v1.0，而是在其上补齐**平台级视野**与**机器验证�
 | 异常队列 | 修改 REQ-WP-120；新增 REQ-WP-125~129 | 由 8 类扩为 10 类 |
 | 能力边界 | 新增 §23（REQ-WP-190~195） | 模拟/桩/未执行必须显式标注 |
 | 分期交付 | 新增 §24（REQ-WP-200~205） | 以一条真实需求端到端为首期验收 |
+| 运行期行为补回 | 新增 REQ-WP-210~215、Q-9~Q-11 | 从 12-19 HTML v0 补回缺口分级、失败重试、撤回留痕、通知、影响排除与完成契约 |
 
-> **v1.1 新增需求当前均未实现**，实现状态见 §20.3。在实现与验收完成前，**SHALL NOT** 将本模块表述为"已按 PRD v1.1 完成"。
+> v1.1 及后续补回需求的实现状态逐项见 §20.3；未明确标为已实现的项，**SHALL NOT** 被计入"已按 PRD 完成"。
 
 ---
 
@@ -216,7 +217,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 
 ### 4.1 状态
 
-`AI_DRAFT` → `DRAFT` → `MACHINE_CHECKED` → `READY_FOR_REVIEW` → `APPROVED` | `REJECTED`；`APPROVED` → `BASELINED`；`APPROVED` / `BASELINED` → `STALE`；`BASELINED` → `SUPERSEDED`。
+`AI_DRAFT` → `DRAFT` → `MACHINE_CHECKED` → `READY_FOR_REVIEW` → `APPROVED` | `REJECTED`；`APPROVED` → `BASELINED`；`APPROVED` / `BASELINED` → `STALE`；`BASELINED` → `SUPERSEDED`。另允许 `DRAFT` → `WITHDRAWN`（仅未提交草稿，保留全部历史，见 REQ-WP-212）。
 
 - **REQ-WP-023** `SUPERSEDED` **SHALL** 表示"该修订曾被基线化，但已被同对象的新基线修订取代"；它**SHALL NOT** 与 `STALE` 混用——`STALE` 是"失效待重审"，`SUPERSEDED` 是"已被新版本正式替代"。
 - **REQ-WP-020** 非法状态迁移**SHALL** 被拒绝并返回 409，且**SHALL NOT** 产生部分写入。
@@ -371,6 +372,10 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 - **REQ-WP-128** 每条队列项**SHALL** 支持一键跳转到对应对象的原始证据，**SHALL NOT** 只给出结论性描述。
 - **REQ-WP-129** 队列**SHALL NOT** 提供"一键全部忽略/全部关闭"入口；关闭异常**SHALL** 逐项留下理由与操作人。
 
+### 11.1 缺口等级与处置影响（从 v0 补回）
+
+- **REQ-WP-210** 每条队列项**SHALL** 标注且仅标注 `BLOCKING` / `PENDING` / `INFO` 一级，并给出建议动作与对提交/基线的影响。`EVIDENCE_INTEGRITY`、`STALE`、`TEST_FAILED`、`CHECK_FAILED`、`REJECTED`、`TRACE_DRIFT` 为 `BLOCKING`；`MISSING_TRACE`、`REVIEW_PENDING`、`AI_UNREVIEWED`、`BP_UNMAPPED` 为 `PENDING`；`INFO` 只表示不影响状态流转的建议。等级**SHALL NOT** 新增第 11 类异常，也**SHALL NOT** 被解释为质量评分或合规结论。范围内存在 `BLOCKING` 时**SHALL** 阻止相关提交或基线冻结；`PENDING` 是否阻断由对应生命周期规则决定；`INFO` **SHALL NOT** 阻断。
+
 ---
 
 ## 12. ASPICE 证据视图（非认证）
@@ -480,6 +485,14 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 - **REQ-WP-183** 新增前端文件**SHALL** 通过 `tsc --noEmit` 与生产构建。
 - **REQ-WP-184** 新增代码**SHALL** 有对应自动化测试；测试副作用**SHALL NOT** 写入仓库目录。
 
+### 17.1 运行期恢复与治理（从 v0 补回）
+
+- **REQ-WP-211** 工具超时、不可用或非零退出**SHALL** 保留当次 TestRun 与原始字节；重试**SHALL** 通过 `retry_of` 指向同一 TestCase 的既有执行，生成新的 TestRun 与递增 `attempt`，**SHALL NOT** 覆盖失败历史。评审提交冲突**SHALL** 返回 409，不得把旧评审落到新修订；基线与导出失败**SHALL NOT** 留下半成品或成功标识；AI 服务失败**SHALL NOT** 改写已有材料，操作者可转人工编辑。
+- **REQ-WP-212** 删除入口**SHALL** 实现为保留审计的撤回：仅未提交的 `DRAFT` 可撤回，撤回后状态为 `WITHDRAWN`，并记录理由、操作者与时间；全部不可变修订与事件**SHALL** 保留。`AI_DRAFT` **SHALL** 先由人接管为 `DRAFT`；已提交、已批准、已基线对象及 TestRun **SHALL NOT** 被删除或撤回，只能通过新修订、`STALE` 或 `SUPERSEDED` 表达后续关系。保留期限与归档位置见 Q-11，未定前**SHALL NOT** 承诺固定年限。
+- **REQ-WP-213** 提交评审、人工退回、证据失效、缺陷重开与基线完成**SHALL** 在项目内生成任务通知，通知**SHALL** 只提供对象入口，**SHALL NOT** 携带批准/放行动作。通知**SHALL** 按项目隔离，并按责任人或授权角色过滤；只读审核方仍受既有项目权限约束。本期通知仅指平台内收件箱，不声称已接入邮件或 IM。
+- **REQ-WP-214** 可归责的评审角色**MAY** 将当前影响分析中的某一项标记为"经评审不受影响"，但**SHALL** 记录非空理由、操作者、来源对象的精确 revision 与 `record_sha256`。排除只影响当前影响清单的呈现，**SHALL NOT** 删除追溯链接或改写对象；来源对象产生新修订后旧排除**SHALL** 自动失效，历史排除**SHALL** 仍可在事件审计中查询。
+- **REQ-WP-215** 平台**SHALL** 将 v0 产品契约落成可检查的完成条件：创建/导入材料或已批准对象变更时进入评审旅程；对给定范围分别报告"材料已人工批准""无范围内 BLOCKING""原始证据可读取""存在覆盖精确修订的基线"。只有范围全部存在、证据可读且存在精确覆盖基线时才可标记 `complete=true`；该字段只表示产品旅程完成，**SHALL NOT** 表示 ASPICE 合规或放行。
+
 ---
 
 ## 18. 验收标准（逐条可测）
@@ -584,6 +597,12 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 分期交付与端到端切片 | 200–205 | **部分实现**（AC-32 自动验收贯通一条真实需求链路：Q-8 已定为 RS-005「追溯与证据链」，Requirement→SWE.2→SWE.3→CodeChange→TestCase，并覆盖 SUP.8/9/10；每个对象给出精确修订/SHA 证据引用，TestRun 可读取原始字节；链路可导出并独立复算审核包。**视图内 34 个 BP 在示范项目上均可追到真实文件或受治理对象**，空白项目为 0 覆盖；该覆盖仅表示"证据存在"，不表示 BP 的 check 已通过，也不涉及 SYS/HWE/MLE/ACQ/SPL/VAL 等本期暂缓过程域。示范链路审核包已作为 `docs/acceptance/audit-pack-RS-005.zip` 交付并有回执 SHA，但其数据来自示范项目而非生产项目，**不满足 REQ-WP-204 要求的"非示例数据"**。REQ-WP-205 的独立模拟评审尚未由人执行） | AC-32 已覆盖；REQ-204 部分、REQ-205 待独立人工验收 |
 | 独立模拟评审记录归档 | 205 | **机制已实现，评审未执行**（`evidence/acceptance_review.py`：校验评审人可归责、未参与实现声明、起止时间与耗时、评审动作、受阻点、未通过项与依据、被评审材料 SHA；`PASS` 无依据一律拒绝；归档为 `.osh/acceptance/independent-review-*.json` 不可变文件并可由 `GET/POST /workproducts/acceptance-reviews` 查询与提交。**尚未由真实且未参与实现的人完成评审**，因此本项不计入完成） | 待独立人工验收 |
 | 异常队列扩展至 10 类 | 120, 125–129 | **已实现**（新增 `AI_UNREVIEWED`、`BP_UNMAPPED`；溯源缺失归入 `EVIDENCE_INTEGRITY`；每项可定位对象） | AC-31 已覆盖 |
+| 缺口三级分类 | 210 | **已实现**（队列保留 10 类并附 `BLOCKING/PENDING/INFO`、建议动作、处置影响和证据入口；基线冻结在锁内重算阻断证据；前端显示等级） | `test_queue_has_three_levels_actions_and_blocking_order`、前端专项测试 |
+| 失败恢复与重试 | 211 | **已实现**（`retry_of` 限同一 TestCase，生成新不可变 TestRun 与递增 `attempt`；既有 409、WAL 回滚、导出失败与 AI 失败语义保留） | `test_failed_execution_retry_creates_new_immutable_run`、API 重试测试 |
+| 审计保留与草稿撤回 | 212 | **已实现（保留期限未决）**（仅未提交 DRAFT 可 `WITHDRAWN`；理由/操作者/时间入事件链；修订与原件不物理删除；保留年限仍由 Q-11 决策） | `test_only_unsubmitted_draft_can_be_withdrawn_with_retained_history`、API 权限测试 |
+| 项目内任务通知 | 213 | **已实现（仅 IN_APP）**（从同一事件链派生提交/退回/失效/缺陷重开/基线通知，按责任人和角色过滤；只有对象入口；`external_delivery=NOT_CONFIGURED`） | `test_notifications_are_scoped_and_completion_requires_exact_baseline`、前端通知测试 |
+| 影响排除留痕 | 214 | **已实现**（评审角色填写理由并绑定来源 revision/record SHA；只过滤当前影响清单，不删链接；新修订自动失效，历史事件可查；前端显示失效状态） | `test_impact_exclusion_is_reasoned_audited_and_expires_on_new_revision`、前端交互测试 |
+| 产品完成契约 | 215 | **已实现**（`completion` 按范围报告人工决定、阻断项、原始证据可读性与精确基线；`complete` 不代表合规或放行） | 同上及 API completion 测试 |
 
 > v1.0 的 AC-01 ~ AC-21 已由现有测试覆盖；v1.1 各项的覆盖情况以上表状态为准，标为未实现的项不得计入完成度。
 
@@ -600,7 +619,10 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | Q-5 | `DesignItem` 迁移到 `Architecture`/`Component` 是原地改名还是双写过渡期 | 架构负责人 |
 | Q-6 | 决策签名使用对称 HMAC 还是非对称签名（便于外部独立验签） | 安全负责人 |
 | Q-7 | `MAN.3` 的 BP 映射粒度：复用现有风险/里程碑对象，还是补充独立的项目计划对象 | 已决：复用既有项目计划/里程碑/风险/问题记录（REQ-WP-136，见 §12.1 与 `evidence/aspice_view.py`） |
-| Q-8 | 首期端到端切片选取哪一条真实需求作为示范链路 | 已决：**RS-005「追溯与证据链」**（`docs/spec.md:139-142`）；AC-32 示范链路与 `docs/evidence/audit-pack-RS-005.zip` 均以该需求为起点 |
+| Q-8 | 首期端到端切片选取哪一条真实需求作为示范链路 | 已决：**RS-005「追溯与证据链」**（`docs/spec.md:139-142`）；AC-32 示范链路与 `docs/acceptance/audit-pack-RS-005.zip` 均以该需求为起点 |
+| Q-9 | 哪些对象类型必须独立评审，是否由流程模板按类型配置 | 质量负责人 |
+| Q-10 | 是否允许带已登记偏差建立基线；当前实现默认阻断 | 质量负责人 |
+| Q-11 | 证据保留期限、归档位置与法律签署要求；未定前不得承诺固定年限 | 产品方 / 法务 |
 
 ---
 
@@ -615,6 +637,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | ASPICE BP 视图 | `evidence/aspice_view.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_service.py` |
 | 真相源与只读投影 | `evidence/workproduct_projections.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py` |
 | 独立评审记录 | `evidence/acceptance_review.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py` |
+| 运行期治理（210~215） | `evidence/workproduct_service.py`、`api/desktop_domains/workproducts.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py`、`frontend/src/__tests__/evidence-workbench*.test.*` |
 | API/RBAC | `api/desktop_domains/workproducts.py` | `tests/test_workproduct_ai_audit_api.py` |
 | 验收对照 | — | `tests/test_workproduct_acceptance.py` |
 | 前端工作台 | `frontend/src/lib/evidence-workbench.ts`、`components/desktop/evidence-workbench-dialog.tsx` | `frontend/src/__tests__/evidence-workbench*.test.*` |
