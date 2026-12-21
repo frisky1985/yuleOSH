@@ -14,6 +14,7 @@ from typing import Any
 
 from yuleosh.desktop import issues as issue_domain, workspace
 from yuleosh.evidence.audit_pack import AuditPackError, create_audit_pack, verify_audit_pack
+from yuleosh.evidence.acceptance_review import ReviewRecordError
 from yuleosh.evidence.workproduct_ai import AIGenerationError, WorkProductAI
 from yuleosh.evidence.workproduct_service import (
     InvalidTransition,
@@ -130,6 +131,18 @@ def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
         if method != "GET":
             return _json({"ok": False, "error": "Method not allowed"}, 405)
         return _json({"ok": True, **service.aspice_mapping()})
+
+    if head == "acceptance-reviews" and len(parts) == 1:
+        if method == "GET":
+            return _json({"ok": True, "reviews": service.acceptance_reviews()})
+        if method == "POST":
+            # REQ-WP-205：独立评审记录属于审核材料，按 evidence.export 授权。
+            denied = _deny(user, "evidence", "export")
+            if denied:
+                return denied
+            archived = service.archive_acceptance_review(data, actor=actor)
+            return _json({"ok": True, "review": archived}, 201)
+        return _json({"ok": False, "error": "Method not allowed"}, 405)
 
     if head == "projections" and len(parts) == 1:
         if method == "GET":
@@ -338,5 +351,5 @@ def _dispatch_workproducts(project_id: str, method: str, parts: list[str], body:
         return _json({"ok": False, "error": str(exc)}, 409)
     except PermissionError as exc:
         return _json({"ok": False, "error": str(exc)}, 403)
-    except (ValidationError, TraceError, AIGenerationError, AuditPackError, ValueError) as exc:
+    except (ValidationError, TraceError, AIGenerationError, AuditPackError, ReviewRecordError, ValueError) as exc:
         return _json({"ok": False, "error": str(exc)}, 400)

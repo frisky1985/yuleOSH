@@ -412,3 +412,33 @@ def test_projection_api_exposes_roles_and_requires_edit_permission_for_refresh(m
     assert status == 200
     payload, status = _call(pid, "GET", "projections", user=actor("auditor", "auditor-1"))
     assert status == 200 and payload["source_changed"] is True
+
+
+def test_acceptance_review_api_requires_export_permission(monkeypatch, tmp_path):
+    """REQ-WP-205：独立评审记录只能由可导出证据的角色提交，viewer 一律 403。"""
+    from datetime import datetime, timedelta, timezone
+
+    pid = _project(monkeypatch, tmp_path)
+    started = datetime.now(timezone.utc) - timedelta(minutes=45)
+    record = {
+        "reviewer": {
+            "id": "independent-qm", "role": "quality_manager", "independent": True,
+            "attestation": "我未参与本模块的实现，本次评审由我独立完成。",
+        },
+        "started_at": started.isoformat(),
+        "ended_at": datetime.now(timezone.utc).isoformat(),
+        "scope": ["AC-32"],
+        "steps": [{"action": "复算审核包 manifest", "observed": "一致"}],
+        "blockers": [],
+        "findings": [{"id": "AC-32", "verdict": "NOT_VERIFIED", "reason": "尚未核对完", "evidence": ""}],
+        "artifacts": [{"path": "audit-pack.zip", "sha256": "b" * 64}],
+    }
+
+    _, status = _call(pid, "POST", "acceptance-reviews", record, user=actor("viewer", "v-1"))
+    assert status == 403
+    payload, status = _call(pid, "POST", "acceptance-reviews", record, user=actor("auditor", "a-1"))
+    assert status == 201 and payload["review"]["duration_minutes"] >= 44
+
+    payload, status = _call(pid, "GET", "acceptance-reviews", user=actor("auditor", "a-1"))
+    assert status == 200 and len(payload["reviews"]) == 1
+    assert payload["reviews"][0]["reviewer"] == "independent-qm"

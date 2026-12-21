@@ -582,6 +582,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 能力边界标注（执行性质/工具缺失/非真实清单） | 190, 191, 193, 195 | **已实现**（`execution_mode` 白名单、非 REAL 与 `TOOL_UNAVAILABLE` 禁入基线、审核包单列非真实执行项） | AC-30 已覆盖（执行层） |
 | SIL 模拟声明与覆盖率"未测量" | 192, 194 | 未实现（执行层已支持 `SIMULATED`，SIL 流水线与覆盖率视图尚未接入） | AC-30 部分 |
 | 分期交付与端到端切片 | 200–205 | **部分实现**（AC-32 自动验收贯通一条真实通信需求：SWE.1→SWE.2→SWE.3→SWE.4，并覆盖 SUP.8/9/10；每个对象给出精确修订/SHA 证据引用，TestRun 可读取原始字节；链路可导出并独立复算审核包。**视图内 34 个 BP 在示范项目上均可追到真实文件或受治理对象**，空白项目为 0 覆盖；该覆盖仅表示"证据存在"，不表示 BP 的 check 已通过，也不涉及 SYS/HWE/MLE/ACQ/SPL/VAL 等本期暂缓过程域。REQ-205 的未参与实现者模拟评审尚未执行，Q-8 的真实需求选型仍待产品方确认） | AC-32 已覆盖；REQ-205 待独立人工验收 |
+| 独立模拟评审记录归档 | 205 | **机制已实现，评审未执行**（`evidence/acceptance_review.py`：校验评审人可归责、未参与实现声明、起止时间与耗时、评审动作、受阻点、未通过项与依据、被评审材料 SHA；`PASS` 无依据一律拒绝；归档为 `.osh/acceptance/independent-review-*.json` 不可变文件并可由 `GET/POST /workproducts/acceptance-reviews` 查询与提交。**尚未由真实且未参与实现的人完成评审**，因此本项不计入完成） | 待独立人工验收 |
 | 异常队列扩展至 10 类 | 120, 125–129 | **已实现**（新增 `AI_UNREVIEWED`、`BP_UNMAPPED`；溯源缺失归入 `EVIDENCE_INTEGRITY`；每项可定位对象） | AC-31 已覆盖 |
 
 > v1.0 的 AC-01 ~ AC-21 已由现有测试覆盖；v1.1 各项的覆盖情况以上表状态为准，标为未实现的项不得计入完成度。
@@ -613,6 +614,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 审核包 | `evidence/audit_pack.py` | `tests/test_workproduct_ai_audit_api.py` |
 | ASPICE BP 视图 | `evidence/aspice_view.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_service.py` |
 | 真相源与只读投影 | `evidence/workproduct_projections.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py` |
+| 独立评审记录 | `evidence/acceptance_review.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py` |
 | API/RBAC | `api/desktop_domains/workproducts.py` | `tests/test_workproduct_ai_audit_api.py` |
 | 验收对照 | — | `tests/test_workproduct_acceptance.py` |
 | 前端工作台 | `frontend/src/lib/evidence-workbench.ts`、`components/desktop/evidence-workbench-dialog.tsx` | `frontend/src/__tests__/evidence-workbench*.test.*` |

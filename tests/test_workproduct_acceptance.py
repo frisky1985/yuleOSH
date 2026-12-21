@@ -1256,3 +1256,79 @@ def test_man5_reuses_existing_risk_records(tmp_path):
     # BP1 是责任与升级路径的文档，风险记录不能替代。
     assert by_id["MAN.5.BP1"]["missing"] is True
 
+
+def _review_record(**overrides):
+    record = {
+        "reviewer": {
+            "id": "independent-qm", "role": "quality_manager", "independent": True,
+            "attestation": "我未参与本模块的实现，本次评审由我独立完成。",
+        },
+        "started_at": "2026-12-21T09:00:00+08:00",
+        "ended_at": "2026-12-21T10:35:00+08:00",
+        "scope": ["AC-32", "REQ-WP-205"],
+        "steps": [{"action": "解压审核包并复算 manifest", "observed": "复算 SHA 与 manifest 一致"}],
+        "blockers": [{"description": "SWE.6 缺少资格测试原始日志，无法核对"}],
+        "findings": [
+            {"id": "AC-32", "verdict": "PASS", "reason": "链路可逐跳跳回原始证据",
+             "evidence": "index.html#AC-32"},
+            {"id": "REQ-WP-205", "verdict": "NOT_VERIFIED", "reason": "独立评审尚未执行完",
+             "evidence": ""},
+        ],
+        "artifacts": [{"path": "audit-pack.zip", "sha256": "a" * 64}],
+        "notes": "",
+    }
+    record.update(overrides)
+    return record
+
+
+def test_independent_review_record_is_validated_and_archived(tmp_path):
+    """REQ-WP-205：记录耗时/受阻点/未通过项后不可变归档，机制不替人下结论。"""
+    from yuleosh.evidence.acceptance_review import list_review_records
+
+    service = WorkProductService(tmp_path)
+    archived = service.archive_acceptance_review(_review_record(), actor=actor("reviewer", "r1"))
+
+    assert archived["path"].startswith(".osh/acceptance/independent-review-")
+    assert archived["duration_minutes"] == 95.0
+    assert archived["counts"] == {
+        "steps": 1, "blockers": 1, "pass": 1, "fail": 0, "blocked": 0, "not_verified": 1,
+    }
+    # 记录不是验收结论：conclusion 必须为空，等待人工评审会决定。
+    assert archived["record"]["conclusion"] is None
+    raw = (tmp_path / archived["path"]).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == archived["sha256"]
+
+    # 再次归档产生新文件，不覆盖既有材料。
+    second = service.archive_acceptance_review(_review_record(), actor=actor("reviewer", "r1"))
+    assert second["path"] != archived["path"]
+    assert len(list_review_records(tmp_path)) == 2
+
+
+def test_independent_review_rejects_unattributable_or_unverified_claims(tmp_path):
+    """REQ-WP-205/043：AI、未声明独立、无依据的 PASS 都不得归档。"""
+    from yuleosh.evidence.acceptance_review import ReviewRecordError, validate_review_record
+
+    cases = {
+        "ai 评审人": _review_record(reviewer={
+            "id": "ai", "role": "quality_manager", "independent": True,
+            "attestation": "我未参与本模块的实现，本次评审由我独立完成。",
+        }),
+        "未声明独立": _review_record(reviewer={
+            "id": "someone", "role": "quality_manager", "independent": False,
+            "attestation": "我未参与本模块的实现，本次评审由我独立完成。",
+        }),
+        "PASS 无依据": _review_record(findings=[
+            {"id": "AC-32", "verdict": "PASS", "reason": "看起来没问题", "evidence": ""},
+        ]),
+        "零耗时": _review_record(started_at="2026-12-21T09:00:00+08:00",
+                                 ended_at="2026-12-21T09:00:00+08:00"),
+        "空步骤": _review_record(steps=[]),
+        "非法编号": _review_record(findings=[
+            {"id": "随便写的", "verdict": "NOT_VERIFIED", "reason": "没有编号", "evidence": ""},
+        ]),
+    }
+    for label, record in cases.items():
+        with pytest.raises(ReviewRecordError):
+            validate_review_record(record)
+            pytest.fail(f"{label} 不应通过校验")
+

@@ -372,6 +372,18 @@ class WorkProductService:
         from yuleosh.evidence.workproduct_projections import projection_status
         return projection_status(self.store.list(), self.project_dir)
 
+    def acceptance_reviews(self) -> list[dict]:
+        """REQ-WP-205：已归档的独立模拟评审记录。"""
+        from yuleosh.evidence.acceptance_review import list_review_records
+        return list_review_records(self.project_dir)
+
+    def archive_acceptance_review(self, record: dict, actor: Any = None) -> dict:
+        """REQ-WP-205：校验并归档独立评审记录；机制不代替人下结论。"""
+        from yuleosh.evidence.acceptance_review import archive_review_record
+        result = archive_review_record(self.project_dir, record)
+        result["archived_by"] = _actor_id(actor) or "unknown"
+        return result
+
     def refresh_projections(self) -> dict:
         """REQ-WP-068/077：显式由真相源重建只读 Markdown/Excel/KG 投影。"""
         from yuleosh.evidence.workproduct_projections import refresh_projections
