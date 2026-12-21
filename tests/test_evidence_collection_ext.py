@@ -202,6 +202,11 @@ class TestDataCollectionMixin:
             c.collect_sil_reports()
             assert len(c.sil_reports) == 1
             assert c.sil_reports[0]["_source_file"] == "test_sil.json"
+            assert c.sil_reports[0]["execution_mode"] == "SIMULATED"
+            assert c.sil_reports[0]["verification_completed"] is False
+            assert "不代表验证完成" in c.sil_reports[0]["capability_statement"]
+            assert c.sil_reports[0]["results"][0]["execution_mode"] == "SIMULATED"
+            assert c.sil_reports[0]["results"][0]["verification_completed"] is False
             assert len(c.ci_results) == 1  # also appended to ci_results
 
     def test_collect_sil_corrupt_file(self):

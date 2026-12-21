@@ -797,6 +797,13 @@ class TestRunSILTests:
         with mock.patch("cross.sil_runner.sil_test", return_value=mock_result):
             with mock.patch("cross.target_config.TargetConfig"):
                 assert run_sil_tests(tmp_proj, ci) is True
+        report = json.loads(Path(tmp_proj, ".osh", "ci", "sil-test-results.json").read_text())
+        assert report["execution_mode"] == "SIMULATED"
+        assert report["verification_completed"] is False
+        assert "不代表验证完成" in report["capability_statement"]
+        assert report["results"][0]["execution_mode"] == "SIMULATED"
+        assert report["results"][0]["verification_completed"] is False
+        assert "不代表验证完成" in ci.stages[-1]["detail"]
 
     def test_with_elf_fails(self, tmp_proj):
         from yuleosh.ci.run import run_sil_tests, CIResult
@@ -813,6 +820,8 @@ class TestRunSILTests:
         with mock.patch("cross.sil_runner.sil_test", return_value=mock_result):
             with mock.patch("cross.target_config.TargetConfig"):
                 assert run_sil_tests(tmp_proj, ci) is False
+        assert "SIMULATED" in ci.stages[-1]["detail"]
+        assert "不代表验证完成" in ci.stages[-1]["detail"]
 
     def test_import_error(self, tmp_proj):
         from yuleosh.ci.run import run_sil_tests, CIResult

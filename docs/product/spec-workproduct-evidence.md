@@ -444,7 +444,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | POST | `/{id}/submit` | 送审 | `code.edit` |
 | POST | `/{id}/review` | 批准/退回，需意见 | `review.*` |
 | POST/DELETE | `/{source}/trace` | 建链/解链 | `code.edit` |
-| POST | `/test-runs/execute` | 真实执行 | `test.run` |
+| POST | `/test-runs/execute` | 执行并记录 `execution_mode` 与可选外部报告；非 REAL 不得作为真实验证证据 | `test.run` |
 | GET | `/test-runs/{id}/raw?stream=` | 原始产物（base64 + sha + size） | 读 |
 | GET/POST | `/baselines` | 列表/冻结 | 冻结需 admin/QM |
 | GET | `/baselines/{id}` | 成员与校验 | 读 |
@@ -585,7 +585,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 对象扩展（Architecture/Component/Release） | 016–019 | **已实现**（新增三类对象；Architecture/Component 受详实文档机器校验；Release 仅引用已冻结基线并固定成员修订快照；DesignItem 迁移期以 `metadata.design_layer` 区分，且同一需求禁止 DesignItem 与 Architecture 并行表达；新类型纳入 BP_UNMAPPED 与 BP 视图） | AC-28 相关 |
 | AI 草稿独立状态与人工接管 | 024–026 | **已实现**（`AI_DRAFT` 独立入库、不可直接送审、机器校验不改变状态、接管或编辑即转 `DRAFT` 并留痕） | AC-24 已覆盖 |
 | 决策签名（生成/离线验签/失效检测/基线门禁） | 044–047, 049 | **已实现**（复用 `desktop/signature.py`，篡改即失效，无有效签名不得入基线） | AC-23 已覆盖 |
-| 签名器不可用时的 `unsigned` 显式标注 | 048 | 未实现（当前仅表现为基线拒绝，未在界面单独标注 `unsigned`） | AC-23 部分 |
+| 签名器不可用时的 `unsigned` 显式标注 | 048 | **已实现**（签名异常或空结果写入 `status=unsigned`、`unsigned=true` 与具体原因；验签状态、API、对象评审界面和审核包索引均显式展示，无有效签名的批准仍被基线拒绝） | AC-23 已覆盖；后端/API/前端专项测试 |
 | 真相源与投影降级 | 067–069, 076–077 | **已实现**（`evidence/workproduct_projections.py`：从对象存储生成 Markdown/Excel/KG 只读投影；记录源摘要与文件 SHA，源变化或投影被改动均标过期；无投影回写路径；界面明确标注权威/投影/校验器/采集器角色） | AC-25 已覆盖 |
 | BP 级映射与 MAN.3 | 130, 134–139 | **已实现**（`evidence/aspice_view.py`：过程域→BP→证据三层下钻；BP 清单来自 `compliance/profiles/*.yaml`；无证据 BP 显示「无证据」；MAN.3 复用项目计划/里程碑/风险/问题记录；审核包携带 BP 级覆盖。v1.1 补充：执行证据按 `test_level`（UNIT/INTEGRATION/QUALIFICATION）分别归属 SWE.4.BP1/SWE.5.BP3/SWE.6.BP2，未声明层级不占位；非 MAN.3 过程域统一纳入 BP 声明产出文件（仅登记存在与 SHA）；每个 BP 显式 `checks_evaluated=false`，界面注明"有证据≠BP 通过"） | AC-28、AC-29 已覆盖 |
 | 全量过程域呈现（47 域 / 176 BP） | 134, 137, 186, 201 | **已实现（仅呈现与缺口，不含覆盖声明）**：视图范围由 profile 决定，不再硬编码 10 个过程域；逐过程域标注证据模型（`workproduct` / `risk_reuse` / `file_only` / `deferred`）。SYS/HWE/MLE 共 13 个过程域标为 `deferred` 并提示"证据模型尚未设计（§1.6.2 暂缓）"，只登记声明文件是否存在；MAN.5 复用既有风险登记（无 mitigation 不计为响应证据）。默认项目 0 覆盖、无任何默认证书或合规值；**SHALL NOT** 据此声称 176 BP 已全覆盖 | AC-28 相关（覆盖声明仍受 REQ-WP-201 限制） |
@@ -593,7 +593,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 外部报告原件归档与解析回指 | 094, 097, 098 | **已实现**（原件+SHA 归档、cppcheck/junit/cobertura 解析并可回指文件与行、解析失败保留原件、审核包可复算原件篡改） | AC-27 已覆盖 |
 | 重复执行历史保留 | 099 | 由不可变修订存储保证，无独立测试 | — |
 | 能力边界标注（执行性质/工具缺失/非真实清单） | 190, 191, 193, 195 | **已实现**（`execution_mode` 白名单、非 REAL 与 `TOOL_UNAVAILABLE` 禁入基线、审核包单列非真实执行项） | AC-30 已覆盖（执行层） |
-| SIL 模拟声明与覆盖率"未测量" | 192, 194 | 未实现（执行层已支持 `SIMULATED`，SIL 流水线与覆盖率视图尚未接入） | AC-30 部分 |
+| SIL 模拟声明与覆盖率/静态分析"未测量" | 192, 194 | **已实现**（`SilResult`、CI SIL JSON、采集结果及 yuleASR 看板统一携带/展示 `SIMULATED` 与非完成声明；TestRun API 透传执行模式和外部报告；Cobertura 按实际比率字段生成 `MEASURED/UNMEASURED`，空报告不算已测量；ASPICE、审核包、代码覆盖率报告及 yuleASR 看板的缺失指标显示「未测量」，缺少 cppcheck 报告时静态分析亦为「未测量」，真实 0 值保持为 0） | AC-30 已覆盖；REQ-WP-194 后端/API/前端专项测试 |
 | 分期交付与端到端切片 | 200–205 | **部分实现**（AC-32 自动验收贯通一条真实需求链路：Q-8 已定为 RS-005「追溯与证据链」，Requirement→SWE.2→SWE.3→CodeChange→TestCase，并覆盖 SUP.8/9/10；每个对象给出精确修订/SHA 证据引用，TestRun 可读取原始字节；链路可导出并独立复算审核包。**视图内 34 个 BP 在示范项目上均可追到真实文件或受治理对象**，空白项目为 0 覆盖；该覆盖仅表示"证据存在"，不表示 BP 的 check 已通过，也不涉及 SYS/HWE/MLE/ACQ/SPL/VAL 等本期暂缓过程域。示范链路审核包已作为 `docs/acceptance/audit-pack-RS-005.zip` 交付并有回执 SHA，但其数据来自示范项目而非生产项目，**不满足 REQ-WP-204 要求的"非示例数据"**。REQ-WP-205 的独立模拟评审尚未由人执行） | AC-32 已覆盖；REQ-204 部分、REQ-205 待独立人工验收 |
 | 独立模拟评审记录归档 | 205 | **机制已实现，评审未执行**（`evidence/acceptance_review.py`：校验评审人可归责、未参与实现声明、起止时间与耗时、评审动作、受阻点、未通过项与依据、被评审材料 SHA；`PASS` 无依据一律拒绝；归档为 `.osh/acceptance/independent-review-*.json` 不可变文件并可由 `GET/POST /workproducts/acceptance-reviews` 查询与提交。**尚未由真实且未参与实现的人完成评审**，因此本项不计入完成） | 待独立人工验收 |
 | 异常队列扩展至 10 类 | 120, 125–129 | **已实现**（新增 `AI_UNREVIEWED`、`BP_UNMAPPED`；溯源缺失归入 `EVIDENCE_INTEGRITY`；每项可定位对象） | AC-31 已覆盖 |
@@ -638,6 +638,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 真相源与只读投影 | `evidence/workproduct_projections.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py` |
 | 独立评审记录 | `evidence/acceptance_review.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py` |
 | SoD 豁免与冻结人提示 | `evidence/workproduct_service.py`、`evidence/audit_pack.py`、`api/desktop_domains/workproducts.py` | `test_sod_exemption_*`、`test_baseline_warns_when_freezer_authored_every_member`、前端 SoD/基线测试 |
+| 决策签名不可用与能力边界（048/192/194） | `desktop/signature.py`、`evidence/workproduct_service.py`、`cross/sil_runner.py`、`ci/stages/test.py`、`evidence/collection.py`、`evidence/audit_pack.py`、`evidence/report_builder.py`、`ui/routes/pipeline_routes.py`、前端工作台与 yuleASR 看板 | `test_unavailable_signer_*`、`test_api_review_exposes_unsigned_*`、`test_sil_result_is_simulated_*`、SIL CI/采集/看板测试、覆盖率与前端专项测试 |
 | 运行期治理（210~215） | `evidence/workproduct_service.py`、`api/desktop_domains/workproducts.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py`、`frontend/src/__tests__/evidence-workbench*.test.*` |
 | API/RBAC | `api/desktop_domains/workproducts.py` | `tests/test_workproduct_ai_audit_api.py` |
 | 验收对照 | — | `tests/test_workproduct_acceptance.py` |

@@ -267,6 +267,56 @@ describe("EvidenceWorkbenchDialog", () => {
     });
   });
 
+  it("签名器不可用时显示 unsigned 与具体原因，不按已签名呈现", async () => {
+    const unsigned = {
+      ...WP,
+      status: "APPROVED",
+      reviews: [{
+        id: "review-1", decision: "APPROVED", revision: 3,
+        decision_signature: { status: "unsigned", unsigned: true, reason: "signing key unavailable" },
+      }],
+    };
+    installDefaultApi(unsigned);
+    renderDialog();
+
+    const state = await screen.findByTestId("review-signature-review-1");
+    expect(state).toHaveTextContent("unsigned");
+    expect(state).toHaveTextContent("signing key unavailable");
+    expect(state).not.toHaveTextContent("签名有效");
+  });
+
+  it("SIMULATED TestRun 不表述验证完成，缺失覆盖率与静态分析显示未测量", async () => {
+    const testCase = { ...WP, id: "tc-1", kind: "TestCase" };
+    installDefaultApi(testCase);
+    renderDialog();
+    await screen.findByTestId("workproduct-editor");
+    fireEvent.click(screen.getByTestId("tab-tests"));
+    fireEvent.change(screen.getByTestId("test-case-id"), { target: { value: "tc-1" } });
+    fireEvent.change(screen.getByTestId("test-argv"), { target: { value: '["python","-c","pass"]' } });
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path === `${BASE}/test-runs/execute`) {
+        return jsonResponse({ test_run: {
+          id: "run-sil", status: "PASS", exit_code: 0, sha256: "sha-sil",
+          execution_mode: "SIMULATED",
+          external_reports: [{ kind: "cobertura", parsed: true, findings_count: 0 }],
+        } });
+      }
+      if (path.includes("/test-runs/run-sil/raw")) {
+        return jsonResponse({ encoding: "base64", data: "", sha256: "raw-sha", size: 0 });
+      }
+      return jsonResponse({ ok: false, error: `未 mock: ${path}` }, 500);
+    });
+    fireEvent.click(screen.getByTestId("test-execute"));
+
+    const result = await screen.findByTestId("test-run-result");
+    expect(result).toHaveTextContent("SIMULATED");
+    expect(result).toHaveTextContent("不代表验证完成");
+    expect(screen.getByTestId("test-run-view")).not.toHaveTextContent("真实 TestRun");
+    expect(screen.getByTestId("coverage-measurement")).toHaveTextContent("未测量");
+    expect(screen.getByTestId("static-analysis-measurement")).toHaveTextContent("未测量");
+  });
+
   it("ASPICE 视图显示 SWE1-6/SUP8-10/MAN.3、gaps 与 certification false", async () => {
     installDefaultApi();
     renderDialog();
@@ -284,6 +334,7 @@ describe("EvidenceWorkbenchDialog", () => {
     const view = await screen.findByTestId("aspice-view");
     await within(view).findByTestId("aspice-row-SWE.1");
     expect(within(view).getAllByTestId(/^aspice-row-/)).toHaveLength(10);
+    expect(within(view).getByTestId("aspice-row-SWE.2")).toHaveTextContent("未测量");
     expect(view).toHaveTextContent("SWE.6");
     expect(view).toHaveTextContent("SUP.10");
     expect(view).toHaveTextContent("MAN.3");

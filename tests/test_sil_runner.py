@@ -55,6 +55,15 @@ from yuleosh.cross.sil_runner import (
 )
 
 
+def test_sil_result_is_simulated_and_never_claims_verification_complete():
+    """REQ-WP-192：即使断言通过，SIL 结果也只是模拟证据。"""
+    result = SilResult(passed=True)
+    assert result.execution_mode == "SIMULATED"
+    assert result.verification_completed is False
+    assert "SIMULATED" in result.capability_statement
+    assert "不代表验证完成" in result.capability_statement
+
+
 # ===================================================================
 # Fixtures
 # ===================================================================

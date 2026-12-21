@@ -65,7 +65,7 @@ yuleOSH 交叉/仿真层(cross-layer),为嵌入式目标板提供 **SIL 软件�
 | 结构 | 说明 | 文件:行 |
 | --- | --- | --- |
 | `@dataclass TargetConfig` | 目标板配置;`build_qemu_cmd()` 生成 QEMU 命令行(`target_config.py:94`);`_qemu_binary()` 按 arch 选 `qemu-system-arm/riscv64/aarch64`(`target_config.py:132`) | `src/yuleosh/cross/target_config.py:36` |
-| `@dataclass SilResult` | SIL 结果:`passed,log,coverage,elapsed,assertion_failures,error` | `src/yuleosh/cross/sil_runner.py:91` |
+| `@dataclass SilResult` | SIL 结果:`passed,log,coverage,elapsed,assertion_failures,error,execution_mode="SIMULATED",verification_completed=False,capability_statement`；断言通过不代表验证完成 | `src/yuleosh/cross/sil_runner.py:91` |
 | `@dataclass FlashResult` | 刷写结果:`passed,log,tool,elapsed,error` | `src/yuleosh/cross/base.py:13` |
 | `@dataclass HilTestResult` | HIL 结果:`passed,flash_result,boot_log,test_log,elapsed,error,phase_timings` | `src/yuleosh/cross/hil_runner.py:46` |
 | `@dataclass SerialMonitorResult` | 串口会话结果:`passed,log,elapsed,assertion_failures` | `src/yuleosh/cross/serial_monitor.py:41` |

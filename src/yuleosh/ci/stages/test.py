@@ -305,6 +305,8 @@ def run_sil_tests(project_dir: str, ci: CIResult) -> bool:
                 "error": result.error,
                 "assertion_failures": result.assertion_failures,
                 "log_snippet": result.log[-200:],
+                "execution_mode": "SIMULATED",
+                "verification_completed": False,
             }
             results.append(entry)
 
@@ -325,16 +327,19 @@ def run_sil_tests(project_dir: str, ci: CIResult) -> bool:
                 "stage": "sil-tests",
                 "timestamp": datetime.now().isoformat(),
                 "all_passed": all_passed,
+                "execution_mode": "SIMULATED",
+                "verification_completed": False,
+                "capability_statement": "SIL 输出为 SIMULATED；断言结果不代表验证完成，仍须人工评审。",
                 "results": results,
             }, f, indent=2)
 
         if all_passed:
-            ci.add_stage("sil-tests", "passed", f"{len(results)} test(s) passed")
+            ci.add_stage("sil-tests", "passed", f"{len(results)} 项 SIMULATED 断言通过；不代表验证完成")
             print(f"    \u2705 SIL tests: {len(results)} passed")
             return True
         else:
             failed_count = sum(1 for r in results if not r["passed"])
-            ci.add_stage("sil-tests", "failed", f"{failed_count}/{len(results)} failed")
+            ci.add_stage("sil-tests", "failed", f"{failed_count}/{len(results)} 项 SIMULATED 断言失败；不代表验证完成")
             print(f"    \u274c SIL tests: {failed_count}/{len(results)} failed")
             return False
 

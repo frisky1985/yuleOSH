@@ -630,6 +630,15 @@ class TestGenerateCodeCoverageReport:
         path = collector.generate_code_coverage_report()
         content = open(path).read()
         assert "No coverage data available" in content
+        assert "未测量" in content
+        assert "0%" not in content
+
+    def test_missing_metric_is_unmeasured_but_real_zero_is_preserved(self, collector):
+        collector.coverage_data = {"line_coverage": 0, "line_pass": False}
+        content = Path(collector.generate_code_coverage_report()).read_text()
+        assert "| Line Coverage | 0% |" in content
+        assert "| Condition Coverage | 未测量 |" in content
+        assert "N/A%" not in content
 
     def test_with_coverage_data(self, collector, tmp_proj):
         collector.coverage_data = {

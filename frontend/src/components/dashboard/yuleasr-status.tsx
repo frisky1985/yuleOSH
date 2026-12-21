@@ -12,11 +12,14 @@ interface YuleASRStatusData {
   compile_status?: string | null;
   misra_violations?: number | null;
   coverage?: {
-    line_rate?: number;
-    branch_rate?: number;
-    function_rate?: number;
+    line_rate?: number | null;
+    branch_rate?: number | null;
+    function_rate?: number | null;
   } | null;
   qemu_status?: string | null;
+  qemu_execution_mode?: string | null;
+  qemu_verification_completed?: boolean;
+  qemu_capability_statement?: string | null;
   last_run_at?: string | null;
   recent_autosar_runs?: { id?: string; status?: string; created_at?: string }[];
   errors?: string[];
@@ -66,6 +69,7 @@ export function YuleASRStatus() {
     data?.compile_status === "passed" || data?.compile_status === "completed";
   const coveragePct = data?.coverage?.line_rate != null ? data.coverage.line_rate * 100 : null;
   const misra = data?.misra_violations;
+  const silMode = data?.qemu_execution_mode || (data?.qemu_status ? "SIMULATED" : null);
 
   return (
     <div className="rounded-xl border border-[#1e293b] bg-[#111827] p-4 sm:p-5">
@@ -115,7 +119,7 @@ export function YuleASRStatus() {
             </div>
 
             {/* MISRA */}
-            <div className="rounded-lg border border-[#1e293b] bg-[#0a0e17] p-3 text-center">
+            <div className="rounded-lg border border-[#1e293b] bg-[#0a0e17] p-3 text-center" data-testid="yuleasr-misra">
               <div className="text-[10px] text-[#64748b] mt-1 mb-1">📐</div>
               <div
                 className="text-lg font-extrabold"
@@ -130,7 +134,7 @@ export function YuleASRStatus() {
                       : "#ff4d4f",
                 }}
               >
-                {misra ?? "—"}
+                {misra ?? "未测量"}
               </div>
               <div className="text-[10px] text-[#64748b] mt-1 uppercase">
                 MISRA Violations
@@ -138,7 +142,7 @@ export function YuleASRStatus() {
             </div>
 
             {/* Line Coverage */}
-            <div className="rounded-lg border border-[#1e293b] bg-[#0a0e17] p-3 text-center">
+            <div className="rounded-lg border border-[#1e293b] bg-[#0a0e17] p-3 text-center" data-testid="yuleasr-line-coverage">
               <div className="text-[10px] text-[#64748b] mt-1 mb-1">📊</div>
               <div
                 className="text-lg font-extrabold"
@@ -153,13 +157,13 @@ export function YuleASRStatus() {
                       : "#ff4d4f",
                 }}
               >
-                {coveragePct != null ? `${coveragePct.toFixed(1)}%` : "—"}
+                {coveragePct != null ? `${coveragePct.toFixed(1)}%` : "未测量"}
               </div>
               <div className="text-[10px] text-[#64748b] mt-1 uppercase">Line Coverage</div>
             </div>
 
             {/* QEMU / SIL */}
-            <div className="rounded-lg border border-[#1e293b] bg-[#0a0e17] p-3 text-center">
+            <div className="rounded-lg border border-[#1e293b] bg-[#0a0e17] p-3 text-center" data-testid="yuleasr-sil">
               <div className="text-lg mb-1">
                 <StatusIcon v={data?.qemu_status} />
               </div>
@@ -173,7 +177,9 @@ export function YuleASRStatus() {
                   ? "Fail"
                   : data?.qemu_status ?? "—"}
               </div>
+              {silMode && <div className="mt-1 font-mono text-[10px] text-[#fbbf24]">{silMode}</div>}
               <div className="text-[10px] text-[#64748b] mt-1 uppercase">QEMU / SIL</div>
+              {silMode && <div className="mt-1 text-[10px] leading-relaxed text-[#fbbf24]">{data?.qemu_capability_statement || "SIL 输出为 SIMULATED；不代表验证完成。"}</div>}
             </div>
           </div>
 
@@ -181,18 +187,18 @@ export function YuleASRStatus() {
           <div className="flex items-center flex-wrap gap-x-5 gap-y-1 text-[11px] text-[#94a3b8] rounded-lg border border-[#1e293b] bg-[#0a0e17] px-3 py-2">
             <span>
               <span className="text-[#64748b]">Branch Cov:</span>{" "}
-              <span className="font-semibold text-[#e2e8f0]">
+              <span className="font-semibold text-[#e2e8f0]" data-testid="yuleasr-branch-coverage">
                 {data?.coverage?.branch_rate != null
                   ? `${(data.coverage.branch_rate * 100).toFixed(1)}%`
-                  : "—"}
+                  : "未测量"}
               </span>
             </span>
             <span>
               <span className="text-[#64748b]">Function Cov:</span>{" "}
-              <span className="font-semibold text-[#e2e8f0]">
+              <span className="font-semibold text-[#e2e8f0]" data-testid="yuleasr-function-coverage">
                 {data?.coverage?.function_rate != null
                   ? `${(data.coverage.function_rate * 100).toFixed(1)}%`
-                  : "—"}
+                  : "未测量"}
               </span>
             </span>
             <span>

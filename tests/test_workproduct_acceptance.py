@@ -261,6 +261,43 @@ def test_broken_report_keeps_original_and_records_parse_error(tmp_path):
     assert service.read_raw(run["id"], report["artifact"]) == broken
 
 
+def test_empty_cobertura_is_unmeasured_but_zero_rate_is_measured(tmp_path):
+    """REQ-WP-194：报告可解析不等于有覆盖率指标，真实零率仍是测量值。"""
+    service = WorkProductService(tmp_path)
+    case = service.create(
+        "TestCase", {"title": "覆盖率测量状态", "content": document("TestCase")}, actor=actor("developer")
+    )
+    empty = _write_report(tmp_path, "empty-cobertura.xml", b"<coverage/>")
+    zero = _write_report(
+        tmp_path, "zero-cobertura.xml",
+        b'<coverage><class name="zero" filename="zero.c" line-rate="0" branch-rate="0"/></coverage>',
+    )
+
+    empty_run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('empty')"], actor=actor("developer"),
+        external_reports=[{"kind": "cobertura", "path": empty}],
+    )
+    zero_run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('zero')"], actor=actor("developer"),
+        external_reports=[{"kind": "cobertura", "path": zero}],
+    )
+
+    assert empty_run["external_reports"][0]["parsed"] is True
+    assert empty_run["external_reports"][0]["measurement_status"] == "UNMEASURED"
+    assert zero_run["external_reports"][0]["measurement_status"] == "MEASURED"
+
+    for index, rate in enumerate(("0", "0.5")):
+        root_report = _write_report(
+            tmp_path, f"root-{index}.xml",
+            f'<coverage line-rate="{rate}" branch-rate="{rate}"/>'.encode(),
+        )
+        root_run = service.execute_test(
+            case["id"], [sys.executable, "-c", "print('root')"], actor=actor("developer"),
+            external_reports=[{"kind": "cobertura", "path": root_report}],
+        )
+        assert root_run["external_reports"][0]["measurement_status"] == "MEASURED"
+
+
 def test_external_report_rejects_path_escape_missing_file_and_unknown_kind(tmp_path):
     """REQ-WP-094：报告路径必须落在项目内，且类型受白名单限制。"""
     service = WorkProductService(tmp_path)
@@ -647,8 +684,23 @@ def test_tampered_decision_content_invalidates_signature(tmp_path):
     assert state["content_changed"] is True
 
 
-def test_baseline_rejects_approval_without_decision_signature(tmp_path, monkeypatch):
-    """REQ-WP-049：缺少有效决策签名的批准不得纳入基线。"""
+def test_audit_index_distinguishes_unmeasured_coverage_from_real_zero():
+    """REQ-WP-194：离线索引中的缺失指标不是 None、空白或伪造的 0。"""
+    from yuleosh.evidence.audit_pack import _index_html
+
+    index = _index_html([], {"processes": {
+        "MISSING": {"coverage_pct": None},
+        "ZERO": {"coverage_pct": 0},
+    }}, [], []).decode("utf-8")
+    assert "<td>未测量</td>" in index
+    assert "<td>0</td>" in index
+    assert "<td>None</td>" not in index
+    assert "未记录签名" in index
+    assert "没有有效签名" not in index
+
+
+def test_unavailable_signer_marks_unsigned_and_baseline_rejects_approval(tmp_path, monkeypatch):
+    """REQ-WP-048/049：签名器不可用须显式留痕，且批准不得纳入基线。"""
     service = WorkProductService(tmp_path)
     dev = actor("developer")
     req = service.create(
@@ -657,12 +709,28 @@ def test_baseline_rejects_approval_without_decision_signature(tmp_path, monkeypa
     service.machine_check(req["id"], 1, actor=dev)
     service.submit(req["id"], 1, actor=dev)
 
-    # 模拟签名器不可用：批准仍落库，但签名明确缺失，而不是静默当成已签。
-    monkeypatch.setattr(
-        "yuleosh.evidence.workproduct_service.signing.build", lambda *args, **kwargs: {},
-    )
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("signing key unavailable")
+
+    monkeypatch.setattr("yuleosh.evidence.workproduct_service.signing.build", unavailable)
     approved = service.review(req["id"], 1, "APPROVED", "批准", actor=actor("reviewer"))
+    signature = approved["reviews"][-1]["decision_signature"]
     assert approved["status"] == "APPROVED"
+    assert signature["status"] == "unsigned"
+    assert signature["unsigned"] is True
+    assert "signing key unavailable" in signature["reason"]
+    assert "signature" not in signature
+
+    state = service.review_signature_state(req["id"])["reviews"][-1]
+    assert state["signed"] is False
+    assert state["signature_status"] == "unsigned"
+    assert state["unsigned_reason"] == signature["reason"]
+
+    pack = create_audit_pack(service)
+    with zipfile.ZipFile(pack) as archive:
+        index = archive.read("index.html").decode("utf-8")
+    assert "unsigned" in index
+    assert "signing key unavailable" in index
 
     with pytest.raises(IntegrityError, match="decision signature"):
         service.freeze_baseline(

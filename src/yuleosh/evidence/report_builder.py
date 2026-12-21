@@ -216,17 +216,27 @@ class ReportBuilderMixin:
         return str(output_path)
 
     def generate_code_coverage_report(self) -> str:
-        """Generate a markdown code coverage report."""
+        """Generate a markdown code coverage report without treating missing metrics as zero."""
         lines = [f"# Code Coverage Report\n", f"> Generated: {self.generated_at}\n"]
         if self.coverage_data:
+            def value(name):
+                metric = self.coverage_data.get(name)
+                return "未测量" if metric is None or metric == "" else f"{metric}%"
+
+            def status(name, pass_name):
+                metric = self.coverage_data.get(name)
+                if metric is None or metric == "":
+                    return "未测量"
+                return "✅" if self.coverage_data.get(pass_name) else "❌"
+
             lines.extend([
                 f"| Metric | Value | Threshold | Status |",
                 f"|:-------|:-----:|:---------:|:------:|",
-                f"| Line Coverage | {self.coverage_data.get('line_coverage', 'N/A')}% | {self.coverage_data.get('threshold_line', 80)}% | {'✅' if self.coverage_data.get('line_pass') else '❌'} |",
-                f"| Condition Coverage | {self.coverage_data.get('condition_coverage', 'N/A')}% | {self.coverage_data.get('threshold_condition', 75)}% | {'✅' if self.coverage_data.get('condition_pass') else '❌'} |",
+                f"| Line Coverage | {value('line_coverage')} | {self.coverage_data.get('threshold_line', 80)}% | {status('line_coverage', 'line_pass')} |",
+                f"| Condition Coverage | {value('condition_coverage')} | {self.coverage_data.get('threshold_condition', 75)}% | {status('condition_coverage', 'condition_pass')} |",
             ])
         else:
-            lines.append("No coverage data available — run CI Layer 1 first.")
+            lines.append("覆盖率：未测量。No coverage data available — run CI Layer 1 first；不得按零值处理。")
 
         content = "\n".join(lines)
         output_path = self.evidence_dir / "code-coverage-report.md"

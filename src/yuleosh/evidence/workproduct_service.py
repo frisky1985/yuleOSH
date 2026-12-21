@@ -847,11 +847,23 @@ class WorkProductService:
             raise
 
     def _sign_review(self, object_id: str, review: dict, actor_id: str, role: str) -> dict:
-        """生成绑定评审正文的决策签名（REQ-WP-044/045）。"""
+        """生成决策签名；签名器失败时显式记录 unsigned，不阻断人工决定留痕。"""
         body = {k: v for k, v in review.items() if k not in _SIGNATURE_EXCLUDED}
-        return signing.build(
-            "workproduct-review", object_id, body, _SIGNATURE_EXCLUDED, actor_id, role,
-        )
+        try:
+            signature = signing.build(
+                "workproduct-review", object_id, body, _SIGNATURE_EXCLUDED, actor_id, role,
+            )
+        except Exception as exc:
+            reason = f"SIGNER_UNAVAILABLE: {type(exc).__name__}: {exc}"
+        else:
+            if isinstance(signature, dict) and str(signature.get("signature") or "").strip():
+                return signature
+            reason = "SIGNER_UNAVAILABLE: 签名器未返回签名，签名密钥不可用或签名器未配置"
+        return {
+            "kind": "workproduct-review", "actor_id": actor_id, "role": role,
+            "content_sha256": signing.content_digest(body, _SIGNATURE_EXCLUDED),
+            "status": "unsigned", "unsigned": True, "reason": reason,
+        }
 
     def review_signature_state(self, object_id: str, review_id: str | None = None) -> dict:
         """离线可复核的验签结果；内容被改后 signature_valid 必须为 False（REQ-WP-046/047）。"""
@@ -1326,6 +1338,7 @@ class WorkProductService:
                 "sha256": _sha(spec["raw"]), "size": len(spec["raw"]),
                 "parser": spec["kind"], "parsed": False,
                 "findings": [], "findings_count": 0, "parse_error": None,
+                "measurement_status": "NOT_APPLICABLE" if spec["kind"] == "junit" else "UNMEASURED",
                 "tool_version": (versions or {}).get(spec["kind"]),
             }
             try:
@@ -1334,6 +1347,17 @@ class WorkProductService:
                 entry["parsed"] = True
             except Exception as exc:  # 任何解析问题都不得吞掉原件，只记录原因
                 entry["parse_error"] = f"{type(exc).__name__}: {exc}"
+            # REQ-WP-194：解析成功不等于测量成功；空报告或缺失比率仍为未测量。
+            if entry["parsed"] and spec["kind"] == "cppcheck":
+                entry["measurement_status"] = "MEASURED"
+            elif entry["parsed"] and spec["kind"] == "cobertura":
+                root = ET.fromstring(spec["raw"])
+                if any(root.get(name) not in (None, "") for name in ("line-rate", "branch-rate")) or any(
+                    finding.get("line_rate") not in (None, "")
+                    or finding.get("branch_rate") not in (None, "")
+                    for finding in entry["findings"]
+                ):
+                    entry["measurement_status"] = "MEASURED"
             parsed_reports.append(entry)
         execution = {
             "run_id": run_id, "test_case_id": test_case_id,

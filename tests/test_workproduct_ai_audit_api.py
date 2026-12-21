@@ -248,6 +248,32 @@ def test_api_rbac_actor_and_vertical_slice(monkeypatch, tmp_path):
     assert status == 200 and payload["verification"]["ok"] is True
 
 
+def test_api_review_exposes_unsigned_reason_when_signer_returns_no_signature(monkeypatch, tmp_path):
+    """REQ-WP-048：API 不得把签名器的空结果静默透传成正常签名。"""
+    pid = _project(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        "yuleosh.evidence.workproduct_service.signing.build", lambda *args, **kwargs: {},
+    )
+    payload, status = _call(pid, "POST", "", {
+        "object_type": "Requirement", "title": "R", "content": long_doc(),
+    }, user=actor())
+    obj = payload["workproduct"]
+    assert status == 201
+    for action in ("machine-check", "submit"):
+        _, status = _call(pid, "POST", f"{obj['id']}/{action}", {"expected_revision": 1}, user=actor())
+        assert status == 200
+
+    payload, status = _call(pid, "POST", f"{obj['id']}/review", {
+        "expected_revision": 1, "decision": "APPROVED", "comment": "人工批准",
+    }, user=actor("reviewer", "review-human"))
+    assert status == 200
+    signature = payload["workproduct"]["reviews"][-1]["decision_signature"]
+    assert signature["status"] == "unsigned"
+    assert signature["unsigned"] is True
+    assert signature["reason"]
+    assert "signature" not in signature
+
+
 def test_api_sod_exemption_is_admin_only_and_supports_scoped_self_approval(monkeypatch, tmp_path):
     """REQ-WP-008/AC-22：豁免仅由 admin 登记，批准人来自请求身份。"""
     pid = _project(monkeypatch, tmp_path)
@@ -322,6 +348,17 @@ def test_api_execute_raw_405_404_and_queue_aspice(monkeypatch, tmp_path):
     payload, status = _call(pid, "POST", "test-runs/execute", {"test_case_id": case["id"], "expected_revision": 1, "argv": [sys.executable, "-c", "import sys;sys.stdout.buffer.write(b'xyz')"], "timeout_s": 5}, user=actor())
     assert status == 201
     run = payload["test_run"]
+    from yuleosh.desktop import workspace
+    Path(workspace._project_dir(pid), "zero-cobertura.xml").write_text(
+        '<coverage><class name="zero" filename="zero.c" line-rate="0" branch-rate="0"/></coverage>'
+    )
+    payload, status = _call(pid, "POST", "test-runs/execute", {
+        "test_case_id": case["id"], "argv": [sys.executable, "-c", "print('simulated')"],
+        "execution_mode": "SIMULATED",
+        "external_reports": [{"kind": "cobertura", "path": "zero-cobertura.xml"}],
+    }, user=actor())
+    assert status == 201 and payload["test_run"]["execution_mode"] == "SIMULATED"
+    assert payload["test_run"]["external_reports"][0]["measurement_status"] == "MEASURED"
     payload, status = _call(pid, "POST", "test-runs/execute", {
         "test_case_id": case["id"], "argv": [sys.executable, "-c", "print('retry')"],
         "retry_of": run["id"],

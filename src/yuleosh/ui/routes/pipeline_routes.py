@@ -276,6 +276,9 @@ def handle_yuleasr_status(handler: BaseHTTPRequestHandler) -> dict:
         "misra_violations": None,
         "coverage": None,
         "qemu_status": None,
+        "qemu_execution_mode": None,
+        "qemu_verification_completed": False,
+        "qemu_capability_statement": None,
         "last_run_at": None,
         "errors": [],
         "available": False,
@@ -317,6 +320,11 @@ def handle_yuleasr_status(handler: BaseHTTPRequestHandler) -> dict:
                         result["qemu_status"] = "passed" if all_passed else "failed"
                         if not result["last_run_at"]:
                             result["last_run_at"] = sr.get("generated_at")
+            if result["qemu_status"] is not None:
+                # REQ-WP-192：看板保留断言状态，但必须同时暴露模拟性质与非完成语义。
+                result["qemu_execution_mode"] = "SIMULATED"
+                result["qemu_verification_completed"] = False
+                result["qemu_capability_statement"] = "SIL 输出为 SIMULATED；断言结果不代表验证完成，仍须人工评审。"
         except Exception as e:
             result["errors"].append(f"ci-results parse: {e}")
 
@@ -325,7 +333,7 @@ def handle_yuleasr_status(handler: BaseHTTPRequestHandler) -> dict:
     if misra_file.exists():
         try:
             misra_data = _json.loads(misra_file.read_text())
-            result["misra_violations"] = misra_data.get("total_violations", 0)
+            result["misra_violations"] = misra_data.get("total_violations")
         except Exception as e:
             result["errors"].append(f"misra parse: {e}")
 
@@ -336,12 +344,24 @@ def handle_yuleasr_status(handler: BaseHTTPRequestHandler) -> dict:
             cov_data = _json.loads(coverage_file.read_text())
             summary = cov_data.get("summary", {})
             lines = summary.get("lines", {})
+            totals = cov_data.get("totals", {})
+            total_lines = totals.get("lines", {})
+            line_rate = lines.get("rate")
+            branch_rate = summary.get("branches", {}).get("rate")
+            function_rate = summary.get("functions", {}).get("rate")
+            # 现有 C 覆盖率工具在根节点写百分数；看板 API 使用 0..1 比率。
+            if line_rate is None and cov_data.get("line_rate") is not None:
+                line_rate = cov_data["line_rate"] / 100
+            if branch_rate is None and cov_data.get("branch_rate") is not None:
+                branch_rate = cov_data["branch_rate"] / 100
+            if function_rate is None and cov_data.get("function_rate") is not None:
+                function_rate = cov_data["function_rate"] / 100
             result["coverage"] = {
-                "line_rate": lines.get("rate", 0),
-                "line_covered": lines.get("covered", 0),
-                "line_total": lines.get("total", 0),
-                "branch_rate": summary.get("branches", {}).get("rate", 0),
-                "function_rate": summary.get("functions", {}).get("rate", 0),
+                "line_rate": line_rate,
+                "line_covered": lines.get("covered", total_lines.get("hit")),
+                "line_total": lines.get("total", total_lines.get("found")),
+                "branch_rate": branch_rate,
+                "function_rate": function_rate,
             }
         except Exception as e:
             result["errors"].append(f"coverage parse: {e}")

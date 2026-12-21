@@ -118,6 +118,18 @@ describe("evidence-workbench 纯函数", () => {
     expect(view.certification).toBe(false);
   });
 
+  it("ASPICE 缺失覆盖率保留 null 语义，真实零值仍保持为零", () => {
+    const view = buildAspiceView({
+      scope: ["SWE.1", "SWE.2"],
+      processes: {
+        "SWE.1": { coverage_pct: null },
+        "SWE.2": { coverage_pct: 0 },
+      },
+    });
+    expect(view.rows[0].coveragePct).toBeNull();
+    expect(view.rows[1].coveragePct).toBe(0);
+  });
+
   it("识别修订冲突并给出可刷新语义", () => {
     expect(isRevisionConflict(new Error("409 expected_revision mismatch"))).toBe(true);
     expect(isRevisionConflict(new Error("revision conflict, reload required"))).toBe(true);

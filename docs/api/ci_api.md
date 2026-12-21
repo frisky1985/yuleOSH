@@ -286,7 +286,7 @@
 | `run_misra_check` | `(project_dir: str, ci: CIResult, target_files: list[str] | None, mode: str)` | Run MISRA C:2023 static analysis via cppcheck --addon=misra. | `ci/stages/review_misra.py:71` |
 | `run_unit_tests` | `(project_dir: str, ci: CIResult)` | Discover and run unit tests. | `ci/stages/test.py:48` |
 | `run_coverage_check` | `(project_dir: str, ci: CIResult)` | Check test coverage meets threshold. | `ci/stages/test.py:123` |
-| `run_sil_tests` | `(project_dir: str, ci: CIResult)` | Run SIL (Software-in-the-Loop) tests using QEMU emulation. | `ci/stages/test.py:243` |
+| `run_sil_tests` | `(project_dir: str, ci: CIResult)` | Run SIL assertions using QEMU emulation; persist `execution_mode=SIMULATED`, `verification_completed=false` and a statement that assertions do not mean verification completed. | `ci/stages/test.py:243` |
 | `run_c_coverage_check` | `(project_dir: str, ci: CIResult)` | C Coverage gate — block pipeline if line_rate < c_fail_under threshold. | `ci/stages/test.py:356` |
 | `run_coverage_regression` | `(project_dir: str, ci: CIResult)` | Check Python coverage regression against trend history. | `ci/stages/test.py:572` |
 | `run_requirements_trace` | `(project_dir: str, ci: CIResult)` | Check basic requirements traceability (SWE.5 left side). | `ci/stages/traceability.py:49` |

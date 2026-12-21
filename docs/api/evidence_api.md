@@ -130,7 +130,7 @@
 | `DataCollectionMixin.collect_requirements` | `(self, spec_path: str)` | Collect requirements from ALL spec files. | `evidence/collection.py:128` |
 | `DataCollectionMixin.collect_reviews` | `(self)` | Collect review records from .osh/reviews/. | `evidence/collection.py:299` |
 | `DataCollectionMixin.collect_ci_results` | `(self)` | Collect CI layer results from .osh/ci/. | `evidence/collection.py:339` |
-| `DataCollectionMixin.collect_sil_reports` | `(self)` | Collect SIL test reports from .osh/ci/. | `evidence/collection.py:355` |
+| `DataCollectionMixin.collect_sil_reports` | `(self)` | Collect SIL reports from .osh/ci/ and mark every output `SIMULATED` with `verification_completed=false`; assertion results do not mean verification completed. | `evidence/collection.py:369` |
 | `DataCollectionMixin.collect_session_data` | `(self)` | Collect pipeline session data from .osh/sessions/. | `evidence/collection.py:381` |
 | `ExcelReportWriter.__init__` | `(self, output_dir: Path)` | — | `evidence/excel_writer.py:175` |
 | `ExcelReportWriter.write_misra_report` | `(self, violations: list[dict], groups: dict, summary: dict, rule_defs: dict, deviations: Optional[list], output_path: Optional[Path])` | Generate MISRA C compliance report Excel with 4 sheets. | `evidence/excel_writer.py:183` |
@@ -138,7 +138,7 @@
 | `EvidenceCollector.__init__` | `(self, project_dir: str, version: str)` | — | `evidence/generator.py:46` |
 | `ReportBuilderMixin.generate_traceability_matrix` | `(self)` | Generate a markdown traceability matrix + JSON export. | `evidence/report_builder.py:25` |
 | `ReportBuilderMixin.generate_requirement_coverage` | `(self)` | Generate a markdown requirements coverage report. | `evidence/report_builder.py:149` |
-| `ReportBuilderMixin.generate_code_coverage_report` | `(self)` | Generate a markdown code coverage report. | `evidence/report_builder.py:191` |
+| `ReportBuilderMixin.generate_code_coverage_report` | `(self)` | Generate a markdown code coverage report; missing metrics render as「未测量」while measured zero remains `0%`. | `evidence/report_builder.py:218` |
 | `ReportBuilderMixin.aggregate_review_logs` | `(self)` | Aggregate review logs into a markdown summary + JSON export. | `evidence/report_builder.py:210` |
 | `ReportBuilderMixin.generate_acceptance_matrix` | `(self)` | Generate a markdown acceptance matrix. | `evidence/report_builder.py:303` |
 | `ReportBuilderMixin.pack_compliance_zip` | `(self)` | Delegate compliance ZIP packing to the compliance module. | `evidence/report_builder.py:364` |

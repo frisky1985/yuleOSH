@@ -115,6 +115,10 @@ class SilResult:
     elapsed: float = 0.0
     assertion_failures: list[str] = field(default_factory=list)
     error: str | None = None
+    # REQ-WP-192：QEMU 断言结果只是模拟证据，不等于完成人工验证。
+    execution_mode: str = "SIMULATED"
+    verification_completed: bool = False
+    capability_statement: str = "SIL 输出为 SIMULATED；断言结果不代表验证完成，仍须人工评审。"
 
 
 # ---------------------------------------------------------------------------

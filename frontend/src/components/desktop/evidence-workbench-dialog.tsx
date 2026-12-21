@@ -61,6 +61,7 @@ export interface EvidenceWorkProduct {
   created_by?: string;
   updated_at?: string;
   machine_check?: MachineCheck | null;
+  reviews: Record<string, unknown>[];
 }
 
 export interface MachineFinding {
@@ -116,6 +117,8 @@ interface TestRun {
   exit_code: number | null;
   sha256: string;
   test_case_id?: string;
+  execution_mode: string;
+  external_reports: Record<string, unknown>[];
 }
 
 type RawStream = "stdout" | "stderr" | "execution";
@@ -312,6 +315,7 @@ function normalizeWorkProduct(value: unknown): EvidenceWorkProduct | null {
     created_by: textOf(raw.created_by),
     updated_at: textOf(raw.updated_at),
     machine_check: normalizeMachineCheck(raw.machine_check ?? raw.latest_machine_check),
+    reviews: (Array.isArray(raw.reviews) ? raw.reviews : []).map(recordOf),
   };
 }
 
@@ -410,6 +414,8 @@ function testRunFrom(payload: unknown): TestRun | null {
     exit_code: exitCode === null || Number.isFinite(exitCode) ? exitCode : null,
     sha256: textOf(raw.sha256 ?? raw.output_sha256 ?? raw.log_sha256),
     test_case_id: textOf(raw.test_case_id),
+    execution_mode: textOf(raw.execution_mode) || "NOT_EXECUTED",
+    external_reports: (Array.isArray(raw.external_reports) ? raw.external_reports : []).map(recordOf),
   };
 }
 
@@ -749,6 +755,12 @@ export function EvidenceWorkbenchDialog({
       || selected.metadata.ai_provenance
     ),
   );
+  const coverageMeasured = Boolean(testRun?.external_reports.some(
+    (report) => textOf(report.kind) === "cobertura" && report.measurement_status === "MEASURED",
+  ));
+  const staticAnalysisMeasured = Boolean(testRun?.external_reports.some(
+    (report) => textOf(report.kind) === "cppcheck" && report.measurement_status === "MEASURED",
+  ));
 
   const createBlank = async () => {
     if (!base || working) return;
@@ -1631,6 +1643,18 @@ export function EvidenceWorkbenchDialog({
                           <Button size="sm" variant="outline" onClick={() => void review("REJECTED")} disabled={working || !reviewComment.trim()} data-testid="review-reject" className="border-[#ef4444]/40 text-[#f87171] hover:bg-[#ef4444]/10"><XCircle className="h-3.5 w-3.5" />人工退回（本人决定）</Button>
                           <span className="text-[10px] text-[#64748b]">提交前 window.confirm 二次确认；最终决定由人负责。</span>
                         </div>
+                        {selected.reviews.map((review, index) => {
+                          const signature = recordOf(review.decision_signature);
+                          const signed = Boolean(textOf(signature.signature));
+                          const status = signed ? "signed" : textOf(signature.status) || "unsigned";
+                          const reason = textOf(signature.reason) || (signed ? "" : "未记录决策签名");
+                          return (
+                            <div key={textOf(review.id) || `review-${index}`} data-testid={`review-signature-${textOf(review.id) || `review-${index}`}`} className={`mt-2 rounded border px-2 py-1.5 text-[10px] ${signed ? "border-[#1e293b] text-[#94a3b8]" : "border-[#f59e0b]/40 text-[#fbbf24]"}`}>
+                              决策签名：{status}{signed ? "（已记录，仍需独立验签）" : ""}
+                              {reason && <span className="mt-0.5 block">原因：{reason}</span>}
+                            </div>
+                          );
+                        })}
                       </section>
 
                       <section className="rounded-md border border-[#f59e0b]/25 p-3" data-testid="sod-exemption-panel">
@@ -1707,7 +1731,7 @@ export function EvidenceWorkbenchDialog({
                 {tab === "tests" && (
                   <div className="space-y-3" data-testid="test-run-view">
                     <section className="rounded-md border border-[#1e293b] p-3">
-                      <PanelTitle icon={<FlaskConical className="h-3.5 w-3.5" />}>执行 TestCase → 真实 TestRun</PanelTitle>
+                      <PanelTitle icon={<FlaskConical className="h-3.5 w-3.5" />}>执行 TestCase → TestRun</PanelTitle>
                       <div className="grid gap-2 md:grid-cols-[1fr_120px]">
                         <Input aria-label="TestCase 对象 ID" list="evidence-test-cases" data-testid="test-case-id" value={testCaseId} onChange={(event) => setTestCaseId(event.target.value)} placeholder="TestCase 对象 ID" className={INPUT_CLASS} />
                         <datalist id="evidence-test-cases">{testCases.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</datalist>
@@ -1726,8 +1750,14 @@ export function EvidenceWorkbenchDialog({
                           <span className="font-mono text-xs text-[#e2e8f0]">{testRun.id}</span>
                           <span className="text-[11px] text-[#94a3b8]">exit code {testRun.exit_code ?? "—"}</span>
                           <span className="font-mono text-[10px] text-[#64748b]">SHA {testRun.sha256 || "—"}</span>
+                          <span className="rounded border border-[#f59e0b]/40 px-1.5 py-0.5 font-mono text-[10px] text-[#fbbf24]">execution_mode={testRun.execution_mode}</span>
                         </div>
-                        <div className="mt-1 text-[10px] text-[#64748b]">状态、exit code 与 SHA 均来自真实 TestRun；SKIPPED / NOT_RUN 不会显示为 PASS。</div>
+                        <div className="mt-1 text-[10px] text-[#64748b]">状态、exit code 与 SHA 来自本次 TestRun 记录；SKIPPED / NOT_RUN 不会显示为 PASS。</div>
+                        {testRun.execution_mode !== "REAL" && <div className="mt-1 text-[10px] text-[#fbbf24]">非 REAL 执行不代表验证完成，不得作为真实验证证据进入基线。</div>}
+                        <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-[#94a3b8]">
+                          <span data-testid="coverage-measurement">覆盖率：{coverageMeasured ? "已采集报告（详见原件）" : "未测量"}</span>
+                          <span data-testid="static-analysis-measurement">静态分析：{staticAnalysisMeasured ? "已采集报告（详见原件）" : "未测量"}</span>
+                        </div>
                       </section>
                     )}
                     {rawLogs.map((log) => <RawLogView key={log.stream} log={log} />)}
@@ -1813,7 +1843,7 @@ export function EvidenceWorkbenchDialog({
                             <td className="px-3 py-2 font-mono text-[#e2e8f0]">{expandedProcess === row.process ? "▾" : "▸"} {row.process}{row.bpCount > 0 && <span className="ml-1 text-[10px] text-[#64748b]">BP {row.bpCovered}/{row.bpCount}</span>}{row.evidenceModelLabel && <div data-testid={`aspice-model-${row.process}`} className={`mt-0.5 font-sans text-[10px] ${row.deferred ? "text-[#f87171]" : "text-[#64748b]"}`}>{row.evidenceModelLabel}</div>}</td>
                             <td className="px-3 py-2"><StatusPill status={row.status} /></td>
                             <td className="px-3 py-2 tabular-nums text-[#94a3b8]">{row.evidenceCount}</td>
-                            <td className="px-3 py-2 tabular-nums text-[#94a3b8]">{row.coveragePct === null ? "—" : `${row.coveragePct}%`}</td>
+                            <td className="px-3 py-2 tabular-nums text-[#94a3b8]">{row.coveragePct === null ? "未测量" : `${row.coveragePct}%`}</td>
                             <td className={`px-3 py-2 ${row.missing ? "text-[#fbbf24]" : "text-[#64748b]"}`}>{row.missing ? "存在 gap / 待补证据" : "未报告 gap"}</td>
                           </tr>
                           {expandedProcess === row.process && (

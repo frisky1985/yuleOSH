@@ -290,6 +290,51 @@ class TestYuleasrStatus:
         assert result["misra_violations"] == 3
         assert result["coverage"]["line_rate"] == 0.85
         assert result["qemu_status"] == "passed"
+        assert result["qemu_execution_mode"] == "SIMULATED"
+        assert result["qemu_verification_completed"] is False
+        assert "不代表验证完成" in result["qemu_capability_statement"]
+
+    def test_missing_metrics_remain_unmeasured_while_real_zero_is_preserved(self, tmp_path, monkeypatch):
+        from yuleosh.ui.routes.pipeline_routes import handle_yuleasr_status
+        monkeypatch.setenv("YULEASR_HOME", str(tmp_path))
+        self._make_evidence(tmp_path, **{
+            "ci-results/ci-results.json": json.dumps({"pipeline": {"status": "passed"}}),
+            "misra-reports/misra-report.json": json.dumps({"summary": {}}),
+            "coverage/c-coverage.json": json.dumps({"summary": {
+                "lines": {"rate": 0, "covered": 0, "total": 10},
+                "branches": {}, "functions": {},
+            }}),
+        })
+        handler = _make_handler(path="/api/v1/pipeline/yuleasr-status")
+        with mock.patch("yuleosh.pipeline.async_runner.list_jobs", return_value=[]):
+            result = handle_yuleasr_status(handler)
+        assert result["misra_violations"] is None
+        assert result["coverage"]["line_rate"] == 0
+        assert result["coverage"]["branch_rate"] is None
+        assert result["coverage"]["function_rate"] is None
+
+    def test_root_percentage_metrics_are_normalized_without_losing_zero(self, tmp_path, monkeypatch):
+        from yuleosh.ui.routes.pipeline_routes import handle_yuleasr_status
+        monkeypatch.setenv("YULEASR_HOME", str(tmp_path))
+        self._make_evidence(tmp_path, **{
+            "ci-results/ci-results.json": json.dumps({"pipeline": {"status": "passed"}}),
+            "coverage/c-coverage.json": json.dumps({
+                "line_rate": 0,
+                "branch_rate": 62.5,
+                "function_rate": 0,
+                "totals": {"lines": {"found": 10, "hit": 0}},
+            }),
+        })
+        handler = _make_handler(path="/api/v1/pipeline/yuleasr-status")
+        with mock.patch("yuleosh.pipeline.async_runner.list_jobs", return_value=[]):
+            result = handle_yuleasr_status(handler)
+        assert result["coverage"] == {
+            "line_rate": 0,
+            "line_covered": 0,
+            "line_total": 10,
+            "branch_rate": 0.625,
+            "function_rate": 0,
+        }
 
     def test_sil_fallback_json(self, tmp_path, monkeypatch):
         from yuleosh.ui.routes.pipeline_routes import handle_yuleasr_status

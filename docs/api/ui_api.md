@@ -171,7 +171,7 @@
 | `handle_pipeline_runs` | `(handler: BaseHTTPRequestHandler)` | GET /api/v1/pipeline/runs — List recent pipeline runs. | `ui/routes/pipeline_routes.py:160` |
 | `handle_pipeline_stats` | `(handler: BaseHTTPRequestHandler)` | GET /api/v1/pipeline/stats — Aggregate pipeline statistics. | `ui/routes/pipeline_routes.py:182` |
 | `handle_pipeline_usage` | `(handler: BaseHTTPRequestHandler, path: str)` | GET /api/v1/pipeline/usage — Pipeline LLM token consumption by run. | `ui/routes/pipeline_routes.py:189` |
-| `handle_yuleasr_status` | `(handler: BaseHTTPRequestHandler)` | GET /api/v1/pipeline/yuleasr-status — yuleASR BSW project live status. | `ui/routes/pipeline_routes.py:249` |
+| `handle_yuleasr_status` | `(handler: BaseHTTPRequestHandler)` | GET /api/v1/pipeline/yuleasr-status — yuleASR status with explicit SIL `SIMULATED`/non-completion fields; missing MISRA/coverage values stay `null` for「未测量」display, while measured zero stays zero. | `ui/routes/pipeline_routes.py:249` |
 | `handle_yuleasr_notify` | `(handler: BaseHTTPRequestHandler, body: bytes)` | POST /api/v1/pipeline/yuleasr-notify — Send yuleASR pipeline result notification. | `ui/routes/pipeline_routes.py:354` |
 | `_scan_project_checkpoints` | `(project_dir: str)` | 扫描单个项目目录下的全部 pipeline checkpoint 记录。 | `ui/routes/pipeline_routes.py:414` |
 | `_iter_project_dirs` | `(osh_home: str)` | 发现 OSH_HOME 下含 pipeline checkpoint 状态的项目目录（B5.2）。 | `ui/routes/pipeline_routes.py:481` |

@@ -119,7 +119,8 @@ def _index_html(objects: list[dict], aspice: dict, non_real: list[dict],
     process_rows = rows([
         "<tr>"
         f"<td>{esc(name)}</td><td>{esc(process.get('evidence_count', len(process.get('evidence') or [])))}</td>"
-        f"<td>{esc(process.get('coverage_pct'))}</td><td>{esc(process.get('certification'))}</td>"
+        f"<td>{esc('未测量' if process.get('coverage_pct') is None or process.get('coverage_pct') == '' else process.get('coverage_pct'))}</td>"
+        f"<td>{esc(process.get('certification'))}</td>"
         "</tr>"
         for name, process in (aspice.get("processes") or {}).items()
     ])
@@ -139,6 +140,26 @@ def _index_html(objects: list[dict], aspice: dict, non_real: list[dict],
         f"<td>{esc(item.get('approved_by'))}</td><td><code>{esc(item.get('event_sha256'))}</code></td>"
         "</tr>"
         for item in sod_exemptions
+    ])
+    unsigned_decisions = []
+    for item in objects:
+        for review in item.get("reviews") or []:
+            signature = review.get("decision_signature") or {}
+            if signature.get("signature"):
+                continue
+            unsigned_decisions.append({
+                "object_id": item.get("id"), "review_id": review.get("id"),
+                "decision": review.get("decision"), "revision": review.get("revision"),
+                "reason": signature.get("reason") or "未记录决策签名",
+            })
+    unsigned_rows = rows([
+        "<tr>"
+        f"<td>{esc(item['object_id'])}</td><td>{esc(item['review_id'])}</td>"
+        f"<td>{esc(item['decision'])}</td><td>{esc(item['revision'])}</td>"
+        "<td>unsigned</td>"
+        f"<td>{esc(item['reason'])}</td>"
+        "</tr>"
+        for item in unsigned_decisions
     ])
     body = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -163,6 +184,10 @@ th{{background:#f3f4f6}}code{{font-size:12px}}
 <p>以下执行证据为模拟/桩/未执行或工具不可用，不得作为验证证据。</p>
 <table><thead><tr><th>对象</th><th>execution_mode</th><th>tool_status</th><th>执行状态</th></tr></thead>
 <tbody>{non_real_rows}</tbody></table>
+<h2>未签名决策（{len(unsigned_decisions)}）</h2>
+<p>以下人工决定未记录签名；unsigned 不代表已签名，且缺少有效签名的批准不得进入基线。</p>
+<table><thead><tr><th>对象</th><th>评审</th><th>决定</th><th>修订</th><th>状态</th><th>原因</th></tr></thead>
+<tbody>{unsigned_rows}</tbody></table>
 <h2>SoD 豁免（{len(sod_exemptions)}）</h2>
 <p>以下豁免只允许登记范围内的作者批准指定修订，不表示其他门禁被绕过，也不构成自动放行。</p>
 <table><thead><tr><th>对象与修订</th><th>作者</th><th>理由</th><th>有效期</th><th>批准人</th><th>事件 SHA-256</th></tr></thead>

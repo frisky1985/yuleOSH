@@ -198,6 +198,8 @@ def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
                 str(data.get("test_case_id") or ""), data.get("argv"),
                 data.get("timeout_s", 60), actor=actor,
                 expected_revision=data.get("expected_revision"),
+                external_reports=data.get("external_reports"),
+                execution_mode=data.get("execution_mode", "REAL"),
                 test_level=data.get("test_level"), retry_of=data.get("retry_of"),
             )
             return _json({"ok": True, "test_run": run, "workproduct": run}, 201)

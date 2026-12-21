@@ -383,6 +383,14 @@ class DataCollectionMixin:
                 with open(sf) as f:
                     data = json.load(f)
                 data["_source_file"] = sf.name
+                # REQ-WP-192：采集层不得把 SIL 的断言通过表述成验证完成。
+                data["execution_mode"] = "SIMULATED"
+                data["verification_completed"] = False
+                data["capability_statement"] = "SIL 输出为 SIMULATED；断言结果不代表验证完成，仍须人工评审。"
+                for result in data.get("results") or []:
+                    if isinstance(result, dict):
+                        result["execution_mode"] = "SIMULATED"
+                        result["verification_completed"] = False
                 self.sil_reports.append(data)
                 self.ci_results.append(data)
             except (json.JSONDecodeError, OSError) as e:

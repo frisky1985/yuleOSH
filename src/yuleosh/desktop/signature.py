@@ -62,6 +62,8 @@ def state(signature: dict | None, payload: dict, exclude: Iterable[str]) -> dict
     return {
         "signed": signed,
         "signature_valid": valid,
+        "signature_status": "signed" if signed else "unsigned",
+        "unsigned_reason": "" if signed else str(sig.get("reason") or "未记录决策签名"),
         "content_changed": bool(signed and not valid),
         "signer_role": sig.get("role", ""),
         "signed_at": sig.get("signed_at", ""),
