@@ -59,6 +59,13 @@ def _baseline_deny(user: dict) -> tuple | None:
     return None
 
 
+def _sod_exemption_deny(user: dict) -> tuple | None:
+    from yuleosh.rbac.model import get_role_from_user_info
+    if get_role_from_user_info(user) != "admin":
+        return _json({"ok": False, "error": "SoD exemption registration requires admin"}, 403)
+    return None
+
+
 def _service(project_id: str) -> WorkProductService:
     workspace._load_meta(project_id)
     return WorkProductService(workspace._project_dir(project_id), project_id=project_id)
@@ -313,6 +320,20 @@ def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
         return _json({"ok": False, "error": "Method not allowed"}, 405)
 
     action = parts[1]
+    if len(parts) == 2 and action == "sod-exemption":
+        if method == "GET":
+            return _json({"ok": True, "exemptions": service.sod_exemptions(object_id)})
+        if method != "POST":
+            return _json({"ok": False, "error": "Method not allowed"}, 405)
+        denied = _sod_exemption_deny(user)
+        if denied:
+            return denied
+        exemption = service.register_sod_exemption(
+            object_id, _expected(data), str(data.get("author_id") or ""),
+            str(data.get("reason") or ""), str(data.get("expires_at") or ""), actor=actor,
+        )
+        return _json({"ok": True, "exemption": exemption}, 201)
+
     if len(parts) == 3 and action == "impact" and parts[2] == "exclusions":
         if method != "POST":
             return _json({"ok": False, "error": "Method not allowed"}, 405)

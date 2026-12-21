@@ -58,6 +58,7 @@ export interface EvidenceWorkProduct {
   revision: number;
   metadata: Record<string, unknown>;
   origin?: string;
+  created_by?: string;
   updated_at?: string;
   machine_check?: MachineCheck | null;
 }
@@ -142,8 +143,14 @@ interface BaselineMember {
   sha256: string;
 }
 
+interface BaselineSodWarning {
+  code: string;
+  message: string;
+}
+
 interface BaselineDetail extends BaselineSummary {
   members: BaselineMember[];
+  sodWarnings: BaselineSodWarning[];
 }
 
 interface BaselineDiffState {
@@ -302,6 +309,7 @@ function normalizeWorkProduct(value: unknown): EvidenceWorkProduct | null {
     revision: positiveNumber(raw.revision ?? raw.rev) ?? 1,
     metadata: recordOf(raw.metadata),
     origin: textOf(raw.origin ?? raw.source ?? raw.created_by),
+    created_by: textOf(raw.created_by),
     updated_at: textOf(raw.updated_at),
     machine_check: normalizeMachineCheck(raw.machine_check ?? raw.latest_machine_check),
   };
@@ -446,6 +454,9 @@ function baselineDetailFrom(payload: unknown): BaselineDetail | null {
   const members = raw.members ?? raw.workproducts ?? raw.items ?? [];
   return {
     ...summary,
+    sodWarnings: (Array.isArray(raw.sod_warnings) ? raw.sod_warnings : []).map(recordOf).map((item) => ({
+      code: textOf(item.code), message: textOf(item.message),
+    })),
     members: (Array.isArray(members) ? members : []).map((entry) => {
       const member = recordOf(entry);
       const nested = recordOf(member.workproduct ?? member.object);
@@ -576,6 +587,10 @@ export function EvidenceWorkbenchDialog({
   const [draftMetadata, setDraftMetadata] = useState<Record<string, unknown>>({});
   const [machineCheck, setMachineCheck] = useState<MachineCheck | null>(null);
   const [reviewComment, setReviewComment] = useState("");
+  const [sodAuthor, setSodAuthor] = useState("");
+  const [sodExpires, setSodExpires] = useState("");
+  const [sodReason, setSodReason] = useState("");
+  const [sodNotice, setSodNotice] = useState("");
 
   const [aiOpen, setAiOpen] = useState(false);
   const [aiKind, setAiKind] = useState("Requirement");
@@ -640,6 +655,10 @@ export function EvidenceWorkbenchDialog({
     setDraftMetadata(workproduct.metadata);
     setMachineCheck(workproduct.machine_check ?? null);
     setReviewComment("");
+    setSodAuthor(workproduct.created_by ?? "");
+    setSodExpires("");
+    setSodReason("");
+    setSodNotice("");
   }, []);
 
   const loadDetail = useCallback(async (id: string, showLoading = true) => {
@@ -918,6 +937,41 @@ export function EvidenceWorkbenchDialog({
       if (queuePayload) setQueue(normalizeExceptionQueue(queuePayload));
     } catch (cause) {
       actionError(cause, `${label}失败`);
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const registerSodExemption = async () => {
+    if (!base || !selected || working) return;
+    if (!sodAuthor.trim() || !sodExpires.trim() || !sodReason.trim()) {
+      setError("SoD 豁免必须填写作者、有效期与理由");
+      return;
+    }
+    setWorking(true);
+    setError("");
+    setSodNotice("");
+    try {
+      const payload = await apiFetch<unknown>(
+        `${base}/${encodeURIComponent(selected.id)}/sod-exemption`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            expected_revision: selected.revision,
+            author_id: sodAuthor.trim(),
+            reason: sodReason.trim(),
+            expires_at: sodExpires.trim(),
+          }),
+        },
+      );
+      const exemption = recordOf(recordOf(payload).exemption);
+      const approvedBy = textOf(exemption.approved_by);
+      setSodNotice(
+        `SoD 豁免已登记：${textOf(exemption.id) || "已生成记录"} · 批准人 ${approvedBy || "admin"}；仅覆盖 ${selected.id} rev ${selected.revision}。`,
+      );
+      setSodReason("");
+    } catch (cause) {
+      actionError(cause, "SoD 豁免登记失败；仅 admin 可登记");
     } finally {
       setWorking(false);
     }
@@ -1578,6 +1632,18 @@ export function EvidenceWorkbenchDialog({
                           <span className="text-[10px] text-[#64748b]">提交前 window.confirm 二次确认；最终决定由人负责。</span>
                         </div>
                       </section>
+
+                      <section className="rounded-md border border-[#f59e0b]/25 p-3" data-testid="sod-exemption-panel">
+                        <PanelTitle icon={<ShieldAlert className="h-3.5 w-3.5 text-[#fbbf24]" />}>SoD 豁免登记（仅 admin）</PanelTitle>
+                        <div className="mb-2 text-[10px] leading-relaxed text-[#fbbf24]">仅用于组织明确允许的兼任；范围固定为当前对象、rev {selected.revision} 与作者，不绕过签名、证据或基线门禁。</div>
+                        <div className="grid gap-2 md:grid-cols-2">
+                          <Input aria-label="SoD 豁免作者" data-testid="sod-exemption-author" value={sodAuthor} onChange={(event) => setSodAuthor(event.target.value)} placeholder="作者 identity（须与 created_by 一致）" className={INPUT_CLASS} />
+                          <Input aria-label="SoD 豁免有效期" data-testid="sod-exemption-expires" value={sodExpires} onChange={(event) => setSodExpires(event.target.value)} placeholder="未来 ISO-8601，含时区" className={INPUT_CLASS} />
+                        </div>
+                        <textarea aria-label="SoD 豁免理由" data-testid="sod-exemption-reason" value={sodReason} onChange={(event) => setSodReason(event.target.value)} placeholder="必填：组织为何需要同一人兼任" className={`${TEXTAREA_CLASS} mt-2 h-16 overflow-y-auto font-sans`} />
+                        <Button size="sm" variant="outline" onClick={() => void registerSodExemption()} disabled={working || !sodAuthor.trim() || !sodExpires.trim() || !sodReason.trim()} data-testid="sod-exemption-register" className="mt-2 border-[#f59e0b]/40 text-[#fbbf24]">登记限时豁免</Button>
+                        {sodNotice && <div data-testid="sod-exemption-notice" className="mt-2 rounded border border-[#f59e0b]/30 px-2 py-1 text-[10px] text-[#fbbf24]">{sodNotice}</div>}
+                      </section>
                     </div>
                   )
                 )}
@@ -1696,6 +1762,7 @@ export function EvidenceWorkbenchDialog({
                       </section>
                       <section className="rounded-md border border-[#1e293b] p-3" data-testid="baseline-members">
                         <PanelTitle>基线成员{selectedBaselineName(baselineDetail)}</PanelTitle>
+                        {baselineDetail?.sodWarnings.map((warning) => <div key={warning.code} data-testid="baseline-sod-warning" className="mb-2 rounded border border-[#f59e0b]/40 bg-[#f59e0b]/5 px-2 py-1.5 text-[10px] text-[#fbbf24]">SoD 提示：{warning.message} 此提示不构成自动放行。</div>)}
                         {!baselineDetail ? <EmptyState>点击基线查看固定 revision 的成员与内容 SHA。</EmptyState> : baselineDetail.members.length === 0 ? <EmptyState>该基线没有成员。</EmptyState> : <div className="max-h-64 space-y-1 overflow-y-auto scrollbar-dark">{baselineDetail.members.map((member) => <div key={member.id} className="rounded border border-[#1e293b] px-2 py-1.5"><button type="button" onClick={() => locateObject(member.id)} className="text-left text-[11px] text-[#93c5fd] hover:underline">{member.title || member.id}</button><div className="mt-0.5 font-mono text-[9px] text-[#64748b]">{member.id} · {member.kind || "Object"} · rev {member.revision ?? "—"}</div><div className="mt-0.5 break-all font-mono text-[9px] text-[#475569]">SHA {member.sha256 || "—"}</div></div>)}</div>}
                       </section>
                     </div>

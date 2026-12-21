@@ -7,6 +7,7 @@ import hashlib
 import json
 import sys
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -448,6 +449,154 @@ def test_author_cannot_approve_own_work_product(tmp_path):
 
     with pytest.raises(PermissionError, match="SoD"):
         service.review(req["id"], 1, "APPROVED", "自己批准自己", actor=author)
+    denial = next(event for event in service.events(req["id"]) if event["event_type"] == "sod-review-denied")
+    assert denial["actor"] == "qm-same" and denial["revision"] == 1
+    assert denial["details"]["reason"] == "AUTHOR_SELF_APPROVAL"
+    assert service.get(req["id"])["status"] == "READY_FOR_REVIEW"
+
+
+def test_sod_exemption_requires_admin_reason_and_future_expiry(tmp_path):
+    """REQ-WP-008：只有 admin 能登记，理由、作者与未来有效期均不可省略。"""
+    service = WorkProductService(tmp_path)
+    author = actor("quality_manager", "qm-same")
+    req = service.create(
+        "Requirement", {"title": "SoD", "content": document("Requirement")}, actor=author,
+    )
+    args = (req["id"], 1, "qm-same", "组织批准的兼任", "2999-01-01T00:00:00+00:00")
+    with pytest.raises(PermissionError, match="admin"):
+        service.register_sod_exemption(*args, actor=actor("reviewer", "reviewer-1"))
+    for placeholder in ("ai", "system", "local"):
+        with pytest.raises(PermissionError, match="attributable"):
+            service.register_sod_exemption(*args, actor=actor("admin", placeholder))
+    with pytest.raises(ValidationError, match="reason"):
+        service.register_sod_exemption(req["id"], 1, "qm-same", "", args[-1], actor=actor("admin", "admin-1"))
+    with pytest.raises(ValidationError, match="expires_at"):
+        service.register_sod_exemption(
+            req["id"], 1, "qm-same", "已过期", "2000-01-01T00:00:00+00:00",
+            actor=actor("admin", "admin-1"),
+        )
+
+
+def test_sod_exemption_allows_only_scoped_approval_and_enters_audit_pack(tmp_path):
+    """REQ-WP-008/AC-22：有效豁免允许该修订自批，并作为独立审核材料保留。"""
+    service = WorkProductService(tmp_path)
+    author = actor("quality_manager", "qm-same")
+    req = service.create(
+        "Requirement", {"title": "SoD", "content": document("Requirement")}, actor=author,
+    )
+    service.machine_check(req["id"], 1, actor=author)
+    service.submit(req["id"], 1, actor=author)
+    exemption = service.register_sod_exemption(
+        req["id"], 1, "qm-same", "组织批准的紧急兼任", "2999-01-01T00:00:00+00:00",
+        actor=actor("admin", "admin-1"),
+    )
+
+    assert exemption["scope"] == {"object_id": req["id"], "revision": 1, "author_id": "qm-same"}
+    assert exemption["approved_by"] == "admin-1"
+    assert service.sod_exemptions(req["id"])[0]["id"] == exemption["id"]
+    approved = service.review(req["id"], 1, "APPROVED", "在豁免范围内完成独立内容核对", actor=author)
+    assert approved["reviews"][-1]["sod_exemption_id"] == exemption["id"]
+    assert service.review_signature_state(req["id"])["reviews"][-1]["signature_valid"] is True
+    assert any(event["event_type"] == "sod-exemption-registered" for event in service.events(req["id"]))
+
+    pack = create_audit_pack(service)
+    with zipfile.ZipFile(pack) as archive:
+        listed = json.loads(archive.read("sod-exemptions.json"))
+        index = archive.read("index.html").decode("utf-8")
+    assert listed["count"] == 1
+    assert listed["items"][0]["reason"] == "组织批准的紧急兼任"
+    assert listed["items"][0]["approved_by"] == "admin-1"
+    assert listed["items"][0]["event_sha256"]
+    assert "SoD 豁免" in index and "组织批准的紧急兼任" in index
+    assert verify_audit_pack(pack)["ok"] is True
+
+
+def test_sod_exemption_cannot_cross_object_revision_or_expiry(tmp_path, monkeypatch):
+    """REQ-WP-006/008：豁免不扩散到其他对象、后续修订或过期后的批准。"""
+    service = WorkProductService(tmp_path)
+    author = actor("quality_manager", "qm-same")
+    req = service.create("Requirement", {"title": "R1", "content": document()}, actor=author)
+    other = service.create("Requirement", {"title": "R2", "content": document()}, actor=author)
+    for item in (req, other):
+        service.machine_check(item["id"], 1, actor=author)
+        service.submit(item["id"], 1, actor=author)
+    service.register_sod_exemption(
+        req["id"], 1, "qm-same", "仅限 R1 rev1", "2999-01-01T00:00:00+00:00",
+        actor=actor("admin", "admin-1"),
+    )
+    with pytest.raises(PermissionError, match="SoD"):
+        service.review(other["id"], 1, "APPROVED", "不应套用其他对象豁免", actor=author)
+
+    service.review(req["id"], 1, "APPROVED", "首次豁免批准", actor=author)
+    changed = service.update(req["id"], {"title": "R1 rev2"}, 1, actor=author)
+    service.machine_check(req["id"], changed["revision"], actor=author)
+    service.submit(req["id"], changed["revision"], actor=author)
+    with pytest.raises(PermissionError, match="SoD"):
+        service.review(req["id"], 2, "APPROVED", "旧豁免不得覆盖新修订", actor=author)
+
+    service.register_sod_exemption(
+        req["id"], 2, "qm-same", "rev2 限时兼任", "2999-01-01T00:00:00+00:00",
+        actor=actor("admin", "admin-1"),
+    )
+
+    import yuleosh.evidence.workproduct_service as service_module
+
+    class ExpiredClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(3000, 1, 1, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(service_module, "datetime", ExpiredClock)
+    with pytest.raises(PermissionError, match="SoD"):
+        service.review(req["id"], 2, "APPROVED", "过期豁免不得生效", actor=author)
+
+
+def test_sod_exemption_expiry_is_rechecked_under_store_lock(tmp_path, monkeypatch):
+    """REQ-WP-007/008：预检后到提交前过期的豁免不得获批，且拒绝留痕。"""
+    service = WorkProductService(tmp_path)
+    author = actor("quality_manager", "qm-same")
+    req = service.create("Requirement", {"title": "锁内复核", "content": document()}, actor=author)
+    service.machine_check(req["id"], 1, actor=author)
+    service.submit(req["id"], 1, actor=author)
+    exemption = service.register_sod_exemption(
+        req["id"], 1, "qm-same", "提交窗口内过期", "2999-01-01T00:00:00+00:00",
+        actor=actor("admin", "admin-1"),
+    )
+
+    import yuleosh.evidence.workproduct_service as service_module
+
+    class CrossingClock(datetime):
+        calls = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.calls += 1
+            year = 2026 if cls.calls == 1 else 3000
+            return datetime(year, 1, 1, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(service_module, "datetime", CrossingClock)
+    with pytest.raises(PermissionError, match="SoD"):
+        service.review(req["id"], 1, "APPROVED", "提交时豁免已过期", actor=author)
+    assert CrossingClock.calls >= 2, "有效期必须在事务锁内再次检查"
+    denial = next(event for event in service.events(req["id"])
+                  if event["event_type"] == "sod-review-denied")
+    assert denial["details"]["exemption_id"] == exemption["id"]
+    assert service.get(req["id"])["status"] == "READY_FOR_REVIEW"
+
+
+def test_baseline_warns_when_freezer_authored_every_member(tmp_path):
+    """REQ-WP-009：冻结人兼任全部成员作者时，基线详情必须显式提示。"""
+    service = WorkProductService(tmp_path)
+    first = _approved(service)
+    second = _approved(service)
+    freezer = actor("quality_manager", "developer-user")
+
+    baseline = service.freeze_baseline("作者集中风险", [first["id"], second["id"]], actor=freezer)
+
+    assert baseline["sod_warnings"][0]["code"] == "FREEZER_AUTHORED_ALL_MEMBERS"
+    assert "全部成员" in baseline["sod_warnings"][0]["message"]
+    detail = service.get(baseline["id"])
+    assert detail["sod_warnings"] == baseline["sod_warnings"]
 
 
 def test_review_decision_carries_verifiable_signature(tmp_path):

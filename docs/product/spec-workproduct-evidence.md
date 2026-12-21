@@ -580,8 +580,8 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 
 | 需求组 | 编号 | 状态 | 阻塞的验收 |
 |:--|:--|:--|:--|
-| 职责分离 SoD（作者不得自批） | 006, 007 | **已实现**（批准时校验 `created_by`，违反返回 403） | AC-22 部分 |
-| SoD 豁免登记与冻结人提示 | 008, 009 | 未实现 | AC-22 部分 |
+| 职责分离 SoD（作者不得自批） | 006, 007 | **已实现**（批准时校验 `created_by`，违反返回 403 并写入 `sod-review-denied` 事件；未登记有效豁免的自批仍一律拒绝） | AC-22 已覆盖 |
+| SoD 豁免登记与冻结人提示 | 008, 009 | **已实现**（仅可归责且非占位身份的 admin 可通过 `POST /{id}/sod-exemption` 登记；理由、对象/当前修订/作者范围、未来有效期与批准人写入事件链，批准记录引用豁免 ID；过期、跨对象或跨修订不得使用，并在批准事务锁内再次校验同一豁免；审核包以 `sod-exemptions.json` 和索引单独列出；冻结人是全部成员作者时，Baseline 保存 `sod_warnings` 并在详情提示，不自动阻断或放行） | AC-22 已覆盖；后端/API/前端专项测试 |
 | 对象扩展（Architecture/Component/Release） | 016–019 | **已实现**（新增三类对象；Architecture/Component 受详实文档机器校验；Release 仅引用已冻结基线并固定成员修订快照；DesignItem 迁移期以 `metadata.design_layer` 区分，且同一需求禁止 DesignItem 与 Architecture 并行表达；新类型纳入 BP_UNMAPPED 与 BP 视图） | AC-28 相关 |
 | AI 草稿独立状态与人工接管 | 024–026 | **已实现**（`AI_DRAFT` 独立入库、不可直接送审、机器校验不改变状态、接管或编辑即转 `DRAFT` 并留痕） | AC-24 已覆盖 |
 | 决策签名（生成/离线验签/失效检测/基线门禁） | 044–047, 049 | **已实现**（复用 `desktop/signature.py`，篡改即失效，无有效签名不得入基线） | AC-23 已覆盖 |
@@ -637,6 +637,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | ASPICE BP 视图 | `evidence/aspice_view.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_service.py` |
 | 真相源与只读投影 | `evidence/workproduct_projections.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py` |
 | 独立评审记录 | `evidence/acceptance_review.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py` |
+| SoD 豁免与冻结人提示 | `evidence/workproduct_service.py`、`evidence/audit_pack.py`、`api/desktop_domains/workproducts.py` | `test_sod_exemption_*`、`test_baseline_warns_when_freezer_authored_every_member`、前端 SoD/基线测试 |
 | 运行期治理（210~215） | `evidence/workproduct_service.py`、`api/desktop_domains/workproducts.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py`、`frontend/src/__tests__/evidence-workbench*.test.*` |
 | API/RBAC | `api/desktop_domains/workproducts.py` | `tests/test_workproduct_ai_audit_api.py` |
 | 验收对照 | — | `tests/test_workproduct_acceptance.py` |

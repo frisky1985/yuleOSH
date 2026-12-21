@@ -686,6 +686,99 @@ class WorkProductService:
             event_type="submitted", validator=validate,
         )
 
+    def register_sod_exemption(self, object_id: str, expected_revision: int,
+                               author_id: str, reason: str, expires_at: str,
+                               actor: dict | None = None) -> dict:
+        """REQ-WP-008：由 admin 登记仅覆盖一个对象修订与作者的 SoD 豁免。"""
+        current = self.store.get(object_id)
+        approver = _actor_id(actor)
+        if ((actor or {}).get("role") != "admin" or not approver
+                or approver.lower() in ("ai", "system", "local")
+                or (actor or {}).get("attributable") is False):
+            raise PermissionError("SoD exemption registration requires an attributable admin")
+        reason = str(reason or "").strip()
+        if not reason:
+            raise ValidationError("An SoD exemption reason is required")
+        author_id = str(author_id or "").strip()
+        if not author_id or author_id != str(current.get("created_by") or ""):
+            raise ValidationError("author_id must match the work product author")
+        raw_expiry = str(expires_at or "").strip()
+        try:
+            expiry = datetime.fromisoformat(raw_expiry.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValidationError("expires_at must be an ISO-8601 datetime") from exc
+        if expiry.tzinfo is None or expiry.utcoffset() is None:
+            raise ValidationError("expires_at must include a timezone")
+        if expiry <= datetime.now(timezone.utc):
+            raise ValidationError("expires_at must be in the future")
+        if current["revision"] != int(expected_revision):
+            raise RevisionConflict(
+                f"Revision conflict: expected {expected_revision}, current {current['revision']}"
+            )
+        exemption = {
+            "id": f"SOD-{uuid.uuid4().hex}",
+            "reason": reason,
+            "scope": {
+                "object_id": object_id, "revision": current["revision"], "author_id": author_id,
+            },
+            "valid_from": _now(),
+            "expires_at": expiry.isoformat(),
+            "approved_by": approver,
+        }
+        self.store.transition(
+            object_id, current["revision"], {}, actor=actor,
+            event_type="sod-exemption-registered", details=exemption,
+        )
+        return exemption
+
+    def sod_exemptions(self, object_id: str) -> list[dict]:
+        """列出对象的事件链豁免记录；事件 SHA 随记录供审核复核。"""
+        self.store.get(object_id)
+        return self._sod_exemptions_from_events(self.store.events(object_id), object_id)
+
+    def _sod_exemptions_from_events(self, events: list[dict], object_id: str) -> list[dict]:
+        records = []
+        for event in events:
+            if event.get("event_type") != "sod-exemption-registered" or event.get("object_id") != object_id:
+                continue
+            record = copy.deepcopy(event.get("details") or {})
+            record.update({
+                "event_id": event.get("event_id"),
+                "event_sha256": event.get("event_sha256"),
+                "registered_at": event.get("timestamp"),
+            })
+            records.append(record)
+        return records
+
+    def _active_sod_exemption(self, object_id: str, revision: int, author_id: str,
+                              events: list[dict] | None = None) -> dict | None:
+        exemptions = (
+            self.sod_exemptions(object_id) if events is None
+            else self._sod_exemptions_from_events(events, object_id)
+        )
+        for exemption in exemptions:
+            scope = exemption.get("scope") or {}
+            if scope != {"object_id": object_id, "revision": revision, "author_id": author_id}:
+                continue
+            expiry = datetime.fromisoformat(str(exemption.get("expires_at") or "").replace("Z", "+00:00"))
+            if expiry > datetime.now(timezone.utc):
+                return exemption
+        return None
+
+    def _record_sod_denial(self, current: dict, actor: dict | None,
+                           exemption_id: str | None = None) -> None:
+        details = {
+            "reason": "AUTHOR_SELF_APPROVAL",
+            "message": "作者不得在无有效豁免时批准自己的对象。",
+            "decision": "APPROVED",
+        }
+        if exemption_id:
+            details["exemption_id"] = exemption_id
+        self.store.transition(
+            current["id"], current["revision"], {}, actor=actor,
+            event_type="sod-review-denied", details=details,
+        )
+
     def review(self, object_id: str, expected_revision: int, decision: str,
                comment: str, actor: dict | None = None) -> dict:
         current = self.store.get(object_id)
@@ -704,9 +797,13 @@ class WorkProductService:
         decision = str(decision or "").upper()
         if decision not in ("APPROVED", "REJECTED"):
             raise ValidationError("decision must be APPROVED or REJECTED")
-        # REQ-WP-006/007：作者不得批准自己的对象；违反即拒绝，不静默放行。
+        # REQ-WP-006/007/008：默认禁止自批；只有未过期且精确绑定本修订的 admin 豁免可例外。
+        sod_exemption = None
         if decision == "APPROVED" and str(current.get("created_by") or "") == actor_id:
-            raise PermissionError("Author cannot approve their own work product (SoD)")
+            sod_exemption = self._active_sod_exemption(object_id, current["revision"], actor_id)
+            if sod_exemption is None:
+                self._record_sod_denial(current, actor)
+                raise PermissionError("Author cannot approve their own work product (SoD)")
         findings = self._evidence_findings(current, unlocked=False)
         if findings:
             raise ValidationError(json.dumps({"message": "Evidence validation failed", "findings": findings}, ensure_ascii=False))
@@ -715,6 +812,14 @@ class WorkProductService:
             locked_findings = self._evidence_findings(candidate, unlocked=True)
             if locked_findings:
                 raise ValidationError(json.dumps({"message": "Evidence changed under store lock", "findings": locked_findings}, ensure_ascii=False))
+            if sod_exemption is not None:
+                # REQ-WP-007/008：有效期必须在同一事务锁内复核，关闭预检后过期的窗口。
+                locked_exemption = self._active_sod_exemption(
+                    object_id, candidate["revision"], actor_id,
+                    events=self.store._read_events_unlocked(),
+                )
+                if locked_exemption is None or locked_exemption.get("id") != sod_exemption.get("id"):
+                    raise PermissionError("SoD exemption is not active for this approval")
 
         review = {
             "id": uuid.uuid4().hex, "decision": decision, "comment": comment.strip(),
@@ -722,15 +827,24 @@ class WorkProductService:
             "revision": current["revision"], "content_sha256": current["content_sha256"],
             "record_sha256": current["record_sha256"],
         }
+        if sod_exemption is not None:
+            review["sod_exemption_id"] = sod_exemption["id"]
         review["signature"] = _sha(_canonical(review))
         # REQ-WP-044/045：另附可离线独立验签的决策签名，覆盖决策与正文摘要。
         review["decision_signature"] = self._sign_review(object_id, review, actor_id, role)
         reviews = list(current.get("reviews") or []) + [review]
-        return self.store.transition(
-            object_id, expected_revision, {"status": decision, "reviews": reviews}, actor=actor,
-            event_type="reviewed", details={"decision": decision, "review_id": review["id"]},
-            validator=validate,
-        )
+        details = {"decision": decision, "review_id": review["id"]}
+        if sod_exemption is not None:
+            details["sod_exemption_id"] = sod_exemption["id"]
+        try:
+            return self.store.transition(
+                object_id, expected_revision, {"status": decision, "reviews": reviews}, actor=actor,
+                event_type="reviewed", details=details, validator=validate,
+            )
+        except PermissionError:
+            if sod_exemption is not None:
+                self._record_sod_denial(current, actor, sod_exemption["id"])
+            raise
 
     def _sign_review(self, object_id: str, review: dict, actor_id: str, role: str) -> dict:
         """生成绑定评审正文的决策签名（REQ-WP-044/045）。"""
@@ -1408,9 +1522,19 @@ class WorkProductService:
                 })
                 currents.append(item)
             baseline_id = f"BL-{uuid.uuid4().hex[:16]}"
+            frozen_by = _actor_id(actor)
+            sod_warnings = []
+            if all(str(item.get("created_by") or "") == frozen_by for item in currents):
+                # REQ-WP-009：这是职责分离风险提示，不阻断也不替代人工判断。
+                sod_warnings.append({
+                    "code": "FREEZER_AUTHORED_ALL_MEMBERS",
+                    "message": "冻结人是集合内全部成员的作者；请复核职责分离风险。",
+                    "frozen_by": frozen_by,
+                })
             record = self.store._new_object("Baseline", {
                 "title": title.strip(), "content": "Frozen exact approved member revisions",
-                "metadata": {"frozen_by": _actor_id(actor)}, "members": members,
+                "metadata": {"frozen_by": frozen_by}, "members": members,
+                "sod_warnings": sod_warnings,
                 "process_area": "SUP.8", "bp": "SUP.8.BP3",
             }, actor, baseline_id, "BASELINED")
             current = {

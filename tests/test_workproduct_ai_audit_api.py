@@ -248,6 +248,46 @@ def test_api_rbac_actor_and_vertical_slice(monkeypatch, tmp_path):
     assert status == 200 and payload["verification"]["ok"] is True
 
 
+def test_api_sod_exemption_is_admin_only_and_supports_scoped_self_approval(monkeypatch, tmp_path):
+    """REQ-WP-008/AC-22：豁免仅由 admin 登记，批准人来自请求身份。"""
+    pid = _project(monkeypatch, tmp_path)
+    author = actor("admin", "admin-author")
+    payload, status = _call(pid, "POST", "", {
+        "object_type": "Requirement", "title": "SoD API", "content": long_doc(),
+    }, user=author)
+    assert status == 201
+    obj = payload["workproduct"]
+    for action in ("machine-check", "submit"):
+        _, status = _call(pid, "POST", f"{obj['id']}/{action}", {"expected_revision": 1}, user=author)
+        assert status == 200
+
+    waiver = {
+        "expected_revision": 1, "author_id": "admin-author", "reason": "夜间紧急发布，组织已授权",
+        "expires_at": "2999-01-01T00:00:00+00:00", "approved_by": "forged-admin",
+    }
+    _, status = _call(pid, "POST", f"{obj['id']}/sod-exemption", waiver,
+                      user=actor("reviewer", "reviewer-1"))
+    assert status == 403
+    _, status = _call(pid, "POST", f"{obj['id']}/sod-exemption", waiver, user=actor("admin", "ai"))
+    assert status == 403
+    payload, status = _call(pid, "POST", f"{obj['id']}/sod-exemption", waiver,
+                            user=actor("admin", "admin-approver"))
+    assert status == 201
+    exemption_id = payload["exemption"]["id"]
+    assert payload["exemption"]["approved_by"] == "admin-approver"
+    assert payload["exemption"]["scope"] == {
+        "object_id": obj["id"], "revision": 1, "author_id": "admin-author",
+    }
+
+    payload, status = _call(pid, "GET", f"{obj['id']}/sod-exemption", user=actor("auditor", "audit-1"))
+    assert status == 200 and len(payload["exemptions"]) == 1
+    payload, status = _call(pid, "POST", f"{obj['id']}/review", {
+        "expected_revision": 1, "decision": "APPROVED", "comment": "在已登记豁免范围内人工复核",
+    }, user=author)
+    assert status == 200
+    assert payload["workproduct"]["reviews"][-1]["sod_exemption_id"] == exemption_id
+
+
 def test_api_defect_rbac_and_strict_transitions(monkeypatch, tmp_path):
     pid = _project(monkeypatch, tmp_path)
     _, status = _call(pid, "POST", "defects", {"title": "bad"}, user=actor("viewer"))

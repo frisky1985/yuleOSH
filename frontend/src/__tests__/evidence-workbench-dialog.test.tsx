@@ -395,6 +395,63 @@ describe("EvidenceWorkbenchDialog", () => {
     });
   });
 
+  it("SoD 豁免由管理员登记，范围绑定当前对象、修订和作者", async () => {
+    const own = { ...WP, created_by: "alice" };
+    installDefaultApi(own);
+    renderDialog();
+    await screen.findByTestId("workproduct-editor");
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const method = init?.method || "GET";
+      if (path === `${BASE}/wp-1/sod-exemption` && method === "POST") {
+        return jsonResponse({ exemption: { id: "sod-1", approved_by: "admin-1" } }, 201);
+      }
+      return jsonResponse({ ok: false, error: `未 mock: ${method} ${path}` }, 500);
+    });
+
+    expect(screen.getByTestId("sod-exemption-author")).toHaveValue("alice");
+    fireEvent.change(screen.getByTestId("sod-exemption-expires"), {
+      target: { value: "2999-01-01T00:00:00+00:00" },
+    });
+    fireEvent.change(screen.getByTestId("sod-exemption-reason"), {
+      target: { value: "组织批准的紧急兼任" },
+    });
+    fireEvent.click(screen.getByTestId("sod-exemption-register"));
+
+    await waitFor(() => expect(callsTo("/wp-1/sod-exemption", "POST")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo("/wp-1/sod-exemption", "POST")[0][1].body))).toEqual({
+      expected_revision: 3,
+      author_id: "alice",
+      reason: "组织批准的紧急兼任",
+      expires_at: "2999-01-01T00:00:00+00:00",
+    });
+    expect(await screen.findByTestId("sod-exemption-notice")).toHaveTextContent("admin-1");
+  });
+
+  it("基线详情明确提示冻结人是全部成员作者", async () => {
+    const approved = { ...WP, status: "APPROVED" };
+    installDefaultApi(approved);
+    renderDialog();
+    await screen.findByTestId("workproduct-editor");
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === `${BASE}/baselines`) {
+        return jsonResponse({ baselines: [{ id: "BL-1", title: "R1", members: [{ object_id: "wp-1" }] }] });
+      }
+      if (path === `${BASE}/baselines/BL-1`) {
+        return jsonResponse({ baseline: {
+          id: "BL-1", title: "R1", members: [{ object_id: "wp-1", title: "需求 A" }],
+          sod_warnings: [{ code: "FREEZER_AUTHORED_ALL_MEMBERS", message: "冻结人是集合内全部成员的作者，请复核职责分离风险。" }],
+        } });
+      }
+      return jsonResponse({ ok: false, error: `未 mock: ${path}` }, 500);
+    });
+
+    fireEvent.click(screen.getByTestId("tab-baselines"));
+    fireEvent.click(await screen.findByTestId("evidence-baseline-BL-1"));
+    expect(await screen.findByTestId("baseline-sod-warning")).toHaveTextContent("全部成员的作者");
+  });
+
   it("基线只能选择人工 APPROVED 成员，创建时冻结其 revision", async () => {
     const approved = { ...WP, status: "APPROVED" };
     installDefaultApi(approved);

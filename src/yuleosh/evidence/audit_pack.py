@@ -48,6 +48,25 @@ def _snapshot_objects(files: dict[str, bytes]) -> list[dict]:
     return objects
 
 
+def _sod_exemptions_from_snapshot(files: dict[str, bytes]) -> list[dict]:
+    """从同一事件快照提取 SoD 豁免，避免审核包依赖另一份存储。"""
+    exemptions = []
+    for line in files.get("events.jsonl", b"").splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if event.get("event_type") != "sod-exemption-registered":
+            continue
+        item = dict(event.get("details") or {})
+        item.update({
+            "event_id": event.get("event_id"),
+            "event_sha256": event.get("event_sha256"),
+            "registered_at": event.get("timestamp"),
+        })
+        exemptions.append(item)
+    return exemptions
+
+
 def _aspice_from_snapshot(objects: list[dict], project_dir: str | os.PathLike[str] | None = None) -> dict:
     # REQ-WP-139：BP 级覆盖与工作台同一实现，保证审核包与在线视图口径一致。
     from yuleosh.evidence.aspice_view import build_aspice_view
@@ -81,7 +100,8 @@ def _unreferenced_artifacts(root: Path, files: dict[str, bytes]) -> dict[str, by
     return extra
 
 
-def _index_html(objects: list[dict], aspice: dict, non_real: list[dict]) -> bytes:
+def _index_html(objects: list[dict], aspice: dict, non_real: list[dict],
+                sod_exemptions: list[dict]) -> bytes:
     """生成人类可读的审核索引；只陈述快照事实，不作任何合规结论。"""
     esc = lambda value: html.escape(str(value if value is not None else ""), quote=True)
 
@@ -110,6 +130,16 @@ def _index_html(objects: list[dict], aspice: dict, non_real: list[dict]) -> byte
         "</tr>"
         for item in non_real
     ])
+    sod_rows = rows([
+        "<tr>"
+        f"<td>{esc((item.get('scope') or {}).get('object_id'))}@rev {esc((item.get('scope') or {}).get('revision'))}</td>"
+        f"<td>{esc((item.get('scope') or {}).get('author_id'))}</td>"
+        f"<td>{esc(item.get('reason'))}</td>"
+        f"<td>{esc(item.get('valid_from'))} → {esc(item.get('expires_at'))}</td>"
+        f"<td>{esc(item.get('approved_by'))}</td><td><code>{esc(item.get('event_sha256'))}</code></td>"
+        "</tr>"
+        for item in sod_exemptions
+    ])
     body = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <title>审核包索引 — 仅供人工评审</title>
@@ -133,6 +163,10 @@ th{{background:#f3f4f6}}code{{font-size:12px}}
 <p>以下执行证据为模拟/桩/未执行或工具不可用，不得作为验证证据。</p>
 <table><thead><tr><th>对象</th><th>execution_mode</th><th>tool_status</th><th>执行状态</th></tr></thead>
 <tbody>{non_real_rows}</tbody></table>
+<h2>SoD 豁免（{len(sod_exemptions)}）</h2>
+<p>以下豁免只允许登记范围内的作者批准指定修订，不表示其他门禁被绕过，也不构成自动放行。</p>
+<table><thead><tr><th>对象与修订</th><th>作者</th><th>理由</th><th>有效期</th><th>批准人</th><th>事件 SHA-256</th></tr></thead>
+<tbody>{sod_rows}</tbody></table>
 <p>完整性校验方式：解压后按 <code>manifest.json</code> 逐项复算 SHA-256，或使用 <code>verify_audit_pack</code> 独立复算。</p>
 </body></html>
 """
@@ -186,6 +220,13 @@ def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None
         "count": len(non_real),
         "items": non_real,
     })
+    # REQ-WP-008：豁免与事件 SHA 单独列出，便于外部分工复核。
+    sod_exemptions = _sod_exemptions_from_snapshot(files)
+    files["sod-exemptions.json"] = _json_bytes({
+        "statement": "SoD 豁免仅限登记对象、修订、作者与有效期，不构成自动放行。",
+        "count": len(sod_exemptions),
+        "items": sod_exemptions,
+    })
     unreferenced = _unreferenced_artifacts(service.store.root, files)
     if unreferenced:
         files.update(unreferenced)
@@ -197,7 +238,7 @@ def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None
             "count": len(unreferenced),
             "entries": sorted(unreferenced),
         })
-    files["index.html"] = _index_html(objects, aspice, non_real)
+    files["index.html"] = _index_html(objects, aspice, non_real, sod_exemptions)
     manifest = {
         "format": "yuleosh-workproduct-audit-pack-v1", "created_at": _now(),
         "project_id": service.project_id, "baseline_id": baseline_id,
