@@ -148,6 +148,7 @@ export default function DesktopWorkspacePage() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [backendUp, setBackendUp] = useState<boolean | null>(null);
   const [showNewProject, setShowNewProject] = useState(false);
+  const [showEvidenceWorkbench, setShowEvidenceWorkbench] = useState(false);
   const [showTraceability, setShowTraceability] = useState(false);
   const [showBaselines, setShowBaselines] = useState(false);
   const [showChangeRequests, setShowChangeRequests] = useState(false);
@@ -328,6 +329,7 @@ export default function DesktopWorkspacePage() {
   // ── Governance menu routing ────────────────────────────────────────────
   const handleGovernanceSelect = useCallback((key: GovernanceKey) => {
     const open: Record<GovernanceKey, () => void> = {
+      "evidence-workbench": () => setShowEvidenceWorkbench(true),
       traceability: () => setShowTraceability(true),
       baselines: () => setShowBaselines(true),
       "change-requests": () => setShowChangeRequests(true),
@@ -1397,6 +1399,8 @@ export default function DesktopWorkspacePage() {
         showNewProject={showNewProject}
         setShowNewProject={setShowNewProject}
         onProjectCreated={handleProjectCreated}
+        showEvidenceWorkbench={showEvidenceWorkbench}
+        setShowEvidenceWorkbench={setShowEvidenceWorkbench}
         showTraceability={showTraceability}
         setShowTraceability={setShowTraceability}
         showBaselines={showBaselines}

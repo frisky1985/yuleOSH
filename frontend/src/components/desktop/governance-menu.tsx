@@ -11,6 +11,7 @@ import {
   GitPullRequest,
   Layers,
   LayoutGrid,
+  ShieldAlert,
   ShieldCheck,
   Tags,
 } from "lucide-react";
@@ -19,6 +20,7 @@ import type { LucideIcon } from "lucide-react";
 // ─── Types ────────────────────────────────────────────────────────────────
 
 export type GovernanceKey =
+  | "evidence-workbench"
   | "traceability"
   | "baselines"
   | "change-requests"
@@ -76,6 +78,12 @@ export const GOVERNANCE_GROUPS: GovernanceGroup[] = [
   {
     label: "质量与合规",
     items: [
+      {
+        key: "evidence-workbench",
+        label: "证据治理",
+        hint: "异常队列、工作产物、人审、追溯与审核包",
+        icon: ShieldAlert,
+      },
       {
         key: "quality-gates",
         label: "质量门禁",

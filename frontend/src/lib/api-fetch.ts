@@ -45,6 +45,11 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   if (record.ok === false) {
     throw new Error(typeof record.error === "string" ? record.error : `API error (${res.status})`);
   }
-  const payload = record.data !== undefined ? record.data : body;
+  // 原始日志响应本身包含 base64 `data`、SHA 与大小，并非 `{ ok, data }` 信封。
+  // 若在这里解包，会丢失 encoding/sha256/size，且只剩一段 base64 字符串。
+  const isRawBase64Payload = record.encoding === "base64"
+    && typeof record.data === "string"
+    && typeof record.sha256 === "string";
+  const payload = record.data !== undefined && !isRawBase64Payload ? record.data : body;
   return payload as T;
 }

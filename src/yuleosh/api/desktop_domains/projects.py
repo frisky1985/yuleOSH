@@ -37,6 +37,7 @@ from .risks import _dispatch_risks
 from .signoffs import _dispatch_signoffs
 from .templates import _dispatch_templates
 from .traceability import _dispatch_traceability
+from .workproducts import _dispatch_workproducts
 
 log = logging.getLogger("api.desktop")
 
@@ -98,6 +99,11 @@ def _dispatch_projects(method: str, parts: list, body: Any, query: dict,
             job_id = parts[3]
             return _pipeline_job_status(project_id, job_id)
         return _json({"ok": False, "error": "Unknown pipeline action"}, 404)
+
+    # 版本化工程工作产品与可核验证据
+    if sub == "workproducts":
+        return _dispatch_workproducts(project_id, method, parts[2:], body, query,
+                                      handler=handler)
 
     # 文档模板生成（P4）
     # /api/v1/desktop/projects/{id}/templates        (GET 可用模板列表 / POST 生成)

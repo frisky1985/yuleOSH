@@ -1,0 +1,915 @@
+# Copyright (c) 2025 frisky1985
+# SPDX-License-Identifier: Elastic-2.0
+
+"""Governed engineering work-product lifecycle and real evidence execution."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import re
+import signal
+import subprocess
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from yuleosh.evidence.workproduct_store import (
+    IntegrityError,
+    NotFoundError,
+    RevisionConflict,
+    WorkProductStore,
+    _actor_id,
+    _canonical,
+    _json_bytes,
+    _now,
+    _sha,
+)
+
+
+DOCUMENT_SECTIONS = {
+    "Requirement": ("需求背景", "功能需求", "接口与约束", "验收标准", "风险与假设"),
+    "DesignItem": ("设计背景", "架构与组件", "接口设计", "数据与控制流", "验证与追踪"),
+    "CodeChange": ("变更背景", "实现说明", "接口与兼容性", "验证方案", "风险与回滚"),
+    "Review": ("评审范围", "检查依据", "发现与分析", "结论与建议", "后续行动"),
+    "TestCase": ("测试目标", "前置条件", "测试数据", "测试步骤", "预期结果", "异常与边界"),
+}
+
+# REQ-WP-150/151：AI 只起草这四类材料；Review 的结论属于人类职责，AI 不得生成。
+AI_DOCUMENT_TYPES = ("Requirement", "DesignItem", "CodeChange", "TestCase")
+REVIEW_ROLES = {"admin", "reviewer", "quality_manager"}
+BASELINE_ROLES = {"admin", "quality_manager"}
+QUEUE_CATEGORIES = (
+    "EVIDENCE_INTEGRITY", "STALE", "TEST_FAILED", "CHECK_FAILED",
+    "REJECTED", "TRACE_DRIFT", "MISSING_TRACE", "REVIEW_PENDING",
+)
+
+# Links are stored at both ends.  The matrix is symmetric unless stated otherwise.
+_TRACE_PAIRS = {
+    frozenset(("Requirement", "DesignItem")),
+    frozenset(("Requirement", "TestCase")),
+    frozenset(("DesignItem", "CodeChange")),
+    frozenset(("DesignItem", "TestCase")),
+    frozenset(("CodeChange", "TestCase")),
+    frozenset(("CodeChange", "Review")),
+    frozenset(("TestCase", "TestRun")),
+    frozenset(("TestCase", "Review")),
+    frozenset(("Requirement", "Review")),
+    frozenset(("DesignItem", "Review")),
+    frozenset(("TestRun", "Review")),
+}
+for _other in ("Requirement", "DesignItem", "CodeChange", "TestCase", "TestRun"):
+    _TRACE_PAIRS.add(frozenset(("Defect", _other)))
+
+
+class ValidationError(ValueError):
+    pass
+
+
+class InvalidTransition(ValueError):
+    pass
+
+
+class TraceError(ValidationError):
+    pass
+
+
+def _non_whitespace(value: str) -> int:
+    return len(re.sub(r"\s+", "", value or ""))
+
+
+def _placeholders(content: str) -> list[str]:
+    return [
+        marker for marker in ("TODO", "TBD", "待补充", "占位内容", "lorem ipsum", "placeholder")
+        if marker.lower() in content.lower()
+    ]
+
+
+def _markdown_steps(content: str) -> list[dict]:
+    """Parse numbered steps that carry both 动作/预期 lines (REQ-WP-015(b))."""
+    steps: list[dict] = []
+    current: dict | None = None
+    for line in content.splitlines():
+        stripped = line.strip()
+        if re.match(r"^\d+[.、)]\s*\S", stripped):
+            if current:
+                steps.append(current)
+            current = {"action": "", "expected": ""}
+            continue
+        if current is None:
+            continue
+        action = re.match(r"^(?:动作|操作|步骤)\s*[：:]\s*(\S.*)$", stripped)
+        expected = re.match(r"^(?:预期|预期结果|期望)\s*[：:]\s*(\S.*)$", stripped)
+        if action:
+            current["action"] = action.group(1).strip()
+        elif expected:
+            current["expected"] = expected.group(1).strip()
+    if current:
+        steps.append(current)
+    return steps
+
+
+def _test_case_findings(obj: dict) -> list[dict]:
+    """TestCase accepts structured steps OR a detailed Markdown definition (REQ-WP-015)."""
+    findings: list[dict] = []
+    content = str(obj.get("content") or "") if not isinstance(obj.get("content"), dict) else ""
+    structured = obj.get("steps")
+    if structured is None and isinstance(obj.get("content"), dict):
+        structured = obj["content"].get("steps")
+
+    structured_steps = structured if isinstance(structured, list) else []
+    markdown_steps = _markdown_steps(content)
+    has_structured = len(structured_steps) >= 3
+    has_markdown = len(markdown_steps) >= 3
+    if not has_structured and not has_markdown:
+        findings.append({
+            "code": "INSUFFICIENT_STEPS", "severity": "error",
+            "message": "TestCase 至少需要 3 个步骤（结构化 steps 或编号 Markdown 步骤）",
+            "actual": max(len(structured_steps), len(markdown_steps)),
+        })
+        return findings
+
+    for index, step in enumerate(structured_steps, 1):
+        if not isinstance(step, dict) or not str(step.get("action") or "").strip() \
+                or not str(step.get("expected") or "").strip():
+            findings.append({
+                "code": "INVALID_STEP", "severity": "error", "step": index,
+                "message": f"步骤 {index} 必须同时包含非空 action 和 expected",
+            })
+    for index, step in enumerate(markdown_steps, 1):
+        if not step["action"] or not step["expected"]:
+            findings.append({
+                "code": "INVALID_STEP", "severity": "error", "step": index,
+                "message": f"步骤 {index} 必须同时给出「动作：」和「预期：」",
+            })
+
+    # 以详实文档形态提交时，章节齐备性同样受检（短结构化用例不套用文档门槛）。
+    if _non_whitespace(content) >= 1200:
+        for section in DOCUMENT_SECTIONS["TestCase"]:
+            if not re.search(rf"^#{{1,6}}\s+.*{re.escape(section)}", content, re.MULTILINE):
+                findings.append({
+                    "code": "MISSING_SECTION", "severity": "error",
+                    "message": f"缺少 TestCase 必需章节：{section}", "section": section,
+                })
+    placeholders = _placeholders(content)
+    if placeholders:
+        findings.append({
+            "code": "PLACEHOLDER_CONTENT", "severity": "error",
+            "message": "文档仍包含占位标记", "markers": placeholders,
+        })
+    return findings
+
+
+def machine_findings(obj: dict) -> list[dict]:
+    """Return findings only; this function never makes an approval decision."""
+    findings: list[dict] = []
+    kind = obj.get("object_type") or obj.get("type")
+    if kind == "TestCase":
+        return _test_case_findings(obj)
+    if kind in DOCUMENT_SECTIONS:
+        content = str(obj.get("content") or "")
+        if _non_whitespace(content) < 1200:
+            findings.append({
+                "code": "CONTENT_TOO_SHORT", "severity": "error",
+                "message": f"详实文档需要至少 1200 非空白字符，当前 {_non_whitespace(content)}",
+                "actual": _non_whitespace(content), "required": 1200,
+            })
+        for section in DOCUMENT_SECTIONS[kind]:
+            if not re.search(rf"^#{{1,6}}\s+.*{re.escape(section)}", content, re.MULTILINE):
+                findings.append({
+                    "code": "MISSING_SECTION", "severity": "error",
+                    "message": f"缺少 {kind} 必需章节：{section}", "section": section,
+                })
+        placeholders = _placeholders(content)
+        if placeholders:
+            findings.append({
+                "code": "PLACEHOLDER_CONTENT", "severity": "error",
+                "message": "文档仍包含占位标记", "markers": placeholders,
+            })
+    return findings
+
+
+class WorkProductService:
+    def __init__(self, project_dir: str | os.PathLike[str], store: WorkProductStore | None = None,
+                 project_id: str | None = None):
+        self.project_dir = Path(project_dir).resolve()
+        self.project_id = project_id or self.project_dir.name
+        self.store = store or WorkProductStore(self.project_dir)
+
+    def create(self, object_type: str, data: dict[str, Any] | None = None,
+               actor: Any = None, **fields: Any) -> dict:
+        payload = dict(data or {})
+        payload.update(fields)
+        if object_type == "Baseline":
+            raise InvalidTransition("Baselines must be frozen from approved members")
+        if object_type == "TestRun":
+            raise InvalidTransition("TestRun records can only be created by real execution")
+        if not str(payload.get("title") or "").strip():
+            raise ValidationError("title is required")
+        return self.store.create(object_type, payload, actor=actor or "")
+
+    def get(self, object_id: str, revision: int | None = None) -> dict:
+        return self.store.get(object_id, revision)
+
+    def list(self, object_type: str | None = None) -> list[dict]:
+        return self.store.list(object_type)
+
+    def events(self, object_id: str) -> list[dict]:
+        self.store.get(object_id)
+        return self.store.events(object_id)
+
+    def update(self, object_id: str, data: dict[str, Any], expected_revision: int,
+               actor: Any = None) -> dict:
+        current = self.store.get(object_id)
+        if current["revision"] != expected_revision:
+            raise RevisionConflict(f"Revision conflict: expected {expected_revision}, current {current['revision']}")
+        if current["object_type"] in ("Baseline", "TestRun"):
+            raise InvalidTransition(f"{current['object_type']} is immutable")
+        if not isinstance(data, dict) or not data:
+            raise ValidationError("At least one editable field is required")
+        forbidden = {"id", "object_type", "status", "reviews", "machine_check", "created_by", "actor", "actor_id"}
+        if forbidden.intersection(data):
+            raise ValidationError("Governance and identity fields cannot be edited directly")
+        plan = self._edit_with_stale_plan(current, data)
+        return self.store.update_many(plan, actor=actor or "", validator=None)[0]
+
+    def _edit_with_stale_plan(self, current: dict, data: dict) -> list[dict]:
+        objects = {item["id"]: item for item in self.store.list()}
+        # REQ-WP-030/031：已批准或已基线化的对象被改写后进入 STALE，
+        # 不得回落 DRAFT —— 否则会丢失「曾经获批、现已失效」的审计语义。
+        target_status = "STALE" if current.get("status") in ("APPROVED", "BASELINED") else "DRAFT"
+        edits = dict(data)
+        if target_status == "STALE":
+            edits["stale_reason"] = {
+                "code": "EDITED_AFTER_APPROVAL",
+                "message": "对象在获批后被修改，既有批准不再适用于当前修订。",
+                "previous_status": current.get("status"),
+                "at": _now(),
+            }
+        plan = [{
+            "object_id": current["id"], "expected_revision": current["revision"],
+            "data": edits, "status": target_status,
+            # 内容变化后旧的校验绿灯与人工批准不再适用，显式清空指针层记录。
+            "machine_check": None, "reviews": [],
+            "event_type": "content-updated",
+        }]
+        stale = self._stale_objects(objects, {current["id"]})
+        for object_id in sorted(stale):
+            item = objects[object_id]
+            plan.append({
+                "object_id": object_id, "expected_revision": item["revision"],
+                "pointer": {"status": "STALE"}, "event_type": "stale",
+                "details": {"caused_by": current["id"]},
+            })
+        return plan
+
+    def _stale_objects(self, objects: dict[str, dict], seeds: set[str]) -> set[str]:
+        queue = list(seeds)
+        visited = set(seeds)
+        stale = set()
+        while queue:
+            source_id = queue.pop(0)
+            source = objects[source_id]
+            for link in source.get("links", []) or []:
+                other_id = link.get("target_id") or link.get("source_id")
+                if not other_id or other_id in visited or other_id not in objects:
+                    continue
+                visited.add(other_id)
+                other = objects[other_id]
+                if other["object_type"] != "Baseline":
+                    if other.get("status") in ("APPROVED", "BASELINED"):
+                        stale.add(other_id)
+                    queue.append(other_id)
+        return stale
+
+    def machine_check(self, object_id: str, expected_revision: int, actor: Any = None) -> dict:
+        current = self.store.get(object_id)
+        if current["revision"] != expected_revision:
+            raise RevisionConflict(f"Revision conflict: expected {expected_revision}, current {current['revision']}")
+        if current.get("status") not in ("DRAFT", "STALE") or current["object_type"] in ("Baseline", "TestRun"):
+            raise InvalidTransition(f"Cannot machine-check {current.get('status')} {current['object_type']}")
+        findings = machine_findings(current)
+        ok = not findings
+        check = {
+            "ok": ok, "findings": findings, "checked_at": _now(),
+            "revision": current["revision"], "content_sha256": current["content_sha256"],
+            "definition_sha256": current["definition_sha256"],
+            "verdict": "MACHINE_CHECKED" if ok else "CHECK_FAILED",
+            "note": "机器校验仅产生发现，不代表人工批准或 ASPICE 合规结论",
+        }
+        return self.store.transition(
+            object_id, expected_revision,
+            {"status": "MACHINE_CHECKED" if ok else "DRAFT", "machine_check": check},
+            actor=actor or "", event_type="machine-check", details={"findings": len(findings)},
+            validator=lambda candidate: self._check_machine_binding(candidate),
+        )
+
+    def _check_machine_binding(self, candidate: dict) -> None:
+        check = candidate.get("machine_check") or {}
+        # 绑定以工程定义摘要为准：链接、状态、评审记录的变化不改变内容定义，
+        # 因此不会让已经做过的内容校验失效（REQ-WP-072）。
+        if check.get("definition_sha256") != candidate["definition_sha256"]:
+            raise RevisionConflict("Machine check no longer binds the current definition")
+
+    def _validate_link(self, item: dict, link: dict, unlocked: bool) -> list[dict]:
+        findings = []
+        other_id = link.get("target_id") or link.get("source_id")
+        expected_revision = link.get("target_revision") if link.get("target_id") else link.get("source_revision")
+        expected_sha = link.get("target_sha256") if link.get("target_id") else link.get("source_sha256")
+        try:
+            if unlocked:
+                other = self.store._load_current_unlocked(other_id)
+                other_at_link = self.store._load_record_unlocked(other_id, int(expected_revision))
+            else:
+                other = self.store.get(other_id)
+                other_at_link = self.store.get(other_id, int(expected_revision))
+            if other_at_link["record_sha256"] != expected_sha:
+                raise IntegrityError("linked immutable revision/SHA drift")
+            # Link-only edits create revisions too.  They do not drift a link as
+            # long as the linked engineering definition is unchanged; title,
+            # metadata, steps or content edits do change definition_sha256.
+            if other["definition_sha256"] != other_at_link["definition_sha256"]:
+                raise IntegrityError("linked definition revision drift")
+            reciprocal = next((l for l in other.get("links", []) if l.get("id") == link.get("id")), None)
+            if reciprocal is None:
+                raise IntegrityError("missing reverse link")
+            back_revision = reciprocal.get("target_revision") if reciprocal.get("target_id") else reciprocal.get("source_revision")
+            back_sha = reciprocal.get("target_sha256") if reciprocal.get("target_id") else reciprocal.get("source_sha256")
+            if unlocked:
+                item_at_link = self.store._load_record_unlocked(item["id"], int(back_revision))
+            else:
+                item_at_link = self.store.get(item["id"], int(back_revision))
+            if item_at_link["record_sha256"] != back_sha or item["definition_sha256"] != item_at_link["definition_sha256"]:
+                raise IntegrityError("reverse linked definition revision/SHA drift")
+        except (NotFoundError, IntegrityError, KeyError) as exc:
+            findings.append({
+                "code": "TRACE_DRIFT", "message": str(exc), "link_id": link.get("id"),
+                "object_id": other_id,
+            })
+        return findings
+
+    def _runs_for_case(self, case_id: str, unlocked: bool) -> list[dict]:
+        if unlocked:
+            ids = self.store._object_ids_unlocked()
+            values = [self.store._load_current_unlocked(oid) for oid in ids]
+        else:
+            values = self.store.list()
+        return [item for item in values if item["object_type"] == "TestRun" and item.get("test_case_id") == case_id]
+
+    def _validate_run(self, run: dict, case: dict | None, unlocked: bool) -> list[dict]:
+        findings = []
+        if case is not None:
+            if run.get("test_case_id") != case["id"]:
+                return [{"code": "CROSS_TEST_CASE_REUSE", "message": "TestRun 禁止跨 TestCase 复用"}]
+            if run.get("test_case_definition_sha256") != case["definition_sha256"]:
+                findings.append({"code": "TEST_DEFINITION_CHANGED", "message": "TestCase definition changed; old run cannot be submitted"})
+            if run.get("test_case_content_sha256") != case["content_sha256"]:
+                findings.append({"code": "TEST_CONTENT_CHANGED", "message": "TestCase content SHA differs from run"})
+        artifacts = run.get("artifacts") or {}
+        for stream in ("stdout", "stderr", "execution"):
+            try:
+                if unlocked:
+                    meta = artifacts[stream]
+                    raw = (self.store.root / meta["path"]).read_bytes()
+                    if _sha(raw) != meta["sha256"] or len(raw) != meta["size"]:
+                        raise IntegrityError(f"{stream} raw SHA/size mismatch")
+                else:
+                    raw = self.store.read_raw(run["id"], stream)
+                    meta = artifacts[stream]
+                if stream == "execution":
+                    execution = json.loads(raw)
+                    if execution.get("status") != run.get("status") or execution.get("exit_code") != run.get("exit_code"):
+                        raise IntegrityError("execution JSON status/exit code mismatch")
+                    if execution.get("shell") is not False or not isinstance(execution.get("argv"), list):
+                        raise IntegrityError("execution JSON does not prove shell=False argv execution")
+            except (OSError, KeyError, ValueError, json.JSONDecodeError, IntegrityError) as exc:
+                findings.append({"code": "EVIDENCE_INTEGRITY", "message": str(exc), "run_id": run["id"]})
+        return findings
+
+    def _evidence_findings(self, candidate: dict, unlocked: bool) -> list[dict]:
+        findings = []
+        for link in candidate.get("links", []) or []:
+            findings.extend(self._validate_link(candidate, link, unlocked))
+        check = candidate.get("machine_check") or {}
+        if not check.get("ok") or check.get("findings") \
+                or check.get("definition_sha256") != candidate["definition_sha256"]:
+            findings.append({"code": "CHECK_FAILED", "message": "Current definition has no successful machine check"})
+        # Recompute detailed checks rather than trusting a persisted green flag.
+        detailed = machine_findings(candidate)
+        findings.extend(detailed)
+        cases = []
+        if candidate["object_type"] == "TestCase":
+            cases.append(candidate)
+        for link in candidate.get("links", []) or []:
+            other_id = link.get("target_id") or link.get("source_id")
+            try:
+                other = self.store._load_current_unlocked(other_id) if unlocked else self.store.get(other_id)
+                if other["object_type"] == "TestCase":
+                    cases.append(other)
+                elif other["object_type"] == "TestRun":
+                    findings.extend(self._validate_run(other, None, unlocked))
+                    if other.get("status") != "PASS":
+                        findings.append({"code": "TEST_FAILED", "message": "Linked TestRun is not PASS"})
+            except NotFoundError:
+                pass
+        seen_cases = set()
+        for case in cases:
+            if case["id"] in seen_cases:
+                continue
+            seen_cases.add(case["id"])
+            runs = self._runs_for_case(case["id"], unlocked)
+            if not runs:
+                findings.append({"code": "NOT_RUN", "message": "TestCase has no real TestRun; NOT_RUN is not PASS"})
+                continue
+            valid_pass = False
+            for run in runs:
+                run_findings = self._validate_run(run, case, unlocked)
+                findings.extend(run_findings)
+                if not run_findings and run.get("status") == "PASS" and run.get("exit_code") == 0:
+                    valid_pass = True
+            if not valid_pass:
+                findings.append({"code": "TEST_FAILED", "message": "No authentic PASS run binds the current TestCase definition"})
+        return findings
+
+    def submit(self, object_id: str, expected_revision: int, actor: Any = None) -> dict:
+        current = self.store.get(object_id)
+        if current["revision"] != expected_revision:
+            raise RevisionConflict(f"Revision conflict: expected {expected_revision}, current {current['revision']}")
+        if current.get("status") != "MACHINE_CHECKED":
+            raise InvalidTransition("Only MACHINE_CHECKED work products can be submitted")
+        findings = self._evidence_findings(current, unlocked=False)
+        if findings:
+            raise ValidationError(json.dumps({"message": "Evidence validation failed", "findings": findings}, ensure_ascii=False))
+
+        def validate(candidate):
+            locked_findings = self._evidence_findings(candidate, unlocked=True)
+            if locked_findings:
+                raise ValidationError(json.dumps({"message": "Evidence changed under store lock", "findings": locked_findings}, ensure_ascii=False))
+
+        return self.store.transition(
+            object_id, expected_revision, {"status": "READY_FOR_REVIEW"}, actor=actor or "",
+            event_type="submitted", validator=validate,
+        )
+
+    def review(self, object_id: str, expected_revision: int, decision: str,
+               comment: str, actor: dict | None = None) -> dict:
+        current = self.store.get(object_id)
+        if current["revision"] != expected_revision:
+            raise RevisionConflict(f"Revision conflict: expected {expected_revision}, current {current['revision']}")
+        if current.get("status") != "READY_FOR_REVIEW":
+            raise InvalidTransition("Only READY_FOR_REVIEW work products can be reviewed")
+        actor_id = _actor_id(actor)
+        role = str((actor or {}).get("role") or "")
+        if not actor_id or actor_id.lower() in ("ai", "system", "local") or (actor or {}).get("attributable") is False:
+            raise PermissionError("An attributable human identity is required")
+        if role not in REVIEW_ROLES:
+            raise PermissionError("Approval/rejection requires admin, reviewer or quality_manager")
+        if not str(comment or "").strip():
+            raise ValidationError("A review comment is required")
+        decision = str(decision or "").upper()
+        if decision not in ("APPROVED", "REJECTED"):
+            raise ValidationError("decision must be APPROVED or REJECTED")
+        findings = self._evidence_findings(current, unlocked=False)
+        if findings:
+            raise ValidationError(json.dumps({"message": "Evidence validation failed", "findings": findings}, ensure_ascii=False))
+
+        def validate(candidate):
+            locked_findings = self._evidence_findings(candidate, unlocked=True)
+            if locked_findings:
+                raise ValidationError(json.dumps({"message": "Evidence changed under store lock", "findings": locked_findings}, ensure_ascii=False))
+
+        review = {
+            "id": uuid.uuid4().hex, "decision": decision, "comment": comment.strip(),
+            "actor_id": actor_id, "role": role, "reviewed_at": _now(),
+            "revision": current["revision"], "content_sha256": current["content_sha256"],
+            "record_sha256": current["record_sha256"],
+        }
+        review["signature"] = _sha(_canonical(review))
+        reviews = list(current.get("reviews") or []) + [review]
+        return self.store.transition(
+            object_id, expected_revision, {"status": decision, "reviews": reviews}, actor=actor,
+            event_type="reviewed", details={"decision": decision, "review_id": review["id"]},
+            validator=validate,
+        )
+
+    def _check_pair(self, source: dict, target: dict) -> None:
+        if source["id"] == target["id"]:
+            raise TraceError("Self links are not allowed")
+        if frozenset((source["object_type"], target["object_type"])) not in _TRACE_PAIRS:
+            raise TraceError(f"Trace type matrix rejects {source['object_type']} -> {target['object_type']}")
+
+    def _graph_path_exists(self, objects: dict[str, dict], start: str, goal: str) -> bool:
+        queue = [start]
+        seen = {start}
+        while queue:
+            current = queue.pop(0)
+            if current == goal:
+                return True
+            for link in objects.get(current, {}).get("links", []) or []:
+                other = link.get("target_id") or link.get("source_id")
+                if other and other not in seen:
+                    seen.add(other)
+                    queue.append(other)
+        return False
+
+    def link(self, source_id: str, target_id: str, expected_revision: int,
+             actor: Any = None, target_expected_revision: int | None = None) -> tuple[dict, dict]:
+        source = self.store.get(source_id)
+        target = self.store.get(target_id)
+        if source["revision"] != expected_revision:
+            raise RevisionConflict("Source revision conflict")
+        if target_expected_revision is not None and target["revision"] != target_expected_revision:
+            raise RevisionConflict("Target revision conflict")
+        self._check_pair(source, target)
+        if any((l.get("target_id") or l.get("source_id")) == target_id for l in source.get("links", []) or []):
+            raise TraceError("Duplicate trace link")
+        objects = {item["id"]: item for item in self.store.list()}
+        if self._graph_path_exists(objects, target_id, source_id):
+            raise TraceError("Trace link would create a cycle")
+        link_id = uuid.uuid4().hex
+        source_link = {
+            "id": link_id, "target_id": target_id, "target_revision": target["revision"],
+            "target_sha256": target["sha256"], "created_at": _now(), "created_by": _actor_id(actor),
+        }
+        target_link = {
+            "id": link_id, "source_id": source_id, "source_revision": source["revision"],
+            "source_sha256": source["sha256"], "created_at": _now(), "created_by": _actor_id(actor),
+        }
+        updates = [
+            {"object_id": source_id, "expected_revision": source["revision"],
+             "data": {"links": list(source.get("links", []) or []) + [source_link]}, "event_type": "trace-linked"},
+            {"object_id": target_id, "expected_revision": target["revision"],
+             "data": {"links": list(target.get("links", []) or []) + [target_link]}, "event_type": "trace-linked"},
+        ]
+        stale = self._stale_objects(objects, {source_id, target_id})
+        for object_id in sorted(stale):
+            item = objects[object_id]
+            updates.append({"object_id": object_id, "expected_revision": item["revision"],
+                            "pointer": {"status": "STALE"}, "event_type": "stale"})
+        changed = self.store.update_many(updates, actor=actor or "")
+        return changed[0], changed[1]
+
+    def unlink(self, source_id: str, target_id: str, expected_revision: int,
+               actor: Any = None) -> tuple[dict, dict]:
+        source = self.store.get(source_id)
+        target = self.store.get(target_id)
+        if source["revision"] != expected_revision:
+            raise RevisionConflict("Source revision conflict")
+        link = next((l for l in source.get("links", []) or [] if l.get("target_id") == target_id), None)
+        if link is None:
+            raise NotFoundError("Trace link not found")
+        updates = [
+            {"object_id": source_id, "expected_revision": source["revision"],
+             "data": {"links": [l for l in source.get("links", []) if l.get("id") != link["id"]]},
+             "event_type": "trace-unlinked"},
+            {"object_id": target_id, "expected_revision": target["revision"],
+             "data": {"links": [l for l in target.get("links", []) if l.get("id") != link["id"]]},
+             "event_type": "trace-unlinked"},
+        ]
+        objects = {item["id"]: item for item in self.store.list()}
+        stale = self._stale_objects(objects, {source_id, target_id})
+        for object_id in sorted(stale):
+            item = objects[object_id]
+            updates.append({"object_id": object_id, "expected_revision": item["revision"],
+                            "pointer": {"status": "STALE"}, "event_type": "stale"})
+        changed = self.store.update_many(updates, actor=actor or "")
+        return changed[0], changed[1]
+
+    def trace(self, object_id: str) -> dict:
+        item = self.store.get(object_id)
+        links = []
+        for link in item.get("links", []) or []:
+            findings = self._validate_link(item, link, unlocked=False)
+            links.append({**link, "valid": not findings, "findings": findings})
+        return {"object_id": object_id, "revision": item["revision"], "links": links}
+
+    def impact(self, object_id: str) -> dict:
+        objects = {item["id"]: item for item in self.store.list()}
+        if object_id not in objects:
+            raise NotFoundError(object_id)
+        queue = [(object_id, 0)]
+        seen = {object_id}
+        impacted = []
+        while queue:
+            current_id, depth = queue.pop(0)
+            for link in objects[current_id].get("links", []) or []:
+                other_id = link.get("target_id") or link.get("source_id")
+                if not other_id or other_id in seen or other_id not in objects:
+                    continue
+                seen.add(other_id)
+                impacted.append({"object_id": other_id, "depth": depth + 1,
+                                 "status": objects[other_id]["status"], "link_id": link["id"]})
+                queue.append((other_id, depth + 1))
+        return {"object_id": object_id, "impacted": impacted}
+
+    def execute_test(self, test_case_id: str, argv: list[str], timeout_s: float = 60,
+                     actor: Any = None, expected_revision: int | None = None) -> dict:
+        if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in argv):
+            raise ValidationError("argv must be a non-empty list of non-empty strings; shell execution is forbidden")
+        try:
+            timeout = float(timeout_s)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("timeout_s must be positive") from exc
+        if timeout <= 0:
+            raise ValidationError("timeout_s must be positive")
+        case = self.store.get(test_case_id)
+        if case["object_type"] != "TestCase":
+            raise ValidationError("test_case_id must identify a TestCase")
+        if expected_revision is not None and case["revision"] != expected_revision:
+            raise RevisionConflict("TestCase revision conflict")
+        run_id = f"RUN-{uuid.uuid4().hex[:16]}"
+        staging = self.store.root / "staging" / run_id
+        staging.mkdir(parents=True, exist_ok=False)
+        stdout_path = staging / "stdout.bin"
+        stderr_path = staging / "stderr.bin"
+        started_at = _now()
+        started = time.monotonic()
+        status = "ERROR"
+        exit_code = None
+        timed_out = False
+        error = None
+        try:
+            with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
+                try:
+                    process = subprocess.Popen(
+                        argv, cwd=str(self.project_dir), shell=False,
+                        stdout=out, stderr=err, start_new_session=True,
+                    )
+                    try:
+                        exit_code = process.wait(timeout=timeout)
+                        status = "PASS" if exit_code == 0 else "FAIL"
+                    except subprocess.TimeoutExpired:
+                        timed_out = True
+                        status = "TIMEOUT"
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        exit_code = process.wait()
+                except (OSError, ValueError) as exc:
+                    error = str(exc)
+                    err.write(str(exc).encode("utf-8", "replace"))
+        finally:
+            duration = time.monotonic() - started
+        stdout = stdout_path.read_bytes() if stdout_path.exists() else b""
+        stderr = stderr_path.read_bytes() if stderr_path.exists() else b""
+        execution = {
+            "run_id": run_id, "test_case_id": test_case_id,
+            "test_case_revision": case["revision"],
+            "test_case_definition_sha256": case["definition_sha256"],
+            "argv": list(argv), "shell": False, "cwd": str(self.project_dir),
+            "start_new_session": True, "started_at": started_at, "completed_at": _now(),
+            "duration_s": duration, "timeout_s": timeout, "timed_out": timed_out,
+            "exit_code": exit_code, "status": status, "error": error,
+            "stdout": {"sha256": _sha(stdout), "size": len(stdout)},
+            "stderr": {"sha256": _sha(stderr), "size": len(stderr)},
+            "interpretation": "PASS only when the real process exit code is zero; NOT_RUN/SKIPPED are not PASS",
+        }
+        execution_raw = _json_bytes(execution)
+        artifact_bytes = {
+            f"objects/{run_id}/artifacts/stdout.bin": stdout,
+            f"objects/{run_id}/artifacts/stderr.bin": stderr,
+            f"objects/{run_id}/artifacts/execution.json": execution_raw,
+        }
+        artifacts = {
+            name: {"path": rel, "sha256": _sha(raw), "size": len(raw)}
+            for name, rel, raw in (
+                ("stdout", f"objects/{run_id}/artifacts/stdout.bin", stdout),
+                ("stderr", f"objects/{run_id}/artifacts/stderr.bin", stderr),
+                ("execution", f"objects/{run_id}/artifacts/execution.json", execution_raw),
+            )
+        }
+        data = {
+            "title": f"Execution of {case.get('title') or test_case_id}",
+            "content": "",
+            "metadata": {"executor": "subprocess", "shell": False},
+            "test_case_id": test_case_id, "test_case_revision": case["revision"],
+            "test_case_sha256": case["sha256"],
+            "test_case_content_sha256": case["content_sha256"],
+            "test_case_title_sha256": _sha(str(case.get("title") or "").encode()),
+            "test_case_metadata_sha256": _sha(_canonical(case.get("metadata") or {})),
+            "test_case_definition_sha256": case["definition_sha256"],
+            "argv": list(argv), "exit_code": exit_code, "execution_status": status,
+            "duration_s": duration, "timeout_s": timeout, "artifacts": artifacts,
+        }
+
+        def validate_run(candidate):
+            latest = self.store._load_current_unlocked(test_case_id)
+            if expected_revision is not None and latest["revision"] != expected_revision:
+                raise RevisionConflict("TestCase changed while the process was running")
+            if latest["definition_sha256"] != case["definition_sha256"]:
+                raise RevisionConflict("TestCase definition changed while the process was running")
+            for stream, meta in candidate["artifacts"].items():
+                raw = artifact_bytes[meta["path"]]
+                if _sha(raw) != meta["sha256"] or len(raw) != meta["size"]:
+                    raise IntegrityError(f"Raw {stream} changed before commit")
+
+        try:
+            run = self.store.create(
+                "TestRun", data, actor=actor or "", object_id=run_id, status=status,
+                artifact_bytes=artifact_bytes, event_type="test-executed",
+                details={"status": status, "exit_code": exit_code}, validator=validate_run,
+            )
+        finally:
+            for path in (stdout_path, stderr_path):
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+            try:
+                staging.rmdir()
+                staging.parent.rmdir()
+            except OSError:
+                pass
+        # REQ-WP-056：真实执行后自动建立 TestCase ↔ TestRun 双向版本化链接，
+        # 避免执行证据与用例脱钩而需要人工补链。
+        self._link_run_to_case(test_case_id, run["id"], actor)
+        return self.store.get(run["id"])
+
+    def _link_run_to_case(self, case_id: str, run_id: str, actor: Any = None) -> None:
+        case = self.store.get(case_id)
+        if any(link.get("target_id") == run_id for link in case.get("links", []) or []):
+            return
+        self.link(case_id, run_id, case["revision"], actor=actor)
+
+    def read_raw(self, run_id: str, stream: str) -> bytes:
+        return self.store.read_raw(run_id, stream)
+
+    def freeze_baseline(self, title: str, member_ids: list[str], actor: dict,
+                        expected_revisions: dict[str, int] | None = None) -> dict:
+        if str((actor or {}).get("role") or "") not in BASELINE_ROLES or not _actor_id(actor):
+            raise PermissionError("Baseline freeze requires admin or quality_manager")
+        if not str(title or "").strip() or not isinstance(member_ids, list) or not member_ids:
+            raise ValidationError("Baseline title and non-empty member_ids are required")
+        if len(set(member_ids)) != len(member_ids):
+            raise ValidationError("Duplicate baseline member")
+        expected_revisions = expected_revisions or {}
+        with self.store.locked(recover=True):
+            self.store._verify_integrity_unlocked()
+            members = []
+            currents = []
+            for object_id in member_ids:
+                item = self.store._load_current_unlocked(object_id)
+                if object_id in expected_revisions and item["revision"] != int(expected_revisions[object_id]):
+                    raise RevisionConflict(f"Baseline member revision conflict: {object_id}")
+                if item.get("status") != "APPROVED":
+                    raise InvalidTransition(f"Baseline member must be currently APPROVED: {object_id}")
+                approval = next((r for r in reversed(item.get("reviews", []) or [])
+                                 if r.get("decision") == "APPROVED" and r.get("revision") == item["revision"]
+                                 and r.get("record_sha256") == item["record_sha256"]), None)
+                if approval is None:
+                    raise IntegrityError(f"Approval does not bind current member revision: {object_id}")
+                members.append({
+                    "object_id": object_id, "object_type": item["object_type"],
+                    "revision": item["revision"], "sha256": item["sha256"],
+                    "content_sha256": item["content_sha256"], "title": item.get("title"),
+                })
+                currents.append(item)
+            baseline_id = f"BL-{uuid.uuid4().hex[:16]}"
+            record = self.store._new_object("Baseline", {
+                "title": title.strip(), "content": "Frozen exact approved member revisions",
+                "metadata": {"frozen_by": _actor_id(actor)}, "members": members,
+            }, actor, baseline_id, "BASELINED")
+            current = {
+                "id": baseline_id, "object_type": "Baseline", "revision": 1,
+                "sha256": record["record_sha256"], "status": "BASELINED",
+                "machine_check": None, "reviews": [], "test_run_ids": [],
+                "updated_at": record["updated_at"], "updated_by": record["updated_by"],
+            }
+            entries = [{"record": record, "current": current, "event_type": "baseline-frozen"}]
+            for item in currents:
+                old_record = self.store._load_record_unlocked(item["id"], item["revision"])
+                pointer = {k: copy.deepcopy(item.get(k)) for k in ("machine_check", "reviews", "test_run_ids")}
+                pointer.update({
+                    "id": item["id"], "object_type": item["object_type"],
+                    "revision": item["revision"], "sha256": item["sha256"],
+                    "status": "BASELINED", "updated_at": _now(), "updated_by": _actor_id(actor),
+                })
+                entries.append({"record": old_record, "current": pointer,
+                                "event_type": "baselined", "details": {"baseline_id": baseline_id}})
+            results = self.store._run_transaction(entries, actor, validator=None)
+            return results[0]
+
+    def diff_baselines(self, from_id: str, to_id: str) -> dict:
+        first = self.store.get(from_id)
+        second = self.store.get(to_id)
+        if first["object_type"] != "Baseline" or second["object_type"] != "Baseline":
+            raise ValidationError("Both ids must be baselines")
+        left = {m["object_id"]: m for m in first.get("members", [])}
+        right = {m["object_id"]: m for m in second.get("members", [])}
+        changed = [{"object_id": oid, "from": left[oid], "to": right[oid]}
+                   for oid in sorted(left.keys() & right.keys())
+                   if left[oid]["revision"] != right[oid]["revision"] or left[oid]["sha256"] != right[oid]["sha256"]]
+        return {
+            "from": from_id, "to": to_id,
+            "added": [right[oid] for oid in sorted(right.keys() - left.keys())],
+            "removed": [left[oid] for oid in sorted(left.keys() - right.keys())],
+            "changed": changed,
+        }
+
+    def create_defect(self, data: dict, actor: dict) -> dict:
+        from yuleosh.desktop import issues
+        issue_body = dict(data)
+        issue_body["reported_by"] = _actor_id(actor)
+        issue = issues.create_issue(self.project_id, issue_body)
+        source_id = str(data.get("source_id") or "")
+        metadata = {"issue_id": issue["id"]}
+        if source_id:
+            metadata["source_id"] = source_id
+        payload = {
+            "title": data.get("title"), "content": data.get("description", ""),
+            "metadata": metadata, "issue_status": issue["status"],
+        }
+        defect = self.store.create(
+            "Defect", payload, actor=actor, status="open", event_type="defect-opened",
+        )
+        # REQ-WP-113：缺陷与来源对象建立版本化追溯链接。
+        if source_id:
+            source = self.store.get(source_id)
+            self.link(source_id, defect["id"], source["revision"], actor=actor)
+        return self.store.get(defect["id"])
+
+    def transition_defect(self, defect_id: str, data: dict, actor: dict) -> dict:
+        from yuleosh.desktop import issues
+        defect = self.store.get(defect_id)
+        if defect["object_type"] != "Defect":
+            raise NotFoundError("Defect not found")
+        issue_id = defect["metadata"]["issue_id"]
+        body = dict(data)
+        if str(body.get("status") or "").lower() == "verified":
+            body["actor_id"] = _actor_id(actor)
+            body["signer_role"] = str(actor.get("role") or "")
+            body["verified_by"] = _actor_id(actor)
+        else:
+            body.pop("actor_id", None)
+            body.pop("signer_role", None)
+        issue = issues.transition(self.project_id, issue_id, body)
+        return self.store.transition(
+            defect_id, defect["revision"], {"status": issue["status"], "issue": issue},
+            actor=actor, event_type="defect-transition", details={"status": issue["status"]},
+        )
+
+    def exception_queue(self) -> dict:
+        items = []
+        counts = {category: 0 for category in QUEUE_CATEGORIES}
+
+        def add(category, object_id=None, message=""):
+            counts[category] += 1
+            items.append({"category": category, "object_id": object_id, "message": message})
+
+        try:
+            self.store.verify_integrity()
+            objects = self.store.list()
+        except IntegrityError as exc:
+            add("EVIDENCE_INTEGRITY", message=str(exc))
+            return {"items": items, "queue": items, "counts": counts, "total": len(items)}
+        for item in objects:
+            status = item.get("status")
+            if status == "STALE":
+                add("STALE", item["id"], "Linked evidence changed")
+            if item["object_type"] == "TestRun" and status != "PASS":
+                add("TEST_FAILED", item["id"], f"Real execution result: {status}")
+            check = item.get("machine_check") or {}
+            # REQ-WP-073：不信任持久化的绿色标记，按当前定义重算。
+            recomputed = machine_findings(item) if item["object_type"] in AI_DOCUMENT_TYPES else []
+            if recomputed or not check.get("ok") or check.get("findings") \
+                    or check.get("definition_sha256") != item["definition_sha256"]:
+                if item["object_type"] in AI_DOCUMENT_TYPES:
+                    add("CHECK_FAILED", item["id"], "Machine check does not cover the current definition")
+            if status == "REJECTED":
+                add("REJECTED", item["id"], "Human review rejected this revision")
+            if status == "READY_FOR_REVIEW":
+                add("REVIEW_PENDING", item["id"], "Awaiting attributable human review")
+            if item["object_type"] in ("Requirement", "DesignItem", "CodeChange", "TestCase") and not item.get("links"):
+                add("MISSING_TRACE", item["id"], "No versioned trace links")
+            for link in item.get("links", []) or []:
+                findings = self._validate_link(item, link, unlocked=False)
+                if findings:
+                    add("TRACE_DRIFT", item["id"], findings[0]["message"])
+        return {"items": items, "queue": items, "counts": counts, "total": len(items)}
+
+    def aspice_mapping(self) -> dict:
+        objects = self.store.list()
+        mapping = {
+            "SWE.1": ("Requirement",), "SWE.2": ("DesignItem",),
+            "SWE.3": ("DesignItem", "CodeChange"), "SWE.4": ("CodeChange", "TestCase"),
+            "SWE.5": ("TestCase", "TestRun"), "SWE.6": ("Requirement", "TestCase", "TestRun"),
+            "SUP.8": ("Baseline",), "SUP.9": ("Defect",), "SUP.10": ("Review", "Defect"),
+        }
+        processes = {}
+        for process, kinds in mapping.items():
+            evidence = [{"object_id": item["id"], "object_type": item["object_type"],
+                         "revision": item["revision"], "sha256": item["sha256"]}
+                        for item in objects if item["object_type"] in kinds]
+            processes[process] = {
+                "evidence": evidence, "evidence_types": list(kinds),
+                "certification": False, "compliant": None,
+            }
+        return {
+            "processes": processes, "certification": False, "compliant": None,
+            "statement": "仅为 ASPICE SWE.1-.6 / SUP.8-.10 证据映射；不构成认证或自动合规结论，必须由具备资质的人工判断。",
+        }

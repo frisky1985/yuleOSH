@@ -6,6 +6,7 @@ import { AccountInfoDialog } from "@/components/account/account-info-dialog";
 import { UserSettingsDialog } from "@/components/account/user-settings-dialog";
 import { DesktopLLMSettingsDialog } from "@/components/account/desktop-llm-settings-dialog";
 import { LogoutConfirmDialog } from "@/components/account/logout-confirm-dialog";
+import { EvidenceWorkbenchDialog } from "@/components/desktop/evidence-workbench-dialog";
 import { PipelineRunDialog } from "@/components/desktop/pipeline-run-dialog";
 import { ProjectWizardDialog } from "@/components/desktop/project-wizard-dialog";
 import type { ProjectLite, TemplateApplyResult } from "@/components/desktop/project-wizard-dialog";
@@ -42,6 +43,8 @@ export function DesktopDialogs({
   showNewProject,
   setShowNewProject,
   onProjectCreated,
+  showEvidenceWorkbench,
+  setShowEvidenceWorkbench,
   showTraceability,
   setShowTraceability,
   showBaselines,
@@ -98,6 +101,8 @@ export function DesktopDialogs({
   showNewProject: boolean;
   setShowNewProject: Dispatch<SetStateAction<boolean>>;
   onProjectCreated: (project: ProjectLite, template: TemplateApplyResult | null) => void;
+  showEvidenceWorkbench: boolean;
+  setShowEvidenceWorkbench: Dispatch<SetStateAction<boolean>>;
   showTraceability: boolean;
   setShowTraceability: Dispatch<SetStateAction<boolean>>;
   showBaselines: boolean;
@@ -158,6 +163,13 @@ export function DesktopDialogs({
         open={showNewProject}
         onOpenChange={setShowNewProject}
         onCreated={onProjectCreated}
+      />
+
+      {/* ── 异常优先的证据治理工作台 ─────────────────────────────────── */}
+      <EvidenceWorkbenchDialog
+        open={showEvidenceWorkbench}
+        onOpenChange={setShowEvidenceWorkbench}
+        projectId={projectId}
       />
 
       {/* ── ASPICE traceability matrix + audit chain ───────────────────── */}

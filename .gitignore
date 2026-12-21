@@ -260,3 +260,6 @@ screenshots/coverage-report/
 
 # HTML 分享包（测试每次重新打包，2.9MB 二进制，切换分支时频繁冲突）。
 .trae-html-share-packages/
+
+# 测试将 mock 当作项目路径时产生的畸形目录（防再次误提交）
+<MagicMock*/

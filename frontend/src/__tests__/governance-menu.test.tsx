@@ -12,7 +12,7 @@ function renderMenu(disabled = false) {
 }
 
 describe("GovernanceMenu", () => {
-  it("默认折叠，点击后按关注点分组展示 9 个入口", () => {
+  it("默认折叠，点击后按关注点分组展示 10 个入口", () => {
     renderMenu();
     expect(screen.queryByTestId("gov-menu")).toBeNull();
 
@@ -23,7 +23,8 @@ describe("GovernanceMenu", () => {
     expect(screen.getByText("质量与合规")).toBeInTheDocument();
     expect(screen.getByText("问题与审计")).toBeInTheDocument();
     expect(screen.getByText("项目管理")).toBeInTheDocument();
-    expect(screen.getAllByRole("menuitem")).toHaveLength(9);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(10);
+    expect(screen.getByTestId("gov-item-evidence-workbench")).toBeInTheDocument();
   });
 
   it("选择入口后回调对应 key 并收起菜单", () => {

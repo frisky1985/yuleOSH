@@ -50,6 +50,7 @@ from yuleosh.api.desktop_domains.risks import _dispatch_risks
 from yuleosh.api.desktop_domains.signoffs import _dispatch_signoffs
 from yuleosh.api.desktop_domains.templates import _dispatch_templates
 from yuleosh.api.desktop_domains.traceability import _dispatch_traceability
+from yuleosh.api.desktop_domains.workproducts import _dispatch_workproducts
 from yuleosh.api.desktop_domains.projects import (
     _collect_real_artifacts,
     _dispatch_projects,
