@@ -175,6 +175,44 @@ interface AuditVerificationState {
 
 type WorkbenchTab = "editor" | "trace" | "tests" | "baselines" | "defects" | "aspice" | "audit";
 
+interface ProjectionRole {
+  id: string;
+  role: string;
+  roleLabel: string;
+  name: string;
+  path: string;
+  description: string;
+}
+
+interface ProjectionArtifact {
+  path: string;
+  stale: boolean;
+  reasons: string[];
+}
+
+interface ProjectionState {
+  stale: boolean;
+  statement: string;
+  roles: ProjectionRole[];
+  artifacts: ProjectionArtifact[];
+}
+
+function projectionFrom(payload: unknown): ProjectionState {
+  const root = recordOf(recordOf(payload).projection ?? payload);
+  return {
+    stale: root.stale === true,
+    statement: textOf(root.statement),
+    roles: (Array.isArray(root.roles) ? root.roles : []).map(recordOf).map((item) => ({
+      id: textOf(item.id), role: textOf(item.role), roleLabel: textOf(item.role_label),
+      name: textOf(item.name), path: textOf(item.path), description: textOf(item.description),
+    })),
+    artifacts: (Array.isArray(root.artifacts) ? root.artifacts : []).map(recordOf).map((item) => ({
+      path: textOf(item.path), stale: item.stale === true,
+      reasons: (Array.isArray(item.reasons) ? item.reasons : []).map(String),
+    })),
+  };
+}
+
 const KINDS = ["Requirement", "DesignItem", "Architecture", "Component", "CodeChange", "TestCase", "Review"];
 // REQ-WP-151：AI 只起草四类材料。评审结论属于人类职责，因此 AI 类型不含 Review。
 const AI_KINDS = ["Requirement", "DesignItem", "CodeChange", "TestCase"];
@@ -576,6 +614,7 @@ export function EvidenceWorkbenchDialog({
   const [auditPack, setAuditPack] = useState<AuditPackState | null>(null);
   const [auditPath, setAuditPath] = useState("");
   const [auditVerification, setAuditVerification] = useState<AuditVerificationState | null>(null);
+  const [projection, setProjection] = useState<ProjectionState | null>(null);
 
   const actionError = useCallback((cause: unknown, fallback: string) => {
     const message = cause instanceof Error && cause.message ? cause.message : fallback;
@@ -1043,11 +1082,21 @@ export function EvidenceWorkbenchDialog({
     }
   }, [actionError, base]);
 
+  const loadProjections = useCallback(async () => {
+    if (!base) return;
+    try {
+      setProjection(projectionFrom(await apiFetch<unknown>(`${base}/projections`)));
+    } catch (cause) {
+      actionError(cause, "加载真相源与投影状态失败");
+    }
+  }, [actionError, base]);
+
   const selectTab = (next: WorkbenchTab) => {
     setTab(next);
     setError("");
     if (next === "trace") void loadTrace();
     if (next === "baselines" || next === "audit") void loadBaselines();
+    if (next === "audit") void loadProjections();
     if (next === "aspice") void loadAspice();
     if (next === "defects") {
       if (!defectSource) setDefectSource(selectedId ?? "");
@@ -1206,6 +1255,20 @@ export function EvidenceWorkbenchDialog({
       });
     } catch (cause) {
       actionError(cause, "审核包复算失败");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const refreshProjections = async () => {
+    if (!base || working) return;
+    setWorking(true);
+    setError("");
+    try {
+      setProjection(projectionFrom(await apiFetch<unknown>(`${base}/projections`, { method: "POST" })));
+      setNotice("只读投影已从对象存储重建；投影内容不会反向修改权威记录。");
+    } catch (cause) {
+      actionError(cause, "重建只读投影失败");
     } finally {
       setWorking(false);
     }
@@ -1600,7 +1663,7 @@ export function EvidenceWorkbenchDialog({
                   <div className="space-y-3" data-testid="aspice-view">
                     <section className="rounded-md border border-[#f59e0b]/30 bg-[#f59e0b]/5 p-3">
                       <div className="flex flex-wrap items-center gap-2"><ShieldAlert className="h-4 w-4 text-[#fbbf24]" /><span className="text-xs font-semibold text-[#e2e8f0]">ASPICE 证据覆盖，不是认证证书</span><span data-testid="aspice-certification" className="rounded-full border border-[#64748b]/40 px-2 py-0.5 font-mono text-[10px] text-[#94a3b8]">certification: false</span><Button size="sm" variant="ghost" onClick={() => void loadAspice()} disabled={aspiceLoading} className="ml-auto h-6 text-[#94a3b8]"><RefreshCw className={`h-3 w-3 ${aspiceLoading ? "animate-spin" : ""}`} />刷新覆盖</Button></div>
-                      <p className="mt-1 text-[10px] text-[#64748b]">覆盖 SWE.1–SWE.6、SUP.8–SUP.10 与 MAN.3；点击过程域可下钻到 BP 与具体证据，无证据的 BP 显示「无证据」而不是折叠为通过。</p>
+                      <p className="mt-1 text-[10px] text-[#64748b]">覆盖 SWE.1–SWE.6、SUP.8–SUP.10 与 MAN.3；点击过程域可下钻到 BP 与具体证据，无证据的 BP 显示「无证据」而不是折叠为通过。覆盖率仅用于示范链路，不表示 176 个 BP 已全覆盖。</p>
                     </section>
                     {aspiceLoading && !aspice ? <div className="flex items-center gap-2 py-8 text-xs text-[#64748b]"><Loader2 className="h-4 w-4 animate-spin" />加载 ASPICE 覆盖与 gaps…</div> : aspice && <>
                       <div className="overflow-x-auto rounded-md border border-[#1e293b]"><table className="w-full text-left text-[11px]"><thead className="bg-[#0b1020] text-[#64748b]"><tr><th className="px-3 py-2 font-medium">过程域</th><th className="px-3 py-2 font-medium">状态</th><th className="px-3 py-2 font-medium">证据数</th><th className="px-3 py-2 font-medium">覆盖率</th><th className="px-3 py-2 font-medium">缺口</th></tr></thead><tbody>{aspice.rows.map((row) => (
@@ -1639,6 +1702,27 @@ export function EvidenceWorkbenchDialog({
 
                 {tab === "audit" && (
                   <div className="space-y-3" data-testid="audit-pack-view">
+                    <section className="rounded-md border border-[#1e293b] p-3" data-testid="projection-view">
+                      <div className="flex items-center justify-between gap-2">
+                        <PanelTitle icon={<ShieldCheck className="h-3.5 w-3.5" />}>真相源与只读投影</PanelTitle>
+                        <Button size="sm" variant="outline" onClick={() => void refreshProjections()} disabled={working} data-testid="projection-refresh" className="border-[#1e293b] text-[#94a3b8]"><RefreshCw className="h-3.5 w-3.5" />从真相源重建</Button>
+                      </div>
+                      <p className="mt-1 text-[10px] text-[#64748b]">角色明确区分：权威 / 投影 / 校验器 / 采集器。投影不一致只标记过期，不回写对象存储。</p>
+                      {projection && (
+                        <div className="mt-2 space-y-1" data-testid="projection-status">
+                          <div className={`text-[11px] ${projection.stale ? "text-[#fbbf24]" : "text-[#34d399]"}`}>{projection.stale ? "存在过期或不一致的投影" : "投影与当前对象存储一致"}</div>
+                          {projection.roles.map((item) => (
+                            <div key={item.id} data-testid={`projection-role-${item.id}`} className="grid grid-cols-[52px_1fr] gap-2 rounded border border-[#1e293b] px-2 py-1 text-[10px]">
+                              <span className={item.role === "authority" ? "text-[#93c5fd]" : "text-[#fbbf24]"}>{item.roleLabel}</span>
+                              <span className="text-[#94a3b8]"><span className="text-[#e2e8f0]">{item.name}</span> · {item.path}<br />{item.description}</span>
+                            </div>
+                          ))}
+                          {projection.artifacts.map((item) => (
+                            <div key={item.path} data-testid={`projection-artifact-${item.path}`} className="flex justify-between gap-2 px-2 text-[10px]"><span className="break-all font-mono text-[#64748b]">{item.path}</span><span className={item.stale ? "text-[#fbbf24]" : "text-[#34d399]"}>{item.stale ? `过期：${item.reasons.join("、")}` : "一致"}</span></div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
                     <section className="rounded-md border border-[#1e293b] p-3">
                       <PanelTitle icon={<ShieldCheck className="h-3.5 w-3.5" />}>生成审核包</PanelTitle>
                       <div className="flex flex-wrap items-center gap-2"><select aria-label="审核包基线" value={auditBaselineId} onChange={(event) => setAuditBaselineId(event.target.value)} className={SELECT_CLASS}><option value="">当前全部证据（不绑定基线）</option>{baselines.map((item) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}</select><Button size="sm" onClick={() => void generateAuditPack()} disabled={working} data-testid="audit-pack-generate" className="bg-[#1677ff] text-white"><FileText className="h-3.5 w-3.5" />生成审核包</Button></div>

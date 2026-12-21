@@ -360,6 +360,16 @@ class WorkProductService:
     def list(self, object_type: str | None = None) -> list[dict]:
         return self.store.list(object_type)
 
+    def projection_status(self) -> dict:
+        """REQ-WP-067~069：对象存储为准；投影过期只上报，不回写。"""
+        from yuleosh.evidence.workproduct_projections import projection_status
+        return projection_status(self.store.list(), self.project_dir)
+
+    def refresh_projections(self) -> dict:
+        """REQ-WP-068/077：显式由真相源重建只读 Markdown/Excel/KG 投影。"""
+        from yuleosh.evidence.workproduct_projections import refresh_projections
+        return refresh_projections(self.store.list(), self.project_dir)
+
     def events(self, object_id: str) -> list[dict]:
         self.store.get(object_id)
         return self.store.events(object_id)
@@ -1015,6 +1025,8 @@ class WorkProductService:
             "commit_sha": commit_sha, "tool_versions": versions, "env": env_snapshot,
             "provenance_incomplete": provenance_incomplete, "execution_mode": execution_mode,
             "tool_status": tool_status,
+            # 执行证据继承用例的过程域/BP 映射，使 SWE.4 可跳到本次真实执行原件。
+            "process_area": case.get("process_area"), "bp": case.get("bp"),
             # REQ-WP-098：派生指标随附来源报告与工具版本；明细见 execution.json 原件。
             "external_reports": [
                 {k: v for k, v in entry.items() if k != "findings"}
@@ -1133,6 +1145,7 @@ class WorkProductService:
             record = self.store._new_object("Baseline", {
                 "title": title.strip(), "content": "Frozen exact approved member revisions",
                 "metadata": {"frozen_by": _actor_id(actor)}, "members": members,
+                "process_area": "SUP.8", "bp": "SUP.8.BP3",
             }, actor, baseline_id, "BASELINED")
             current = {
                 "id": baseline_id, "object_type": "Baseline", "revision": 1,
@@ -1183,6 +1196,8 @@ class WorkProductService:
         payload = {
             "title": data.get("title"), "content": data.get("description", ""),
             "metadata": metadata, "issue_status": issue["status"],
+            "process_area": data.get("process_area") or "SUP.9",
+            "bp": data.get("bp") or "SUP.9.BP1",
         }
         defect = self.store.create(
             "Defect", payload, actor=actor, status="open", event_type="defect-opened",

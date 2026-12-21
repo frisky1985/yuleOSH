@@ -388,3 +388,27 @@ def test_audit_pack_has_human_index_and_unreferenced_evidence(tmp_path):
         assert rel in manifest["entries"]
         extra = json.loads(zf.read("unreferenced-evidence.json"))
         assert extra["entries"] == [rel]
+
+
+def test_projection_api_exposes_roles_and_requires_edit_permission_for_refresh(monkeypatch, tmp_path):
+    """REQ-WP-076/077：API 标明资产角色；刷新是写操作，但只写投影。"""
+    pid = _project(monkeypatch, tmp_path)
+    payload, status = _call(pid, "POST", "", {
+        "object_type": "Requirement", "title": "R", "content": long_doc(),
+    }, user=actor())
+    assert status == 201
+    obj = payload["workproduct"]
+
+    payload, status = _call(pid, "GET", "projections", user=actor("auditor", "auditor-1"))
+    assert status == 200 and payload["stale"] is True
+    assert {item["role"] for item in payload["roles"]} == {"authority", "projection", "checker", "collector"}
+
+    _, status = _call(pid, "POST", "projections", {}, user=actor("viewer", "viewer-1"))
+    assert status == 403
+    payload, status = _call(pid, "POST", "projections", {}, user=actor())
+    assert status == 200 and payload["stale"] is False and payload["write_back"] is False
+
+    _, status = _call(pid, "PATCH", obj["id"], {"expected_revision": 1, "title": "R2"}, user=actor())
+    assert status == 200
+    payload, status = _call(pid, "GET", "projections", user=actor("auditor", "auditor-1"))
+    assert status == 200 and payload["source_changed"] is True

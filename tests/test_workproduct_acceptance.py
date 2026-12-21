@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from yuleosh.evidence.audit_pack import create_audit_pack
+from yuleosh.evidence.audit_pack import create_audit_pack, verify_audit_pack
 from yuleosh.evidence.workproduct_ai import AIGenerationError, WorkProductAI
 from yuleosh.evidence.workproduct_service import TraceError, ValidationError, WorkProductService
 from yuleosh.evidence.workproduct_store import IntegrityError
@@ -874,3 +874,170 @@ def test_extended_types_enter_bp_view_and_unmapped_queue(tmp_path):
                     if item["category"] == "BP_UNMAPPED"}
     assert unmapped["id"] in unmapped_ids
     assert architecture["id"] not in unmapped_ids
+
+
+def test_projection_staleness_never_writes_back_to_authority(tmp_path):
+    """AC-25：对象变化令投影过期；仍以对象存储为准，不能反向修正。"""
+    from yuleosh.evidence.workproduct_projections import MARKDOWN_PATH
+
+    service = WorkProductService(tmp_path)
+    requirement = service.create("Requirement", {
+        "title": "原始需求", "content": document(), "process_area": "SWE.1", "bp": "SWE.1.BP1",
+    }, actor=actor("developer"))
+    generated = service.refresh_projections()
+    assert generated["stale"] is False
+    assert generated["write_back"] is False
+    assert {item["role_label"] for item in generated["roles"]} == {
+        "权威", "投影", "校验器", "采集器",
+    }
+
+    updated = service.update(requirement["id"], {"title": "对象存储中的新标题"}, 1,
+                             actor=actor("developer"))
+    status = service.projection_status()
+    assert status["source_changed"] is True
+    assert all(item["stale"] for item in status["artifacts"])
+    assert service.get(requirement["id"])["title"] == "对象存储中的新标题"
+    # 旧投影仍保留旧内容，状态检查不会偷偷重建或回写任何一侧。
+    assert "原始需求" in (tmp_path / MARKDOWN_PATH).read_text(encoding="utf-8")
+    assert updated["revision"] == 2
+
+
+def test_markdown_excel_and_kg_tampering_is_detected_without_store_mutation(tmp_path):
+    """AC-25：三类投影被直接改动时均标过期，权威记录保持逐字节不变。"""
+    from yuleosh.evidence.workproduct_projections import EXCEL_PATH, GRAPH_PATH, MARKDOWN_PATH
+
+    service = WorkProductService(tmp_path)
+    requirement = service.create("Requirement", {"title": "R", "content": document()},
+                                 actor=actor("developer"))
+    service.refresh_projections()
+    authoritative = (service.store.objects_dir / requirement["id"] / "current.json").read_bytes()
+
+    for relative in (MARKDOWN_PATH, EXCEL_PATH, GRAPH_PATH):
+        service.refresh_projections()
+        path = tmp_path / relative
+        path.write_bytes(path.read_bytes() + b"projection-tamper")
+        status = service.projection_status()
+        artifact = next(item for item in status["artifacts"] if item["path"] == relative.as_posix())
+        assert artifact["stale"] is True
+        assert "PROJECTION_CONTENT_CHANGED" in artifact["reasons"]
+        assert status["write_back"] is False
+        assert (service.store.objects_dir / requirement["id"] / "current.json").read_bytes() == authoritative
+
+
+def test_one_real_requirement_end_to_end_slice_with_raw_evidence(tmp_path, monkeypatch):
+    """AC-32：一条真实需求贯通 SWE.1→2→3→4，并覆盖 SUP.8/9/10。"""
+    monkeypatch.setenv("YULEOSH_DESKTOP_HOME", str(tmp_path))
+    project = tmp_path / "p"
+    project.mkdir()
+    (project / "project.json").write_text(json.dumps({"id": "p", "name": "P"}), encoding="utf-8")
+    service = WorkProductService(project, project_id="p")
+    developer = actor("developer", "slice-author")
+
+    requirement = service.create("Requirement", {
+        "title": "合法通信报文必须在五十毫秒内确认",
+        "content": document(), "process_area": "SWE.1", "bp": "SWE.1.BP1",
+    }, actor=developer)
+    architecture = service.create("Architecture", {
+        "title": "通信状态机与报文解析器架构", "content": document("Architecture"),
+        "process_area": "SWE.2", "bp": "SWE.2.BP1",
+    }, actor=developer)
+    component = service.create("Component", {
+        "title": "报文确认组件详细设计", "content": document("Component"),
+        "process_area": "SWE.3", "bp": "SWE.3.BP1",
+    }, actor=developer)
+    change = service.create("CodeChange", {
+        "title": "实现报文确认与非法报文拒绝", "content": document("CodeChange"),
+        "process_area": "SUP.10", "bp": "SUP.10.BP1",
+    }, actor=developer)
+    case = service.create("TestCase", {
+        "title": "报文确认软件集成测试", "content": document("TestCase"),
+        "process_area": "SWE.4", "bp": "SWE.4.BP3",
+    }, actor=developer)
+
+    def connect(left: dict, right: dict) -> None:
+        source = service.get(left["id"])
+        target = service.get(right["id"])
+        service.link(source["id"], target["id"], source["revision"], actor=developer,
+                     target_expected_revision=target["revision"])
+
+    for left, right in (
+        (requirement, architecture), (architecture, component),
+        (component, change), (change, case),
+    ):
+        connect(left, right)
+
+    current_case = service.get(case["id"])
+    run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('ACK within 50ms')"],
+        actor=developer, expected_revision=current_case["revision"],
+        commit_sha="0123456789abcdef0123456789abcdef01234567",
+        tool_versions={"python": sys.version.split()[0]},
+    )
+    assert run["execution_status"] == "PASS"
+    assert run["process_area"] == "SWE.4" and run["bp"] == "SWE.4.BP3"
+
+    def approve_current(object_id: str) -> None:
+        current = service.get(object_id)
+        service.machine_check(object_id, current["revision"], actor=developer)
+        service.submit(object_id, current["revision"], actor=developer)
+        service.review(object_id, current["revision"], "APPROVED", "人工核对定义、接口与证据",
+                       actor=actor("reviewer", "slice-reviewer"))
+
+    defect = service.create_defect({
+        "title": "非法报文场景需补充压力验证", "description": "评审发现的后续验证缺口",
+        "source_id": run["id"],
+    }, actor=developer)
+
+    for item in (requirement, architecture, component, change, case):
+        approve_current(item["id"])
+
+    baseline_members = [requirement, architecture, component, change, case]
+    statuses = {item["id"]: service.get(item["id"])["status"] for item in baseline_members}
+    assert set(statuses.values()) == {"APPROVED"}, statuses
+    baseline = service.freeze_baseline(
+        "通信确认链路基线",
+        [item["id"] for item in baseline_members],
+        actor=actor("quality_manager", "slice-quality"),
+    )
+
+    for left, right in (
+        (requirement, architecture), (architecture, component),
+        (component, change), (change, case),
+    ):
+        trace = service.trace(left["id"])
+        linked = next(item for item in trace["links"] if item.get("target_id") == right["id"])
+        assert linked["valid"] is True
+
+    expected = (
+        ("SWE.1", "SWE.1.BP1", requirement["id"]),
+        ("SWE.2", "SWE.2.BP1", architecture["id"]),
+        ("SWE.3", "SWE.3.BP1", component["id"]),
+        ("SWE.4", "SWE.4.BP3", case["id"]),
+        ("SWE.4", "SWE.4.BP3", run["id"]),
+        ("SUP.8", "SUP.8.BP3", baseline["id"]),
+        ("SUP.9", "SUP.9.BP1", defect["id"]),
+        ("SUP.10", "SUP.10.BP1", change["id"]),
+    )
+    view = service.aspice_mapping()
+    for area_id, bp_id, object_id in expected:
+        process = view["processes"][area_id]
+        bp = next(item for item in process["bps"] if item["id"] == bp_id)
+        evidence = next(item for item in bp["evidence"] if item.get("object_id") == object_id)
+        current = service.get(object_id)
+        assert evidence["evidence_ref"] == {
+            "object_id": object_id, "revision": current["revision"], "sha256": current["sha256"],
+        }
+
+    run_evidence = next(
+        item for item in view["processes"]["SWE.4"]["bps"][2]["evidence"]
+        if item.get("object_id") == run["id"]
+    )
+    assert {item["name"] for item in run_evidence["artifacts"]} >= {"stdout", "stderr", "execution"}
+    for artifact in run_evidence["artifacts"]:
+        raw = service.read_raw(run["id"], artifact["name"])
+        assert hashlib.sha256(raw).hexdigest() == artifact["sha256"]
+        assert artifact["api_path"].endswith(f"/raw/{artifact['name']}")
+
+    # REQ-WP-204：同一条真实链路可导出并被独立复算，而非只存在在线视图。
+    pack = create_audit_pack(service, tmp_path / "slice-audit.zip")
+    assert verify_audit_pack(pack)["ok"] is True

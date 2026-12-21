@@ -37,6 +37,7 @@ STATEMENT = (
     "本视图只呈现「过程域—BP—证据」的映射、覆盖计数与缺口；"
     "certification=false、compliant=null，"
     "最终合规性与放行判断必须由具备资质的人员作出人工判断。"
+    "覆盖计数仅用于示范链路，不表示 ASPICE 176 个 BP 已全覆盖。"
 )
 
 NO_EVIDENCE_GAP = (
@@ -122,6 +123,18 @@ def _latest_review(item: dict) -> dict | None:
 
 def _work_product_evidence(item: dict) -> dict:
     latest = _latest_review(item)
+    artifacts = [
+        {
+            "name": name,
+            "path": meta.get("path"),
+            "sha256": meta.get("sha256"),
+            "size": meta.get("size"),
+            # 前端可据此跳原始字节；summary/解析结果不能替代原件。
+            "api_path": f"test-runs/{item['id']}/raw/{name}",
+        }
+        for name, meta in sorted((item.get("artifacts") or {}).items())
+        if isinstance(meta, dict)
+    ]
     return {
         "kind": "work_product",
         "object_id": item["id"],
@@ -129,6 +142,10 @@ def _work_product_evidence(item: dict) -> dict:
         "revision": item["revision"],
         "sha256": item.get("sha256"),
         "status": item.get("status"),
+        "evidence_ref": {
+            "object_id": item["id"], "revision": item["revision"], "sha256": item.get("sha256"),
+        },
+        "artifacts": artifacts,
         "latest_review": None if latest is None else {
             "decision": latest.get("decision"),
             "decided_at": latest.get("decided_at"),

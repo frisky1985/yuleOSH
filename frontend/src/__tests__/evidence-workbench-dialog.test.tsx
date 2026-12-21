@@ -446,4 +446,50 @@ describe("EvidenceWorkbenchDialog", () => {
       path: "/tmp/audit.zip",
     });
   });
+
+  it("审核页标明权威/投影/校验器/采集器角色，过期投影只重建不回写", async () => {
+    const staleProjection = {
+      stale: true,
+      statement: "对象存储为唯一权威来源",
+      roles: [
+        { id: "workproduct-store", role: "authority", role_label: "权威", name: "对象存储", path: ".osh/workproducts" },
+        { id: "markdown-projection", role: "projection", role_label: "投影", name: "Markdown 矩阵", path: ".osh/projections/workproduct-traceability.md" },
+        { id: "trace-checker", role: "checker", role_label: "校验器", name: "追溯校验器", path: "aspice/tools/trace_check.py" },
+        { id: "evidence-collector", role: "collector", role_label: "采集器", name: "证据采集器", path: "evidence/compliance.py" },
+      ],
+      artifacts: [{ path: ".osh/projections/workproduct-traceability.md", stale: true, reasons: ["SOURCE_CHANGED"] }],
+    };
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const method = init?.method || "GET";
+      if (path === BASE && method === "GET") return jsonResponse({ workproducts: [WP] });
+      if (path === `${BASE}/queue`) return jsonResponse({ queue: [] });
+      if (path === `${BASE}/wp-1` && method === "GET") return jsonResponse({ workproduct: WP });
+      if (path === `${BASE}/baselines` && method === "GET") return jsonResponse({ baselines: [] });
+      if (path === `${BASE}/projections` && method === "GET") return jsonResponse({ projection: staleProjection });
+      if (path === `${BASE}/projections` && method === "POST") {
+        return jsonResponse({ projection: {
+          ...staleProjection, stale: false,
+          artifacts: [{ ...staleProjection.artifacts[0], stale: false, reasons: [] }],
+        } });
+      }
+      return jsonResponse({ ok: false, error: `未 mock: ${method} ${path}` }, 500);
+    });
+    renderDialog();
+    await screen.findByTestId("workproduct-editor");
+    fireEvent.click(screen.getByTestId("tab-audit"));
+
+    const view = await screen.findByTestId("projection-view");
+    await within(view).findByTestId("projection-role-workproduct-store");
+    expect(view).toHaveTextContent("权威");
+    expect(view).toHaveTextContent("投影");
+    expect(view).toHaveTextContent("校验器");
+    expect(view).toHaveTextContent("采集器");
+    expect(view).toHaveTextContent("存在过期或不一致的投影");
+    expect(view).toHaveTextContent("SOURCE_CHANGED");
+
+    fireEvent.click(screen.getByTestId("projection-refresh"));
+    await waitFor(() => expect(callsTo("/projections", "POST")).toHaveLength(1));
+    await within(view).findByText("投影与当前对象存储一致");
+  });
 });

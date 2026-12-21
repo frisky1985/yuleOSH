@@ -131,6 +131,18 @@ def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
             return _json({"ok": False, "error": "Method not allowed"}, 405)
         return _json({"ok": True, **service.aspice_mapping()})
 
+    if head == "projections" and len(parts) == 1:
+        if method == "GET":
+            status = service.projection_status()
+            return _json({"ok": True, "projection": status, **status})
+        if method == "POST":
+            denied = _deny(user, "code", "edit")
+            if denied:
+                return denied
+            status = service.refresh_projections()
+            return _json({"ok": True, "projection": status, **status})
+        return _json({"ok": False, "error": "Method not allowed"}, 405)
+
     if head == "generate" and len(parts) == 1:
         if method != "POST":
             return _json({"ok": False, "error": "Method not allowed"}, 405)

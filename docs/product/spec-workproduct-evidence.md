@@ -573,14 +573,14 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | AI 草稿独立状态与人工接管 | 024–026 | **已实现**（`AI_DRAFT` 独立入库、不可直接送审、机器校验不改变状态、接管或编辑即转 `DRAFT` 并留痕） | AC-24 已覆盖 |
 | 决策签名（生成/离线验签/失效检测/基线门禁） | 044–047, 049 | **已实现**（复用 `desktop/signature.py`，篡改即失效，无有效签名不得入基线） | AC-23 已覆盖 |
 | 签名器不可用时的 `unsigned` 显式标注 | 048 | 未实现（当前仅表现为基线拒绝，未在界面单独标注 `unsigned`） | AC-23 部分 |
-| 真相源与投影降级 | 067–069, 076–077 | 未实现（仅本 PRD 确立决策） | AC-25 |
+| 真相源与投影降级 | 067–069, 076–077 | **已实现**（`evidence/workproduct_projections.py`：从对象存储生成 Markdown/Excel/KG 只读投影；记录源摘要与文件 SHA，源变化或投影被改动均标过期；无投影回写路径；界面明确标注权威/投影/校验器/采集器角色） | AC-25 已覆盖 |
 | BP 级映射与 MAN.3 | 130, 134–139 | **已实现**（`evidence/aspice_view.py`：过程域→BP→证据三层下钻；BP 清单来自 `compliance/profiles/*.yaml`；无证据 BP 显示「无证据」；MAN.3 复用项目计划/里程碑/风险/问题记录；审核包携带 BP 级覆盖） | AC-28、AC-29 已覆盖 |
 | 机器溯源锚点（采集与基线门禁） | 092, 093, 095, 096 | **已实现**（commit/工具版本/环境采集、`provenance_incomplete`、基线拒绝不完整证据） | AC-26 已覆盖 |
 | 外部报告原件归档与解析回指 | 094, 097, 098 | **已实现**（原件+SHA 归档、cppcheck/junit/cobertura 解析并可回指文件与行、解析失败保留原件、审核包可复算原件篡改） | AC-27 已覆盖 |
 | 重复执行历史保留 | 099 | 由不可变修订存储保证，无独立测试 | — |
 | 能力边界标注（执行性质/工具缺失/非真实清单） | 190, 191, 193, 195 | **已实现**（`execution_mode` 白名单、非 REAL 与 `TOOL_UNAVAILABLE` 禁入基线、审核包单列非真实执行项） | AC-30 已覆盖（执行层） |
 | SIL 模拟声明与覆盖率"未测量" | 192, 194 | 未实现（执行层已支持 `SIMULATED`，SIL 流水线与覆盖率视图尚未接入） | AC-30 部分 |
-| 分期交付与端到端切片 | 200–205 | 未实现 | AC-32 |
+| 分期交付与端到端切片 | 200–205 | **部分实现**（AC-32 自动验收贯通一条真实通信需求：SWE.1→SWE.2→SWE.3→SWE.4，并覆盖 SUP.8/9/10；每个对象给出精确修订/SHA 证据引用，TestRun 可读取原始字节；链路可导出并独立复算审核包。REQ-205 的未参与实现者模拟评审尚未执行，Q-8 的真实需求选型仍待产品方确认） | AC-32 已覆盖；REQ-205 待独立人工验收 |
 | 异常队列扩展至 10 类 | 120, 125–129 | **已实现**（新增 `AI_UNREVIEWED`、`BP_UNMAPPED`；溯源缺失归入 `EVIDENCE_INTEGRITY`；每项可定位对象） | AC-31 已覆盖 |
 
 > v1.0 的 AC-01 ~ AC-21 已由现有测试覆盖；v1.1 各项的覆盖情况以上表状态为准，标为未实现的项不得计入完成度。
@@ -611,6 +611,7 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | AI 候选 | `evidence/workproduct_ai.py` | `tests/test_workproduct_ai_audit_api.py` |
 | 审核包 | `evidence/audit_pack.py` | `tests/test_workproduct_ai_audit_api.py` |
 | ASPICE BP 视图 | `evidence/aspice_view.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_service.py` |
+| 真相源与只读投影 | `evidence/workproduct_projections.py` | `tests/test_workproduct_acceptance.py`、`tests/test_workproduct_ai_audit_api.py` |
 | API/RBAC | `api/desktop_domains/workproducts.py` | `tests/test_workproduct_ai_audit_api.py` |
 | 验收对照 | — | `tests/test_workproduct_acceptance.py` |
 | 前端工作台 | `frontend/src/lib/evidence-workbench.ts`、`components/desktop/evidence-workbench-dialog.tsx` | `frontend/src/__tests__/evidence-workbench*.test.*` |
