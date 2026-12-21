@@ -23,6 +23,7 @@ HEADINGS = {
     "CodeChange": ("变更背景", "实现说明", "接口与兼容性", "验证方案", "风险与回滚"),
     "Architecture": ("架构背景", "组件划分", "接口与交互", "资源与分配", "验证与追踪"),
     "Component": ("组件背景", "实现边界", "接口与数据", "约束与异常", "单元验证"),
+    "Review": ("评审范围", "检查依据", "发现与分析", "结论与建议", "后续行动"),
     "TestCase": ("测试目标", "前置条件", "测试数据", "测试步骤", "预期结果", "异常与边界"),
 }
 
@@ -1041,3 +1042,164 @@ def test_one_real_requirement_end_to_end_slice_with_raw_evidence(tmp_path, monke
     # REQ-WP-204：同一条真实链路可导出并被独立复算，而非只存在在线视图。
     pack = create_audit_pack(service, tmp_path / "slice-audit.zip")
     assert verify_audit_pack(pack)["ok"] is True
+
+
+def test_test_level_assigns_execution_evidence_to_verification_bp(tmp_path):
+    """REQ-WP-134：单元/集成/资格执行分别归入 SWE.4/5/6，未声明层级不占位。"""
+    from yuleosh.evidence.aspice_view import load_bp_catalog
+    from yuleosh.evidence.workproduct_service import TEST_LEVEL_MAPPING
+
+    catalog = load_bp_catalog()
+    for area_id, bp_id in TEST_LEVEL_MAPPING.values():
+        assert bp_id in [bp["id"] for bp in catalog[area_id]["bps"]]
+
+    service = WorkProductService(tmp_path)
+    developer = actor("developer", "level-author")
+    case = service.create("TestCase", {
+        "title": "层级用例", "content": document("TestCase"),
+    }, actor=developer)
+    current = service.get(case["id"])
+
+    run = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('unit')"], actor=developer,
+        expected_revision=current["revision"], tool_versions={"python": "3.12"},
+        commit_sha="a" * 40, test_level="UNIT",
+    )
+    assert run["test_level"] == "UNIT"
+    assert (run["process_area"], run["bp"]) == ("SWE.4", "SWE.4.BP1")
+
+    swe4 = service.aspice_mapping()["processes"]["SWE.4"]
+    bp1 = next(bp for bp in swe4["bps"] if bp["id"] == "SWE.4.BP1")
+    assert [item["object_id"] for item in bp1["evidence"]] == [run["id"]]
+
+    # 未声明层级：沿用用例映射（此处用例未映射），不得被算作任何验证层证据。
+    plain = service.execute_test(
+        case["id"], [sys.executable, "-c", "print('plain')"], actor=developer,
+        tool_versions={"python": "3.12"}, commit_sha="b" * 40,
+    )
+    assert plain["test_level"] is None and plain["bp"] is None
+    swe5 = service.aspice_mapping()["processes"]["SWE.5"]
+    assert not any(item.get("object_id") == plain["id"]
+                   for bp in swe5["bps"] for item in bp["evidence"])
+
+    with pytest.raises(ValidationError):
+        service.execute_test(case["id"], [sys.executable, "-c", "pass"],
+                             actor=developer, test_level="SYSTEM")
+
+
+def test_every_view_bp_gets_real_evidence_in_end_to_end_slice(tmp_path, monkeypatch):
+    """AC-32 扩展：视图内 34 个 BP 均可追到真实文件或受治理对象。"""
+    from yuleosh.evidence.aspice_view import VIEW_PROCESSES
+
+    monkeypatch.setenv("YULEOSH_DESKTOP_HOME", str(tmp_path))
+    project = tmp_path / "bp-slice"
+    project.mkdir()
+    (project / "project.json").write_text(json.dumps({"id": "bp-slice", "name": "BP"}), encoding="utf-8")
+
+    # BP 定义声明的产出文件：此处为示范项目真实存在的文件（含真实 SHA）。
+    documents = {
+        "docs/software-requirements.md": "# 软件需求\n\nREQ-001 报文确认时延不超过 50ms。\n",
+        "docs/project-plan.md": "# 项目计划\n\n里程碑与资源安排。\n",
+        "docs/impact-analysis.md": "# 影响分析\n\n范围：通信组件；风险：实时性抖动。\n",
+        "docs/architecture.md": "# 软件架构\n\n状态机与通信层分离。\n",
+        "docs/architecture-review.md": "# 架构评审\n\n发现 2 项，均已关闭。\n",
+        "docs/design-review.md": "# 详细设计评审\n\n覆盖正确性、一致性、可测性。\n",
+        "docs/integration-strategy.md": "# 集成策略\n\n自底向上，先通信层后业务层。\n",
+        "docs/qualification-strategy.md": "# 资格测试策略\n\n覆盖全部软件需求与验收准则。\n",
+        "docs/configuration-management.md": "# 配置管理\n\n版本控制与状态记录规则。\n",
+        "docs/configuration-items.yaml": "items:\n  - id: CI-1\n    path: src/\n",
+        "docs/known-issues.md": "# 已知问题\n\nISS-1 待补充压力验证。\n",
+        "docs/issue-register.yaml": "issues:\n  - id: ISS-1\n    status: closed\n",
+        "docs/change-requests.md": "# 变更请求\n\nCR-1 增加非法报文拒绝。\n",
+        "docs/change-request-register.yaml": "changes:\n  - id: CR-1\n    status: implemented\n",
+        ".osh/evidence/traceability-matrix.md": "# 双向追溯矩阵\n\nREQ-001 -> TC-unit\n",
+        ".osh/evidence/acceptance-matrix.md": "# 验收矩阵\n\nREQ-001 -> TC-qualification\n",
+    }
+    for relative, body in documents.items():
+        path = project / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    (project / ".osh" / "project").mkdir(parents=True)
+    (project / ".osh" / "project" / "milestones.json").write_text(json.dumps([
+        {"id": "MS-1", "title": "M1", "status": "completed", "target_date": "2027-01-01"},
+    ]), encoding="utf-8")
+    (project / ".osh" / "risks").mkdir(parents=True)
+    (project / ".osh" / "risks" / "RSK-1.json").write_text(json.dumps({
+        "id": "RSK-1", "description": "进度风险", "status": "open", "level": "medium",
+    }), encoding="utf-8")
+
+    service = WorkProductService(project, project_id="bp-slice")
+    developer = actor("developer", "bp-author")
+
+    # 目录型产出证据（src/、tests/、include/、.osh/ci/）无法按文件登记，
+    # 由受治理对象承担：架构接口、组件实现、单元用例与集成变更。
+    service.create("Architecture", {
+        "title": "外部接口定义", "content": document("Architecture"),
+        "process_area": "SWE.2", "bp": "SWE.2.BP2",
+    }, actor=developer)
+    service.create("Requirement", {
+        "title": "需求结构与属性划分", "content": document(),
+        "process_area": "SWE.1", "bp": "SWE.1.BP2",
+    }, actor=developer)
+    service.create("Component", {
+        "title": "报文确认组件实现", "content": document("Component"),
+        "process_area": "SWE.3", "bp": "SWE.3.BP1",
+    }, actor=developer)
+    unit_case = service.create("TestCase", {
+        "title": "单元用例：报文确认", "content": document("TestCase"),
+        "process_area": "SWE.3", "bp": "SWE.3.BP2",
+    }, actor=developer)
+    service.create("CodeChange", {
+        "title": "集成构建：通信层合入", "content": document("CodeChange"),
+        "process_area": "SWE.5", "bp": "SWE.5.BP2",
+    }, actor=developer)
+    service.create("Review", {
+        "title": "单元验证结果评审", "content": document("Review"),
+        "process_area": "SWE.4", "bp": "SWE.4.BP3",
+    }, actor=developer)
+    for level, title, target in (
+        ("UNIT", "单元验证", unit_case),
+        ("INTEGRATION", "集成测试", service.create("TestCase", {
+            "title": "集成测试用例", "content": document("TestCase"),
+        }, actor=developer)),
+        ("QUALIFICATION", "资格测试", service.create("TestCase", {
+            "title": "资格测试用例", "content": document("TestCase"),
+        }, actor=developer)),
+    ):
+        run = service.execute_test(
+            target["id"], [sys.executable, "-c", f"print('{level}')"], actor=developer,
+            expected_revision=service.get(target["id"])["revision"],
+            tool_versions={"python": "3.12"}, commit_sha="c" * 40, test_level=level,
+        )
+        assert run["bp"]
+
+    defect = service.create_defect({"title": "压力验证缺口", "description": "评审发现"}, actor=developer)
+    assert defect["bp"] == "SUP.9.BP1"
+
+    def approve(object_id: str) -> None:
+        current = service.get(object_id)
+        service.machine_check(object_id, current["revision"], actor=developer)
+        service.submit(object_id, current["revision"], actor=developer)
+        service.review(object_id, current["revision"], "APPROVED", "人工核对定义与证据",
+                       actor=actor("reviewer", "bp-reviewer"))
+
+    approve(unit_case["id"])
+    service.freeze_baseline("切片基线", [unit_case["id"]], actor=actor("quality_manager", "bp-quality"))
+
+    view = service.aspice_mapping()
+    assert view["checks_evaluated"] is False
+    assert view["coverage_scope"] == "demo_slice_only"
+    for area_id in VIEW_PROCESSES:
+        process = view["processes"][area_id]
+        uncovered = [bp["id"] for bp in process["bps"] if bp["missing"]]
+        assert not uncovered, f"{area_id} 仍有 BP 无证据：{uncovered}"
+        assert process["bp_with_evidence"] == process["bp_count"]
+        # 证据存在不等于 check 通过，逐 BP 必须显式声明未评估。
+        assert all(bp["checks_evaluated"] is False for bp in process["bps"])
+
+    # 空白项目必须 0 覆盖：覆盖率来自真实证据，不是默认值。
+    empty = WorkProductService(tmp_path / "empty")
+    empty_view = empty.aspice_mapping()
+    assert sum(p["bp_with_evidence"] for p in empty_view["processes"].values()) == 0
+    assert all(bp["missing"] for p in empty_view["processes"].values() for bp in p["bps"])
+

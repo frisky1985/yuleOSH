@@ -200,6 +200,21 @@ def _load_risks(project_dir: Path | None) -> list[dict]:
     return risks
 
 
+def _bp_file_evidence(project_dir: Path | None, bp: dict) -> list[dict]:
+    """BP 定义里声明的产出文件若真实存在，则作为证据纳入（REQ-WP-134/138）。
+
+    只登记"文件存在且可复算 SHA"这一事实，不据此判断 BP 的 check 是否满足。
+    """
+    evidence = []
+    for relative in bp.get("expected_files") or []:
+        item = _file_evidence(project_dir, Path(str(relative)))
+        if item is None:
+            continue
+        item["declared_by"] = "bp_expected_file"
+        evidence.append(item)
+    return evidence
+
+
 def _man3_evidence(bp_id: str, objects: list[dict],
                    project_dir: Path | None) -> list[dict]:
     """MAN.3 复用既有项目计划/里程碑/风险/问题记录（REQ-WP-136）。"""
@@ -331,7 +346,12 @@ def build_aspice_view(objects: list[dict], project_dir: str | Path | None = None
         for bp in definition["bps"]:
             evidence = list(mapped.get(bp["id"], []))
             if area_id == "MAN.3":
+                # MAN.3 有更精确的专用映射（计划/里程碑进度/风险/问题），
+                # 不能把"计划文件存在"当作进度被跟踪的证据。
                 evidence = _dedupe(evidence + _man3_evidence(bp["id"], objects, project_path))
+            else:
+                # 其余过程域统一复用「BP 声明的产出文件」，只登记文件存在与 SHA。
+                evidence = _dedupe(evidence + _bp_file_evidence(project_path, bp))
             missing = not evidence
             if missing:
                 area_gaps.append({"bp": bp["id"], "message": NO_EVIDENCE_GAP})
@@ -340,6 +360,8 @@ def build_aspice_view(objects: list[dict], project_dir: str | Path | None = None
                 "title": bp["title"],
                 "expected_files": bp["expected_files"],
                 "checks": bp["checks"],
+                # check 是自然语言能力陈述，机器无法判定；覆盖只表示"找到证据"。
+                "checks_evaluated": False,
                 "evidence_count": len(evidence),
                 "evidence": evidence,
                 "latest_review_status": _bp_review_status(evidence),
@@ -384,6 +406,9 @@ def build_aspice_view(objects: list[dict], project_dir: str | Path | None = None
         "processes": processes,
         "scope": list(VIEW_PROCESSES),
         "gaps": gaps,
+        # REQ-WP-134：BP 的 check 条目属于人工判断，机器只呈现证据存在性。
+        "checks_evaluated": False,
+        "coverage_scope": "demo_slice_only",
         "bp_catalog": {
             "source_files": sorted({
                 name for entry in catalog.values() for name in entry["sources"]

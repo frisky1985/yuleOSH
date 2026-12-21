@@ -166,6 +166,7 @@ def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
                 str(data.get("test_case_id") or ""), data.get("argv"),
                 data.get("timeout_s", 60), actor=actor,
                 expected_revision=data.get("expected_revision"),
+                test_level=data.get("test_level"),
             )
             return _json({"ok": True, "test_run": run, "workproduct": run}, 201)
         if len(parts) == 3 and parts[2] == "raw":

@@ -56,6 +56,13 @@ BASELINE_ROLES = {"admin", "quality_manager"}
 REPORT_KINDS = ("cppcheck", "junit", "cobertura")
 # REQ-WP-190：执行类证据的性质取值；非 REAL 一律不得作为验证证据。
 EXECUTION_MODES = ("REAL", "SIMULATED", "STUBBED", "NOT_EXECUTED")
+# REQ-WP-134：测试层级决定执行证据归属的 BP；未声明层级则不占位任何层级。
+TEST_LEVELS = ("UNIT", "INTEGRATION", "QUALIFICATION")
+TEST_LEVEL_MAPPING = {
+    "UNIT": ("SWE.4", "SWE.4.BP1"),
+    "INTEGRATION": ("SWE.5", "SWE.5.BP3"),
+    "QUALIFICATION": ("SWE.6", "SWE.6.BP2"),
+}
 
 
 def _parse_external_report(kind: str, raw: bytes) -> list[dict]:
@@ -853,12 +860,16 @@ class WorkProductService:
                      actor: Any = None, expected_revision: int | None = None,
                      tool_versions: dict | None = None, commit_sha: str | None = None,
                      external_reports: list[dict] | None = None,
-                     execution_mode: str = "REAL") -> dict:
+                     execution_mode: str = "REAL",
+                     test_level: str | None = None) -> dict:
         if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in argv):
             raise ValidationError("argv must be a non-empty list of non-empty strings; shell execution is forbidden")
         # REQ-WP-190：执行性质必须显式声明；未声明时不默认当成真实执行。
         if execution_mode not in EXECUTION_MODES:
             raise ValidationError(f"invalid execution_mode: {execution_mode}")
+        # REQ-WP-134：层级必须是白名单取值；未声明时沿用用例映射，不猜测层级。
+        if test_level is not None and str(test_level).strip().upper() not in TEST_LEVELS:
+            raise ValidationError(f"invalid test_level: {test_level}")
         try:
             timeout = float(timeout_s)
         except (TypeError, ValueError) as exc:
@@ -868,6 +879,12 @@ class WorkProductService:
         case = self.store.get(test_case_id)
         if case["object_type"] != "TestCase":
             raise ValidationError("test_case_id must identify a TestCase")
+        # REQ-WP-134：层级决定执行证据归属；未声明层级时不占用任何层级 BP。
+        level = str(test_level).strip().upper() if test_level else None
+        if level in TEST_LEVEL_MAPPING:
+            run_area, run_bp = TEST_LEVEL_MAPPING[level]
+        else:
+            run_area, run_bp = case.get("process_area"), case.get("bp")
         if expected_revision is not None and case["revision"] != expected_revision:
             raise RevisionConflict("TestCase revision conflict")
         # REQ-WP-092/093/095：执行前采集溯源锚点；无法确定时显式记为 unknown，不猜测。
@@ -985,6 +1002,7 @@ class WorkProductService:
             "env": env_snapshot,
             "provenance_incomplete": provenance_incomplete,
             "execution_mode": execution_mode,
+            "test_level": level,
             "tool_status": tool_status,
             "external_reports": parsed_reports,
             "interpretation": "PASS only when the real process exit code is zero; NOT_RUN/SKIPPED are not PASS",
@@ -1025,8 +1043,8 @@ class WorkProductService:
             "commit_sha": commit_sha, "tool_versions": versions, "env": env_snapshot,
             "provenance_incomplete": provenance_incomplete, "execution_mode": execution_mode,
             "tool_status": tool_status,
-            # 执行证据继承用例的过程域/BP 映射，使 SWE.4 可跳到本次真实执行原件。
-            "process_area": case.get("process_area"), "bp": case.get("bp"),
+            # REQ-WP-134：声明测试层级时按层级归属 BP；未声明时沿用用例映射。
+            "test_level": level, "process_area": run_area, "bp": run_bp,
             # REQ-WP-098：派生指标随附来源报告与工具版本；明细见 execution.json 原件。
             "external_reports": [
                 {k: v for k, v in entry.items() if k != "findings"}
