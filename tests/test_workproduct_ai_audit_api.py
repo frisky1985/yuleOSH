@@ -20,10 +20,36 @@ from yuleosh.evidence.workproduct_store import RevisionConflict
 
 HEADINGS = ("需求背景", "功能需求", "接口与约束", "验收标准", "风险与假设")
 
+# 用互不重复的句子构造详实正文：AI 校验会拒绝重复填充凑字数。
+_SENTENCES = (
+    "系统在收到合法报文后五十毫秒内完成解析并返回确认响应。",
+    "当校验失败时接口返回错误码并保留原始输入以便追溯。",
+    "设计将状态机与通信层分离以便单元测试和故障注入验证。",
+    "所有外部输入在进入业务逻辑前必须经过边界检查和长度限制。",
+    "变更需提供接口兼容性说明、回滚步骤与验收证据清单。",
+    "风险主要集中在实时性抖动与内存占用并需要持续度量。",
+    "追溯关系需双向记录对象标识、修订号与内容摘要。",
+    "异常路径要求记录时间戳、操作者标识与可复核的原始证据。",
+    "性能目标为峰值负载下处理器占用不超过六成且时延不超过一百毫秒。",
+    "接口约束包括数据格式、超时策略、重试上限与幂等性要求。",
+    "验收标准必须可判定并禁止使用主观描述或占位符代替具体阈值。",
+    "配置参数集中管理且修改需走变更流程并保留审批记录。",
+)
+
+
+def _body(seed: int, sentences: int = 12) -> str:
+    lines = []
+    for start in range(0, sentences, 3):
+        chunk = "".join(
+            _SENTENCES[(seed * 5 + start + offset) % len(_SENTENCES)] for offset in range(3)
+        )
+        lines.append(f"- {chunk}")
+    return "\n".join(lines)
+
 
 def long_doc(kind="Requirement"):
     headings = HEADINGS if kind == "Requirement" else ("评审范围", "检查依据", "发现与分析", "结论与建议", "后续行动")
-    return "\n\n".join(f"## {h}\n\n" + "真实模型生成的详细设计与验证证据。" * 45 for h in headings)
+    return "\n\n".join(f"## {heading}\n\n{_body(index)}" for index, heading in enumerate(headings))
 
 
 def actor(role="developer", uid="user-1"):
@@ -269,3 +295,73 @@ def test_api_execute_raw_405_404_and_queue_aspice(monkeypatch, tmp_path):
     assert status == 200 and "counts" in payload
     payload, status = _call(pid, "GET", "aspice", user=actor("auditor"))
     assert status == 200 and payload["certification"] is False and payload["compliant"] is None
+
+
+def _fake(content: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        content=content, provider="openai", model="m", token_usage={},
+        cost=0, duration_s=0, error=None,
+    )
+
+
+def test_ai_strips_outer_fence_and_keeps_raw_output_hash(tmp_path):
+    """AI 候选剥离外层 Markdown 围栏，但溯源保留模型原始输出。"""
+    fenced = "```markdown\n" + long_doc() + "\n```"
+    FakeClient.response = _fake(fenced)
+    obj = asyncio.run(WorkProductAI(WorkProductService(tmp_path), llm_client=FakeClient).generate(
+        "Requirement", {"title": "F"}, actor=actor()
+    ))
+    assert obj["content"] == long_doc().strip()
+    prov = obj["metadata"]["ai_provenance"]
+    assert prov["raw_output"] == fenced
+    assert prov["raw_output_sha256"] == hashlib.sha256(fenced.encode()).hexdigest()
+
+
+def test_ai_rejects_repetitive_filler_even_when_long_enough(tmp_path):
+    """重复填充不能凑详实度：同一行重复出现必须拒绝且不落库。"""
+    filler = "## 需求背景\n\n" + ("重复填充不能作为工程细节。" * 30 + "\n") * 4
+    content = filler + "\n\n" + long_doc()
+    service = WorkProductService(tmp_path)
+    FakeClient.response = _fake(content)
+    with pytest.raises(AIGenerationError):
+        asyncio.run(WorkProductAI(service, llm_client=FakeClient).generate(
+            "Requirement", {"title": "R"}, actor=actor()
+        ))
+    assert service.list() == []
+
+
+def test_ai_rejects_markdown_table_status_claims(tmp_path):
+    """Markdown 表格里的状态声明同样属于未经人工确认的结论。"""
+    content = long_doc() + "\n\n| 项 | 值 |\n|---|---|\n| 状态 | APPROVED |"
+    service = WorkProductService(tmp_path)
+    FakeClient.response = _fake(content)
+    with pytest.raises(AIGenerationError):
+        asyncio.run(WorkProductAI(service, llm_client=FakeClient).generate(
+            "Requirement", {"title": "R"}, actor=actor()
+        ))
+    assert service.list() == []
+
+
+def test_ai_rejects_non_chinese_body_and_hollow_section(tmp_path):
+    """中文主体占比不足或单章节空洞都应拒绝，而不是补模板兜底。"""
+    english = "\n\n".join(
+        f"## {heading}\n\n" + "Detailed engineering evidence with interfaces and acceptance criteria. " * 8
+        for heading in HEADINGS
+    )
+    service = WorkProductService(tmp_path)
+    FakeClient.response = _fake(english)
+    with pytest.raises(AIGenerationError):
+        asyncio.run(WorkProductAI(service, llm_client=FakeClient).generate(
+            "Requirement", {"title": "R"}, actor=actor()
+        ))
+    assert service.list() == []
+
+    hollow = long_doc().replace(
+        "## 功能需求\n\n" + _body(1), "## 功能需求\n\n简"
+    )
+    FakeClient.response = _fake(hollow)
+    with pytest.raises(AIGenerationError):
+        asyncio.run(WorkProductAI(service, llm_client=FakeClient).generate(
+            "Requirement", {"title": "R2"}, actor=actor()
+        ))
+    assert service.list() == []

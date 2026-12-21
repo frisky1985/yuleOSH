@@ -24,10 +24,37 @@ HEADINGS = {
 }
 
 
+# AI 候选会拒绝重复填充，故用互不重复的句子构造详实正文。
+_SENTENCES = (
+    "系统在收到合法报文后五十毫秒内完成解析并返回确认响应。",
+    "当校验失败时接口返回错误码并保留原始输入以便追溯。",
+    "设计将状态机与通信层分离以便单元测试和故障注入验证。",
+    "所有外部输入在进入业务逻辑前必须经过边界检查和长度限制。",
+    "变更需提供接口兼容性说明、回滚步骤与验收证据清单。",
+    "风险主要集中在实时性抖动与内存占用并需要持续度量。",
+    "追溯关系需双向记录对象标识、修订号与内容摘要。",
+    "异常路径要求记录时间戳、操作者标识与可复核的原始证据。",
+    "性能目标为峰值负载下处理器占用不超过六成且时延不超过一百毫秒。",
+    "接口约束包括数据格式、超时策略、重试上限与幂等性要求。",
+    "验收标准必须可判定并禁止使用主观描述或占位符代替具体阈值。",
+    "配置参数集中管理且修改需走变更流程并保留审批记录。",
+)
+
+
+def _body(seed: int, sentences: int = 12) -> str:
+    lines = []
+    for start in range(0, sentences, 3):
+        chunk = "".join(
+            _SENTENCES[(seed * 5 + start + offset) % len(_SENTENCES)] for offset in range(3)
+        )
+        lines.append(f"- {chunk}")
+    return "\n".join(lines)
+
+
 def document(kind="Requirement"):
     text = "\n\n".join(
-        f"## {heading}\n\n" + "详细的输入、处理、输出、接口、异常、责任和人工验收证据。" * 18
-        for heading in HEADINGS[kind]
+        f"## {heading}\n\n{_body(index)}"
+        for index, heading in enumerate(HEADINGS[kind])
     )
     if kind == "TestCase":
         text += (
