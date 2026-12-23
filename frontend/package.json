@@ -1,6 +1,6 @@
 {
   "name": "frontend",
-  "version": "4.2.0",
+  "version": "4.2.1",
   "private": true,
   "scripts": {
     "gen:role-contract": "python3 ../scripts/gen_role_contract.py",

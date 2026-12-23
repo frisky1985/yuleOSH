@@ -2,7 +2,7 @@
 # yuleOSH — Release Pipeline
 # =============================================================================
 # tag v* 触发 → 复用 desktop-packages.yml 三平台构建 → GitHub Release 上传。
-# 产物: macOS .dmg / Linux .AppImage+.deb / Windows NSIS .exe
+# 产物: macOS .dmg / Linux .AppImage+.deb / Windows NSIS .exe + portable .exe
 # 手动触发: workflow_dispatch（调试用，需手动填 tag 版本号）
 # =============================================================================
 name: yuleOSH Release
@@ -115,7 +115,7 @@ jobs:
             echo "## 产物"
             echo "- macOS: yuleOSH .dmg"
             echo "- Linux: AppImage + .deb"
-            echo "- Windows: NSIS .exe"
+            echo "- Windows: NSIS 安装版 .exe + 免安装便携版 .exe"
           } > release-notes.md
           cat release-notes.md
 
@@ -126,5 +126,7 @@ jobs:
           name: yuleOSH ${{ steps.tag.outputs.tag }}
           body_path: release-notes.md
           files: dist/*
+          # 重建同名发布时覆盖已有资产，避免 422 already_exists
+          overwrite_files: true
           draft: false
           prerelease: false
