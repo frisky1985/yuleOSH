@@ -293,7 +293,7 @@ describe("EvidenceWorkbenchDialog", () => {
     fireEvent.click(screen.getByTestId("tab-tests"));
     fireEvent.change(screen.getByTestId("test-case-id"), { target: { value: "tc-1" } });
     fireEvent.change(screen.getByTestId("test-argv"), { target: { value: '["python","-c","pass"]' } });
-    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const path = String(input);
       if (path === `${BASE}/test-runs/execute`) {
         return jsonResponse({ test_run: {
