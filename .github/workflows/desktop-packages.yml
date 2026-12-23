@@ -236,6 +236,29 @@ jobs:
       - name: Build Windows .exe
         run: cd desktop && npx electron-builder --win --publish=never
 
+      - name: Verify Windows artifacts
+        shell: pwsh
+        run: |
+          # 产物契约：安装版与便携版都必须存在，且是含 Windows 后端的 PE 文件
+          $backend = "desktop/build/backend/yuleosh-server/yuleosh-server.exe"
+          if (-not (Test-Path $backend)) { throw "内置 Windows 后端缺失: $backend" }
+          $all = Get-ChildItem desktop/release/*.exe
+          $portable = @($all | Where-Object { $_.Name -like '*-portable.exe' })
+          $installer = @($all | Where-Object {
+            $_.Name -notlike '*-portable.exe' -and $_.Name -notlike '*.__uninstaller.exe'
+          })
+          if ($portable.Count -ne 1) { throw "便携版数量异常: $($portable.Count)" }
+          if ($installer.Count -ne 1) { throw "安装版数量异常: $($installer.Count)" }
+          foreach ($f in @($portable + $installer)) {
+            $fs = [IO.File]::OpenRead($f.FullName)
+            $b = New-Object byte[] 2
+            [void]$fs.Read($b, 0, 2)
+            $fs.Close()
+            if ($b[0] -ne 0x4D -or $b[1] -ne 0x5A) { throw "$($f.Name) 不是 PE 文件" }
+            if ($f.Length -lt 50MB) { throw "$($f.Name) 体积异常: $($f.Length)" }
+            "{0}: {1:N0} bytes, MZ ok" -f $f.Name, $f.Length
+          }
+
       - name: Upload Windows build
         uses: actions/upload-artifact@v7
         with:
