@@ -49,10 +49,6 @@ def _prd_status() -> dict:
         ),
         "unimplemented": [
             {
-                "requirement": "REQ-WP-204", "category": "待交付",
-                "detail": "尚缺由真实项目数据生成、可被外部评审独立复算的审核包样例",
-            },
-            {
                 "requirement": "REQ-WP-205", "category": "待人工验收",
                 "detail": "尚未由未参与实现的人完成独立模拟评审并归档记录",
             },

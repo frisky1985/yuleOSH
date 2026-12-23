@@ -595,12 +595,12 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | 审核包标注 PRD 版本与未实现项 | §20.3 前置义务 | **已实现**（`prd-status.json` 与 `index.html` 标注适用 PRD `v1.1.0`、未实现项（REQ-WP-204/205/186）与未决开放问题；`manifest.json` 同步携带 `prd` 摘要，二者随快照纳入 SHA-256，可独立复算） | `test_audit_pack_annotates_prd_version_and_unimplemented_items` |
 | 能力边界标注（执行性质/工具缺失/非真实清单） | 190, 191, 193, 195 | **已实现**（`execution_mode` 白名单、非 REAL 与 `TOOL_UNAVAILABLE` 禁入基线、审核包单列非真实执行项） | AC-30 已覆盖（执行层） |
 | SIL 模拟声明与覆盖率/静态分析"未测量" | 192, 194 | **已实现**（`SilResult`、CI SIL JSON、采集结果及 yuleASR 看板统一携带/展示 `SIMULATED` 与非完成声明；TestRun API 透传执行模式和外部报告；Cobertura 按实际比率字段生成 `MEASURED/UNMEASURED`，空报告不算已测量；ASPICE、审核包、代码覆盖率报告及 yuleASR 看板的缺失指标显示「未测量」，缺少 cppcheck 报告时静态分析亦为「未测量」，真实 0 值保持为 0） | AC-30 已覆盖；REQ-WP-194 后端/API/前端专项测试 |
-| 分期交付与端到端切片 | 200–205 | **部分实现**（AC-32 自动验收贯通一条真实需求链路：Q-8 已定为 RS-005「追溯与证据链」，Requirement→SWE.2→SWE.3→CodeChange→TestCase，并覆盖 SUP.8/9/10；每个对象给出精确修订/SHA 证据引用，TestRun 可读取原始字节；链路可导出并独立复算审核包。**视图内 34 个 BP 在示范项目上均可追到真实文件或受治理对象**，空白项目为 0 覆盖；该覆盖仅表示"证据存在"，不表示 BP 的 check 已通过，也不涉及 SYS/HWE/MLE/ACQ/SPL/VAL 等本期暂缓过程域。示范链路审核包已作为 `docs/acceptance/audit-pack-RS-005.zip` 交付并有回执 SHA，但其数据来自示范项目而非生产项目，**不满足 REQ-WP-204 要求的"非示例数据"**。REQ-WP-205 的独立模拟评审尚未由人执行） | AC-32 已覆盖；REQ-204 部分、REQ-205 待独立人工验收 |
+| 分期交付与端到端切片 | 200–205 | **部分实现**（AC-32 自动验收贯通一条真实需求链路：Q-8 已定为 RS-005「追溯与证据链」，Requirement→SWE.2→SWE.3→CodeChange→TestCase，并覆盖 SUP.8/9/10；每个对象给出精确修订/SHA 证据引用，TestRun 可读取原始字节；链路可导出并独立复算审核包。**视图内 34 个 BP 在示范项目上均可追到真实文件或受治理对象**，空白项目为 0 覆盖；该覆盖仅表示"证据存在"，不表示 BP 的 check 已通过，也不涉及 SYS/HWE/MLE/ACQ/SPL/VAL 等本期暂缓过程域。REQ-WP-204 已补交**真实项目数据**样例 `docs/acceptance/audit-pack-RS-004.zip`：需求取自 `docs/spec.md:109-137`，链路 Requirement→Architecture→Component→CodeChange→TestCase→TestRun，真实 pytest 执行绑定提交 `8f2332a`，包可独立复算；该样例当前为待评审材料（对象为 `READY_FOR_REVIEW`，无人工批准、无基线），因此不表示期次完成。REQ-WP-205 的独立模拟评审尚未由人执行） | AC-32 已覆盖；REQ-WP-204 已交付真实数据样例、REQ-WP-205 待独立人工验收 |
 | 独立模拟评审记录归档 | 205 | **机制已实现，评审未执行**（`evidence/acceptance_review.py`：校验评审人可归责、未参与实现声明、起止时间与耗时、评审动作、受阻点、未通过项与依据、被评审材料 SHA；`PASS` 无依据一律拒绝；归档为 `.osh/acceptance/independent-review-*.json` 不可变文件并可由 `GET/POST /workproducts/acceptance-reviews` 查询与提交。**尚未由真实且未参与实现的人完成评审**，因此本项不计入完成） | 待独立人工验收 |
 | 异常队列扩展至 10 类 | 120, 125–129 | **已实现**（新增 `AI_UNREVIEWED`、`BP_UNMAPPED`；溯源缺失归入 `EVIDENCE_INTEGRITY`；每项可定位对象） | AC-31 已覆盖 |
 | 缺口三级分类 | 210 | **已实现**（队列保留 10 类并附 `BLOCKING/PENDING/INFO`、建议动作、处置影响和证据入口；基线冻结在锁内重算阻断证据；前端显示等级） | `test_queue_has_three_levels_actions_and_blocking_order`、前端专项测试 |
 | 失败恢复与重试 | 211 | **已实现**（`retry_of` 限同一 TestCase，生成新不可变 TestRun 与递增 `attempt`；既有 409、WAL 回滚、导出失败与 AI 失败语义保留） | `test_failed_execution_retry_creates_new_immutable_run`、API 重试测试 |
-| 审计保留与草稿撤回 | 212 | **已实现（保留期限未决）**（仅未提交 DRAFT 可 `WITHDRAWN`；理由/操作者/时间入事件链；修订与原件不物理删除；保留年限仍由 Q-11 决策） | `test_only_unsubmitted_draft_can_be_withdrawn_with_retained_history`、API 权限测试 |
+| 审计保留与草稿撤回 | 212 | **已实现（保留期限按 Q-11 已决：不承诺固定年限，修订与事件永久保留、不物理删除）**（仅未提交 DRAFT 可 `WITHDRAWN`；理由/操作者/时间入事件链） | `test_only_unsubmitted_draft_can_be_withdrawn_with_retained_history`、API 权限测试 |
 | 项目内任务通知 | 213 | **已实现（仅 IN_APP）**（从同一事件链派生提交/退回/失效/缺陷重开/基线通知，按责任人和角色过滤；只有对象入口；`external_delivery=NOT_CONFIGURED`） | `test_notifications_are_scoped_and_completion_requires_exact_baseline`、前端通知测试 |
 | 影响排除留痕 | 214 | **已实现**（评审角色填写理由并绑定来源 revision/record SHA；只过滤当前影响清单，不删链接；新修订自动失效，历史事件可查；前端显示失效状态） | `test_impact_exclusion_is_reasoned_audited_and_expires_on_new_revision`、前端交互测试 |
 | 产品完成契约 | 215 | **已实现**（`completion` 按范围报告人工决定、阻断项、原始证据可读性与精确基线；`complete` 不代表合规或放行） | 同上及 API completion 测试 |
@@ -621,9 +621,9 @@ yuleOSH 在本模块内**SHALL** 被定位为：
 | Q-6 | 决策签名使用对称 HMAC 还是非对称签名（便于外部独立验签） | 安全负责人 |
 | Q-7 | `MAN.3` 的 BP 映射粒度：复用现有风险/里程碑对象，还是补充独立的项目计划对象 | 已决：复用既有项目计划/里程碑/风险/问题记录（REQ-WP-136，见 §12.1 与 `evidence/aspice_view.py`） |
 | Q-8 | 首期端到端切片选取哪一条真实需求作为示范链路 | 已决：**RS-005「追溯与证据链」**（`docs/spec.md:139-142`）；AC-32 示范链路与 `docs/acceptance/audit-pack-RS-005.zip` 均以该需求为起点 |
-| Q-9 | 哪些对象类型必须独立评审，是否由流程模板按类型配置 | 质量负责人 |
-| Q-10 | 是否允许带已登记偏差建立基线；当前实现默认阻断 | 质量负责人 |
-| Q-11 | 证据保留期限、归档位置与法律签署要求；未定前不得承诺固定年限 | 产品方 / 法务 |
+| Q-9 | 哪些对象类型必须独立评审，是否由流程模板按类型配置 | 已决：所有对象类型一律要求非作者评审（`review` 内强制 `created_by != reviewer`）；按类型配置不纳入 v1.1 |
+| Q-10 | 是否允许带已登记偏差建立基线；当前实现默认阻断 | 已决：v1.1 保持阻断。基线只接受当前 `APPROVED` 且决策签名有效的成员；已登记偏差必须先整改并重新批准，不得直接入基线 |
+| Q-11 | 证据保留期限、归档位置与法律签署要求；未定前不得承诺固定年限 | 已决：不承诺固定年限。不可变修订、事件链与证据原件永久保留且不物理删除；若后续法务提出具体年限要求，另行提交需求变更 |
 
 ---
 

@@ -161,8 +161,9 @@ def test_audit_pack_annotates_prd_version_and_unimplemented_items(tmp_path):
     assert status["document"].endswith("spec-workproduct-evidence.md")
     assert status["complete"] is False
     requirements = {item["requirement"] for item in status["unimplemented"]}
-    assert {"REQ-WP-204", "REQ-WP-205"} <= requirements
-    # 已实现项不得混入未实现清单，否则审核人员无法据包内标注判断完成度。
+    assert "REQ-WP-205" in requirements
+    # 已交付或已实现项不得混入未实现清单，否则审核人员无法据包内标注判断完成度。
+    assert "REQ-WP-204" not in requirements
     assert "REQ-WP-048" not in requirements
     assert "REQ-WP-099" not in requirements
     assert "Q-9" in status["open_questions"]

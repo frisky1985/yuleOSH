@@ -1584,6 +1584,35 @@ def test_committed_rs005_sample_pack_is_independently_recomputable():
     assert "人工" in index and "certification=false" in index
 
 
+def test_committed_rs004_real_project_pack_is_independently_recomputable():
+    """REQ-WP-204：真实仓库需求 RS-004 的审核包可独立复算且标注待评审边界。"""
+    pack = Path(__file__).resolve().parents[1] / "docs" / "acceptance" / "audit-pack-RS-004.zip"
+    assert pack.is_file(), "真实项目审核包样例缺失"
+    result = verify_audit_pack(pack)
+    assert result["ok"] is True
+
+    raw = pack.read_bytes()
+    receipt = json.loads(
+        (pack.parent / "audit-pack-RS-004.receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["requirement"] == "RS-004"
+    assert receipt["source"] == "docs/spec.md:109-137"
+    assert receipt["sha256"] == hashlib.sha256(raw).hexdigest()
+    assert receipt["size"] == len(raw)
+    assert receipt["chain"]["Baseline"] is None
+    assert "尚未经人工批准" in receipt["boundary"]
+
+    with zipfile.ZipFile(pack) as archive:
+        names = set(archive.namelist())
+        index = archive.read("index.html").decode("utf-8")
+        status = json.loads(archive.read("prd-status.json"))
+    assert {"manifest.json", "aspice.json", "index.html", "integrity.json"} <= names
+    # 真实数据不等于已验收：包内必须保留未实现项与"待人工评审"边界。
+    assert status["complete"] is False
+    assert "REQ-WP-205" in {item["requirement"] for item in status["unimplemented"]}
+    assert "人工" in index and "certification=false" in index
+
+
 def test_queue_has_three_levels_actions_and_blocking_order(tmp_path):
     """REQ-WP-210：十类异常保持不变，但每项必须有等级、建议与处置影响。"""
     service = WorkProductService(tmp_path)

@@ -1,0 +1,25 @@
+{
+  "pack": "docs/acceptance/audit-pack-RS-004.zip",
+  "sha256": "0c49ed9dcb80c528c63b8920bf3e580568895c4d6f2daeffabfc63e5feefd17b",
+  "size": 44160,
+  "generated_at": "2026-12-23T06:51:55.918461+00:00",
+  "requirement": "RS-004",
+  "source": "docs/spec.md:109-137",
+  "commit_sha": "8f2332a8a7c987239d876de240edfffad9313349",
+  "generated_by": "Trae Agent（代理只产材料，不作批准）",
+  "chain": {
+    "Requirement": "WP-ecf8d1cf8fbd41f1",
+    "Architecture": "WP-1057263855df436a",
+    "Component": "WP-73df1e1ecf344807",
+    "CodeChange": "WP-33992845dc7e4429",
+    "TestCase": "WP-a61481c02a734d93",
+    "TestRun": "RUN-1ba74ba97bc0454e",
+    "Baseline": null
+  },
+  "boundary": "本包由本仓库真实需求 RS-004、真实代码路径与真实 pytest 执行生成，非示范构造数据；所有对象当前为 READY_FOR_REVIEW，尚未经人工批准，也未冻结基线。本包不构成批准、放行或 ASPICE 合规结论；REQ-WP-205 独立人工评审尚未执行。",
+  "verify": {
+    "ok": true,
+    "entries": 24,
+    "pack_sha256": "0c49ed9dcb80c528c63b8920bf3e580568895c4d6f2daeffabfc63e5feefd17b"
+  }
+}
