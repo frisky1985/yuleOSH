@@ -1,0 +1,59 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "doc_readable",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:验证用例",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:验证覆盖矩阵",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "upstream_requirements_present",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "has_verification_cases",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "verification_cases_unique",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "verification_cases_complete",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "coverage_matrix_consistent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "all_requirements_covered",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "no_unknown_requirements",
+      "passed": true,
+      "detail": ""
+    }
+  ],
+  "verification_case_count": 1,
+  "covered_requirements": [
+    "SYS-REQ-001"
+  ]
+}
