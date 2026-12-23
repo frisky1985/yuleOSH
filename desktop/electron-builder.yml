@@ -108,8 +108,16 @@ win:
     - target: nsis
       arch:
         - x64
+    # 免安装便携版：解压即用，不写注册表，适合受限环境验证
+    - target: portable
+      arch:
+        - x64
   icon: assets/icon.png
   artifactName: "${productName}-${version}-win-${arch}.${ext}"
+
+portable:
+  # 与 nsis 同为 .exe，必须显式区分文件名，避免互相覆盖
+  artifactName: "${productName}-${version}-win-${arch}-portable.${ext}"
 
 # ─── 压缩 ────────────────────────────────────────────
 compression: normal

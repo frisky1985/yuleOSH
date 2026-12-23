@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: 'Platform to build for (mac, linux, all)'
+        description: 'Platform to build for (mac, linux, win, all)'
         required: true
         default: 'all'
 

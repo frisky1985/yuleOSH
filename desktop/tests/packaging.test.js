@@ -76,6 +76,14 @@ describe('AC-1.3.2 — 生产打包资源路径', () => {
     expect(pkg.scripts['build:mac']).toContain('npm run build:backend');
   });
 
+  test('Windows 同时产出安装版与免安装便携版且文件名不冲突', () => {
+    expect(builderConfigText).toMatch(/^\s*- target: portable$/m);
+    expect(builderConfigText).toMatch(/^portable:$/m);
+    expect(builderConfigText).toMatch(
+      /artifactName:\s*"\$\{productName\}-\$\{version\}-win-\$\{arch\}-portable\.\$\{ext\}"/
+    );
+  });
+
   test('asar files 白名单包含全部本地依赖模块', () => {
     for (const module of ['main.js', 'preload.js', 'server-manager.js', 'tray.js', 'logger.js']) {
       expect(builderConfigText).toMatch(new RegExp(`-\\s*${module.replace('.', '\\.')}`));
