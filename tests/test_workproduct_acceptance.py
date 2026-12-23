@@ -1613,6 +1613,26 @@ def test_committed_rs004_real_project_pack_is_independently_recomputable():
     assert "人工" in index and "certification=false" in index
 
 
+def test_rs004_review_request_matches_pack_without_claiming_conclusion():
+    """REQ-WP-205：评审请求只含材料与清单，独立性声明与结论由评审人本人填写。"""
+    base = Path(__file__).resolve().parents[1] / "docs" / "acceptance"
+    request = json.loads(
+        (base / "independent-review-request-RS-004.json").read_text(encoding="utf-8")
+    )
+    raw = (base / "audit-pack-RS-004.zip").read_bytes()
+
+    assert request["kind"] == "independent-review-request"
+    assert request["material"]["pack_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert request["material"]["pack_size"] == len(raw)
+    assert request["reviewer"]["name"] == "张三"
+    assert request["reviewer"]["role"] == "QA Lead"
+    # 准备阶段不得替评审人声明独立性，也不得预填任何结论。
+    assert request["record_template"]["reviewer"]["independent"] is False
+    assert request["record_template"]["findings"] == []
+    assert request["record_template"]["blockers"] == []
+    assert "未归档任何评审记录" in request["boundary"]
+
+
 def test_queue_has_three_levels_actions_and_blocking_order(tmp_path):
     """REQ-WP-210：十类异常保持不变，但每项必须有等级、建议与处置影响。"""
     service = WorkProductService(tmp_path)

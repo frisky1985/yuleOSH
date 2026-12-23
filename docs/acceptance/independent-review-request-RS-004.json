@@ -1,0 +1,99 @@
+{
+  "kind": "independent-review-request",
+  "request_id": "IRQ-RS-004-001",
+  "created_at": "2026-12-23T07:11:32.755219+00:00",
+  "created_by": "Trae Agent（代理准备材料，不作评审结论）",
+  "reviewer": {
+    "name": "张三",
+    "id": "zhangsan@example.com",
+    "role": "QA Lead",
+    "independent_required": true
+  },
+  "material": {
+    "pack": "docs/acceptance/audit-pack-RS-004.zip",
+    "pack_sha256": "0c49ed9dcb80c528c63b8920bf3e580568895c4d6f2daeffabfc63e5feefd17b",
+    "pack_size": 44160,
+    "receipt": "docs/acceptance/audit-pack-RS-004.receipt.json",
+    "receipt_sha256": "a882de7a825edeeb54c2814b6b088a0788254cafa862b641d23cdca19d5d5c2f",
+    "commit_sha": "8f2332a8a7c987239d876de240edfffad9313349",
+    "requirement": "RS-004",
+    "source": "docs/spec.md:109-137",
+    "entries": 24,
+    "independent_verification": true,
+    "approvals": "无（对象均为 READY_FOR_REVIEW，未冻结基线）"
+  },
+  "scope": [
+    "AC-32",
+    "REQ-WP-200",
+    "REQ-WP-204"
+  ],
+  "checklist": [
+    {
+      "step": "独立复算审核包",
+      "action": "对 audit-pack-RS-004.zip 逐条复算 manifest SHA-256，或调用 verify_audit_pack。",
+      "expected": "全部条目一致；任何篡改或缺失都记为 FAIL 并给出文件名。"
+    },
+    {
+      "step": "核对链路完整性",
+      "action": "确认 Requirement→Architecture→Component→CodeChange→TestCase→TestRun 六类对象齐全，修订与 SHA 可回指。",
+      "expected": "六个对象均存在且链接双向；缺失或断链记为 FAIL。"
+    },
+    {
+      "step": "核对执行证据",
+      "action": "读取 TestRun 的 commit_sha、tool_versions、env、stdout/stderr/execution 原件。",
+      "expected": "绑定提交 8f2332a，退出码为 0，原始字节可读；缺锚点记为 FAIL。"
+    },
+    {
+      "step": "核对能力边界",
+      "action": "检查 index.html 与 prd-status.json 是否标注 SIMULATED、未测量、未实现项与“完整性不等于人工批准”。",
+      "expected": "边界声明存在；若被表述为验证完成或合规结论，记为 FAIL。"
+    },
+    {
+      "step": "核对批准与基线状态",
+      "action": "确认包内是否含人工批准与基线，并对照 receipt.boundary。",
+      "expected": "本包应为待评审材料；若被标为已批准或已放行，记为 FAIL。"
+    },
+    {
+      "step": "记录耗时与受阻点",
+      "action": "记录 started_at/ended_at、评审动作、受阻点与未通过项依据。",
+      "expected": "时间有效、依据可复核；判 PASS 必须给出 evidence。"
+    }
+  ],
+  "submission": {
+    "endpoint": "POST /api/v1/projects/{project_id}/workproducts/acceptance-reviews",
+    "record_schema": "yuleosh-independent-review-v1",
+    "note": "由评审人本人填写并提交；归档后不可覆盖。records 目录为 .osh/acceptance/。"
+  },
+  "record_template": {
+    "schema": "yuleosh-independent-review-v1",
+    "reviewer": {
+      "id": "zhangsan@example.com",
+      "role": "QA Lead",
+      "independent": false,
+      "attestation": "我未参与本模块的实现，本次评审由我独立完成。"
+    },
+    "started_at": "",
+    "ended_at": "",
+    "scope": [
+      "AC-32",
+      "REQ-WP-200",
+      "REQ-WP-204"
+    ],
+    "steps": [
+      {
+        "action": "",
+        "observed": ""
+      }
+    ],
+    "blockers": [],
+    "findings": [],
+    "artifacts": [
+      {
+        "path": "docs/acceptance/audit-pack-RS-004.zip",
+        "sha256": "0c49ed9dcb80c528c63b8920bf3e580568895c4d6f2daeffabfc63e5feefd17b"
+      }
+    ],
+    "notes": ""
+  },
+  "boundary": "本请求只是评审材料，不包含任何评审结论；reviewer.independent 与 attestation 须由张三本人确认后改为 true。未归档任何评审记录，REQ-WP-205 仍未完成。"
+}
