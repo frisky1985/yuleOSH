@@ -686,12 +686,12 @@ def test_tampered_decision_content_invalidates_signature(tmp_path):
 
 def test_audit_index_distinguishes_unmeasured_coverage_from_real_zero():
     """REQ-WP-194：离线索引中的缺失指标不是 None、空白或伪造的 0。"""
-    from yuleosh.evidence.audit_pack import _index_html
+    from yuleosh.evidence.audit_pack import _index_html, _prd_status
 
     index = _index_html([], {"processes": {
         "MISSING": {"coverage_pct": None},
         "ZERO": {"coverage_pct": 0},
-    }}, [], []).decode("utf-8")
+    }}, [], [], _prd_status()).decode("utf-8")
     assert "<td>未测量</td>" in index
     assert "<td>0</td>" in index
     assert "<td>None</td>" not in index
@@ -1604,6 +1604,41 @@ def test_queue_has_three_levels_actions_and_blocking_order(tmp_path):
     assert result["items"][0]["level"] == "BLOCKING"
     assert result["level_counts"]["INFO"] == 0
     assert "质量评分" in result["note"]
+
+
+def test_every_execution_on_same_commit_is_retained_not_overwritten(tmp_path):
+    """REQ-WP-099：同一 commit 的多次执行全部保留为独立记录，不得只留最新一次。"""
+    service = WorkProductService(tmp_path)
+    dev = actor("developer")
+    case = service.create("TestCase", {
+        "title": "重复执行留痕", "content": document("TestCase"),
+    }, actor=dev)
+
+    runs = [
+        service.execute_test(
+            case["id"], [sys.executable, "-c", f"print('run-{index}')"], actor=dev,
+            commit_sha="abc123def456", tool_versions={"python": "3.12.0"},
+        )
+        for index in range(3)
+    ]
+
+    assert len({run["id"] for run in runs}) == 3
+    assert {run["commit_sha"] for run in runs} == {"abc123def456"}
+    for index, run in enumerate(runs):
+        # 原始字节按执行独立归档：后一次执行不得覆盖前一次的 stdout。
+        assert service.read_raw(run["id"], "stdout") == f"run-{index}\n".encode()
+        assert service.get(run["id"])["status"] == "PASS"
+    # 全部执行仍在对象存储中，并与同一 TestCase 分别建链。
+    listed = {item["id"] for item in service.list("TestRun")}
+    assert {run["id"] for run in runs} <= listed
+    links = {link.get("target_id") for link in service.get(case["id"]).get("links") or []}
+    assert {run["id"] for run in runs} <= links
+
+    pack = create_audit_pack(service)
+    with zipfile.ZipFile(pack) as zf:
+        names = set(zf.namelist())
+    for run in runs:
+        assert any(name.startswith(f"objects/{run['id']}/revisions/") for name in names)
 
 
 def test_failed_execution_retry_creates_new_immutable_run(tmp_path):

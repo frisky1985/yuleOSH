@@ -33,6 +33,38 @@ def _safe_name(name: str) -> bool:
     )
 
 
+def _prd_status() -> dict:
+    """PRD §20.3 前置义务：标注适用版本与未实现项。
+
+    本清单与 ``docs/product/spec-workproduct-evidence.md`` §20.3 同步维护；
+    完成度由文档状态表裁决，审核包只如实转述，不作合规或放行结论。
+    """
+    return {
+        "document": "docs/product/spec-workproduct-evidence.md",
+        "version": "v1.1.0",
+        "complete": False,
+        "statement": (
+            "本包适用 PRD v1.1.0；该版本尚未全部通过验收。"
+            "未实现项不得计入完成度，本包不构成合规、认证或放行结论。"
+        ),
+        "unimplemented": [
+            {
+                "requirement": "REQ-WP-204", "category": "待交付",
+                "detail": "尚缺由真实项目数据生成、可被外部评审独立复算的审核包样例",
+            },
+            {
+                "requirement": "REQ-WP-205", "category": "待人工验收",
+                "detail": "尚未由未参与实现的人完成独立模拟评审并归档记录",
+            },
+            {
+                "requirement": "REQ-WP-186", "category": "本期暂缓",
+                "detail": "SYS/HWE/MLE 等过程域证据模型未设计，仅登记声明文件是否存在",
+            },
+        ],
+        "open_questions": ["Q-1", "Q-2", "Q-3", "Q-4", "Q-5", "Q-6", "Q-9", "Q-10", "Q-11"],
+    }
+
+
 def _snapshot_objects(files: dict[str, bytes]) -> list[dict]:
     objects = []
     for name, raw in files.items():
@@ -101,7 +133,7 @@ def _unreferenced_artifacts(root: Path, files: dict[str, bytes]) -> dict[str, by
 
 
 def _index_html(objects: list[dict], aspice: dict, non_real: list[dict],
-                sod_exemptions: list[dict]) -> bytes:
+                sod_exemptions: list[dict], prd_status: dict) -> bytes:
     """生成人类可读的审核索引；只陈述快照事实，不作任何合规结论。"""
     esc = lambda value: html.escape(str(value if value is not None else ""), quote=True)
 
@@ -161,6 +193,13 @@ def _index_html(objects: list[dict], aspice: dict, non_real: list[dict],
         "</tr>"
         for item in unsigned_decisions
     ])
+    prd_rows = rows([
+        "<tr>"
+        f"<td>{esc(item.get('requirement'))}</td><td>{esc(item.get('category'))}</td>"
+        f"<td>{esc(item.get('detail'))}</td>"
+        "</tr>"
+        for item in prd_status.get("unimplemented") or []
+    ])
     body = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <title>审核包索引 — 仅供人工评审</title>
@@ -174,6 +213,12 @@ th{{background:#f3f4f6}}code{{font-size:12px}}
 <h1>审核包索引</h1>
 <p>本索引由 yuleosh 在单一快照点生成；包内 <code>manifest.json</code> 记录每个条目的 SHA-256 与字节数，可独立复算。</p>
 <div class="notice">完整性不等于人工批准。本索引不构成 ASPICE 认证或合规结论，最终判断必须由具备资质的人员作出。</div>
+<h2>适用 PRD 与未实现项</h2>
+<p>适用 PRD <code>{esc(prd_status.get('version'))}</code>（<code>{esc(prd_status.get('document'))}</code>）。</p>
+<p>{esc(prd_status.get('statement'))}</p>
+<table><thead><tr><th>需求</th><th>类别</th><th>说明</th></tr></thead>
+<tbody>{prd_rows}</tbody></table>
+<p>未决开放问题：{esc(', '.join(prd_status.get('open_questions') or []) or '无')}。</p>
 <h2>工作产品（{len(objects)}）</h2>
 <table><thead><tr><th>ID</th><th>类型</th><th>标题</th><th>状态</th><th>修订</th><th>SHA-256</th></tr></thead>
 <tbody>{object_rows}</tbody></table>
@@ -212,6 +257,9 @@ def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None
         "snapshot": json.loads(files["snapshot-integrity.json"]),
         "statement": "记录/指针/事件哈希链及执行原始文件在快照前复核；审核包仍需独立 verify_audit_pack。",
     })
+    # PRD §20.3：审核包标注适用 PRD 版本与未实现项，供外部评审判断完成度。
+    prd_status = _prd_status()
+    files["prd-status.json"] = _json_bytes(prd_status)
     # REQ-WP-195：审核包必须单列非真实执行项，供审核人员判断证据可用性。
     non_real = []
     for name, raw in sorted(files.items()):
@@ -263,10 +311,14 @@ def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None
             "count": len(unreferenced),
             "entries": sorted(unreferenced),
         })
-    files["index.html"] = _index_html(objects, aspice, non_real, sod_exemptions)
+    files["index.html"] = _index_html(objects, aspice, non_real, sod_exemptions, prd_status)
     manifest = {
         "format": "yuleosh-workproduct-audit-pack-v1", "created_at": _now(),
         "project_id": service.project_id, "baseline_id": baseline_id,
+        "prd": {
+            "document": prd_status["document"], "version": prd_status["version"],
+            "complete": prd_status["complete"],
+        },
         "entries": {name: {"sha256": _sha(raw), "size": len(raw)} for name, raw in sorted(files.items())},
     }
     if output_path is None:

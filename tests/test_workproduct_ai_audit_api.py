@@ -146,6 +146,29 @@ def test_audit_pack_snapshot_manifest_and_independent_verification(tmp_path):
             assert meta == {"sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw)}
 
 
+def test_audit_pack_annotates_prd_version_and_unimplemented_items(tmp_path):
+    """PRD §20.3 前置义务：审核包必须标注适用 PRD 版本与未实现项。"""
+    service = WorkProductService(tmp_path)
+    service.create("Requirement", {"title": "R", "content": long_doc()}, actor=actor())
+    path = create_audit_pack(service)
+
+    assert verify_audit_pack(path)["ok"] is True
+    with zipfile.ZipFile(path) as zf:
+        status = json.loads(zf.read("prd-status.json"))
+        index = zf.read("index.html").decode("utf-8")
+
+    assert status["version"] == "v1.1.0"
+    assert status["document"].endswith("spec-workproduct-evidence.md")
+    assert status["complete"] is False
+    requirements = {item["requirement"] for item in status["unimplemented"]}
+    assert {"REQ-WP-204", "REQ-WP-205"} <= requirements
+    # 已实现项不得混入未实现清单，否则审核人员无法据包内标注判断完成度。
+    assert "REQ-WP-048" not in requirements
+    assert "REQ-WP-099" not in requirements
+    assert "Q-9" in status["open_questions"]
+    assert "v1.1.0" in index and "未实现" in index
+
+
 def test_audit_pack_verifies_real_execution_and_execution_json_tamper(tmp_path):
     import sys
     service = WorkProductService(tmp_path)
