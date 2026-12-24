@@ -21,6 +21,7 @@ from yuleosh.evidence.workproduct_store import (
     RevisionConflict,
     _atomic_write,
     _fsync_dir,
+    _json_bytes,
     _sha,
     current_sha,
     event_sha,
@@ -221,3 +222,96 @@ def restore_snapshot_to_local(files: dict[str, bytes], project_dir: str | Path) 
     }
     _assert_same_evidence(summary, actual)
     return {"ok": True, "restored_to": str(Path(project_dir).resolve()), **summary}
+
+
+SNAPSHOT_MANIFEST = "snapshot-manifest.json"
+
+
+def write_snapshot(files: dict[str, bytes], snapshot_dir: str | Path) -> dict:
+    """Write a full snapshot plus a manifest of every file digest.
+
+    The manifest is a convenience index only: restore recomputes all record and
+    event digests independently, so a forged manifest cannot legitimise drift.
+    """
+    summary = validate_snapshot(files)
+    root = Path(snapshot_dir).resolve()
+    if root.exists() and any(root.iterdir()):
+        raise RevisionConflict(f"snapshot directory is not empty: {root}")
+    root.mkdir(parents=True, exist_ok=True)
+    file_digests: dict[str, str] = {}
+    for name, raw in sorted(files.items()):
+        if name == SNAPSHOT_MANIFEST or name.startswith("/") or ".." in Path(name).parts:
+            raise IntegrityError(f"unsafe snapshot member: {name}")
+        _atomic_write(root / name, raw)
+        file_digests[name] = _sha(raw)
+    manifest = {
+        "format": "yuleosh-evidence-snapshot-v1",
+        "files": file_digests,
+        "summary": summary,
+    }
+    _atomic_write(root / SNAPSHOT_MANIFEST, _json_bytes(manifest))
+    _fsync_dir(root)
+    return {"snapshot_dir": str(root), **summary}
+
+
+def read_snapshot(snapshot_dir: str | Path) -> dict[str, bytes]:
+    """Read a snapshot directory, rejecting missing or altered members."""
+    root = Path(snapshot_dir).resolve()
+    manifest = _load_json(_require_file(root / SNAPSHOT_MANIFEST), SNAPSHOT_MANIFEST)
+    if manifest.get("format") != "yuleosh-evidence-snapshot-v1":
+        raise IntegrityError("unsupported snapshot format")
+    digests = manifest.get("files")
+    if not isinstance(digests, dict) or not digests:
+        raise IntegrityError("snapshot manifest lists no evidence files")
+    files: dict[str, bytes] = {}
+    for name, expected in digests.items():
+        raw = _require_file(root / name)
+        if _sha(raw) != expected:
+            raise IntegrityError(f"snapshot member digest mismatch: {name}")
+        files[name] = raw
+    # Independent recomputation: the manifest summary is never trusted.
+    summary = validate_snapshot(files)
+    if summary != manifest.get("summary"):
+        raise IntegrityError("snapshot manifest summary does not match the evidence bytes")
+    return files
+
+
+def _require_file(path: Path) -> bytes:
+    if path.is_symlink() or not path.is_file():
+        raise IntegrityError(f"snapshot member missing or unsafe: {path}")
+    return path.read_bytes()
+
+
+def backup_postgres_to_snapshot(dsn: str | None, project_id: str,
+                                snapshot_dir: str | Path) -> dict:
+    """Export every revision/event/artifact of one project into a snapshot."""
+    from yuleosh.evidence.postgres_backend import PostgresBackend
+
+    backend = PostgresBackend(dsn, project_id)
+    files = backend.export_files()
+    return {"ok": True, "project_id": project_id, **write_snapshot(files, snapshot_dir)}
+
+
+def restore_snapshot_to_postgres(snapshot_dir: str | Path, dsn: str | None, project_id: str,
+                                 *, object_store: Any = None) -> dict:
+    """Restore a snapshot into an empty PostgreSQL project and re-verify it."""
+    from yuleosh.evidence.postgres_backend import PostgresBackend
+
+    files = read_snapshot(snapshot_dir)
+    expected = validate_snapshot(files)
+    target = PostgresBackend(dsn, project_id, object_store=object_store)
+    target.import_snapshot(files)
+    integrity = target.verify_integrity()
+    actual = {
+        "objects": integrity["objects"], "revisions": len(expected["revision_sha256"]),
+        "events": integrity["events"],
+        "revision_sha256": {
+            key: target.get(object_id, revision)["record_sha256"]
+            for key, (object_id, revision) in _revision_index(expected).items()
+        },
+        "event_sha256": [event["event_sha256"] for event in target.events()],
+    }
+    _assert_same_evidence(expected, actual)
+    if target.export_files() != files:
+        raise IntegrityError("restored bytes differ from the snapshot")
+    return {"ok": True, "restored_project": project_id, **expected}

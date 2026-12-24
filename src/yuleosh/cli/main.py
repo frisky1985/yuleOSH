@@ -356,6 +356,22 @@ def _build_parser() -> argparse.ArgumentParser:
                               help="PostgreSQL DSN (default: YULEOSH_EVIDENCE_DSN)")
     p_ev_migrate.add_argument("--object-store", default=None,
                               help="Optional content-addressed object store root")
+    p_ev_backup = evisub.add_parser(
+        "backup", help="Export one PostgreSQL project's evidence into a snapshot directory")
+    p_ev_backup.add_argument("--project-id", required=True, help="Source project id")
+    p_ev_backup.add_argument("--output", required=True, help="Empty snapshot directory")
+    p_ev_backup.add_argument("--dsn", default=None,
+                             help="PostgreSQL DSN (default: YULEOSH_EVIDENCE_DSN)")
+    p_ev_restore = evisub.add_parser(
+        "restore", help="Restore a snapshot into an empty project and re-verify every digest")
+    p_ev_restore.add_argument("--snapshot", required=True, help="Snapshot directory")
+    p_ev_restore.add_argument("--project-id", required=True, help="Target project id")
+    p_ev_restore.add_argument("--dsn", default=None,
+                              help="PostgreSQL DSN (default: YULEOSH_EVIDENCE_DSN)")
+    p_ev_restore.add_argument("--object-store", default=None,
+                              help="Optional content-addressed object store root")
+    p_ev_restore.add_argument("--local", default=None, dest="local_dir",
+                              help="Restore into this empty local project instead of PostgreSQL")
 
     # config — Profile 变更审计 (Sprint E)
     p_config = sub.add_parser("config", help="Configuration management (Sprint E)")
@@ -922,6 +938,9 @@ def main():
                 as_json=args.json,
             ))
         elif args.evidence_sub == "migrate":
+            from yuleosh.cli.commands.evidence import cmd_evidence
+            sys.exit(cmd_evidence(args))
+        elif args.evidence_sub in ("backup", "restore"):
             from yuleosh.cli.commands.evidence import cmd_evidence
             sys.exit(cmd_evidence(args))
         else:
