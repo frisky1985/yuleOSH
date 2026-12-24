@@ -46,12 +46,16 @@ def _dispatch_projects(method: str, parts: list, body: Any, query: dict,
                        handler=None) -> tuple:
     from yuleosh.api import desktop as _d
 
+    user = _d._desktop_user(handler)
+
     if not parts:
         # /api/v1/desktop/projects
         if method == "GET":
             return _json({"ok": True, "projects": workspace.list_projects()})
         if method == "POST":
-            return _create_project(body)
+            if not user:
+                return _json({"ok": False, "error": "Authentication required"}, 401)
+            return _create_project(body, user)
         return _json({"ok": False, "error": "Method not allowed"}, 405)
 
     project_id = parts[0]
@@ -251,7 +255,7 @@ def _dispatch_projects(method: str, parts: list, body: Any, query: dict,
 
 # ── Handlers ──────────────────────────────────────────────────────────────
 
-def _create_project(body: Any) -> tuple:
+def _create_project(body: Any, user: dict | None = None) -> tuple:
     data = body if isinstance(body, dict) else {}
     raw_name = data.get("name")
     name = raw_name.strip() if isinstance(raw_name, str) else ""
@@ -269,7 +273,12 @@ def _create_project(body: Any) -> tuple:
             "error": f"Unknown project template: {template_id}",
         }, 400)
     try:
-        meta = workspace.create_project(name, description)
+        actor = user or {}
+        meta = workspace.create_project(
+            name, description,
+            org_id=str(actor.get("org_id") or "") or None,
+            owner=str(actor.get("user_id") or "") or None,
+        )
     except ValueError as e:
         return _json({"ok": False, "error": str(e)}, 400)
 

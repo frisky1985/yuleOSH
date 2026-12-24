@@ -11,12 +11,17 @@ from yuleosh.api import desktop
 from yuleosh.ui import auth as ui_auth
 
 
-DEV = {"user_id": "dev-1", "email": "dev@example.test", "role": "developer"}
+DEV = {"user_id": "dev-1", "email": "dev@example.test", "role": "developer", "org_id": "org-1"}
 
 
 def _project(monkeypatch, tmp_path):
     monkeypatch.setenv("YULEOSH_DESKTOP_HOME", str(tmp_path / "ws"))
-    payload, status = desktop.handle_desktop("POST", "projects", {"name": "P"}, {})
+    original = desktop._desktop_user
+    desktop._desktop_user = lambda handler: DEV
+    try:
+        payload, status = desktop.handle_desktop("POST", "projects", {"name": "P"}, {})
+    finally:
+        desktop._desktop_user = original
     assert status == 201
     return payload["project"]["id"]
 

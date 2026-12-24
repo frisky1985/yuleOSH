@@ -106,7 +106,9 @@ def list_projects() -> list[dict]:
     return projects
 
 
-def create_project(name: str, description: str = "") -> dict:
+def create_project(name: str, description: str = "",
+                   org_id: Optional[str] = None,
+                   owner: Optional[str] = None) -> dict:
     """Create a new project with the standard artifact folder skeleton."""
     name = name.strip()
     if not name:
@@ -129,6 +131,8 @@ def create_project(name: str, description: str = "") -> dict:
         "id": project_id,
         "name": name,
         "description": description.strip(),
+        "org_id": org_id,
+        "owner": owner,
         "created_at": now,
         "updated_at": now,
         "pipeline_runs": 0,

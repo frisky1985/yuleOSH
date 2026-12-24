@@ -11,9 +11,17 @@ from yuleosh.ui import auth as ui_auth
 from yuleosh.ui import auth_extended
 
 
+SETUP = {"user_id": "setup-1", "email": "setup@example.test", "role": "developer", "org_id": "org-1"}
+
+
 def _project(monkeypatch, tmp_path):
     monkeypatch.setenv("YULEOSH_DESKTOP_HOME", str(tmp_path))
-    payload, status = desktop.handle_desktop("POST", "projects", {"name": "P"}, {})
+    original = desktop._desktop_user
+    desktop._desktop_user = lambda handler: SETUP
+    try:
+        payload, status = desktop.handle_desktop("POST", "projects", {"name": "P"}, {})
+    finally:
+        desktop._desktop_user = original
     assert status == 201
     return payload["project"]["id"]
 
@@ -76,7 +84,8 @@ def test_strict_mode_allows_authenticated_actor(monkeypatch, tmp_path):
     monkeypatch.setenv("YULEOSH_GOVERNANCE_STRICT", "1")
     monkeypatch.setattr(
         auth_extended, "verify_token",
-        lambda token: {"user_id": "dev-1", "email": "dev@example.test", "role": "developer"},
+        lambda token: {"user_id": "dev-1", "email": "dev@example.test", "role": "developer",
+                       "org_id": "org-1"},
     )
 
     payload, status = _call(
@@ -93,7 +102,8 @@ def test_strict_mode_allows_quality_manager_to_export_audit_pack(monkeypatch, tm
     monkeypatch.setenv("YULEOSH_GOVERNANCE_STRICT", "1")
     monkeypatch.setattr(
         auth_extended, "verify_token",
-        lambda token: {"user_id": "qm-1", "email": "qm@example.test", "role": "quality_manager"},
+        lambda token: {"user_id": "qm-1", "email": "qm@example.test", "role": "quality_manager",
+                       "org_id": "org-1"},
     )
 
     payload, status = _call(pid, "POST", "audit-pack", {}, handler=_handler("token"))

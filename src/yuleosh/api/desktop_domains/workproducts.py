@@ -109,6 +109,10 @@ def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
     denied = _deny(user, "", "")
     if denied:
         return denied
+    from yuleosh.api.desktop_domains._access import project_access_error
+    access_error = project_access_error(project_id, user)
+    if access_error:
+        return _json({"ok": False, "error": access_error[0]}, access_error[1])
     actor = _actor(user)
     service = _service(project_id)
     data = body if isinstance(body, dict) else {}
