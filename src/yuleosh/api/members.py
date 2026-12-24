@@ -216,6 +216,10 @@ def _update_role(org_id: Any, user_id_str: str, body: dict,
         log.error("member role update failed: %s", e)
         return json_error("角色更新失败，请稍后重试", 503)
 
+    _record_member_change(
+        current_user, updated["email"], "role_updated",
+        from_role=user.get("role"), to_role=updated.get("role"),
+    )
     return json_ok({
         "member": {
             "id": updated["id"],
@@ -224,6 +228,17 @@ def _update_role(org_id: Any, user_id_str: str, body: dict,
             "created_at": updated["created_at"],
         }
     })
+
+
+def _record_member_change(current_user: dict, email: str, change: str, **detail) -> None:
+    from yuleosh.audit.governance import record_identity_change
+
+    record_identity_change(
+        current_user.get("email") or current_user.get("user_id"),
+        email,
+        change,
+        **detail,
+    )
 
 
 def _delete_member(org_id: Any, user_id_str: str, current_user: dict) -> tuple[dict, int]:
@@ -254,6 +269,8 @@ def _delete_member(org_id: Any, user_id_str: str, current_user: dict) -> tuple[d
         log.error("member delete failed: %s", e)
         return json_error("成员移除失败，请稍后重试", 503)
 
+    _record_member_change(current_user, user.get("email", ""), "member_removed",
+                          role=user.get("role"))
     return json_ok({"deleted": int(user_id_str)})
 
 

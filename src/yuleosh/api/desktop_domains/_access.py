@@ -13,13 +13,36 @@
 
 from __future__ import annotations
 
+import logging
 import os
 
 _TRUE_FLAGS = {"1", "true", "yes", "on"}
+logger = logging.getLogger("yuleosh.access")
 
 
 def _strict() -> bool:
     return os.environ.get("YULEOSH_GOVERNANCE_STRICT", "").strip().lower() in _TRUE_FLAGS
+
+
+def _local_membership_ok(org_id, email) -> bool:
+    """本地数字组织回查成员表；外部组织标识无法回查时沿用已验签声明。"""
+    try:
+        local_id = int(str(org_id))
+    except (TypeError, ValueError):
+        return True
+    if not email:
+        return False
+    try:
+        from yuleosh.store import Store
+
+        members = Store().list_users(local_id)
+    except Exception:
+        logger.warning("membership lookup failed", exc_info=True)
+        return False
+    return any(
+        str(item.get("email") or "").lower() == str(email).lower()
+        for item in members
+    )
 
 
 def project_access_error(project_id: str, user: dict | None) -> tuple[str, int] | None:
@@ -47,5 +70,7 @@ def project_access_error(project_id: str, user: dict | None) -> tuple[str, int] 
     if owner and str(user.get("user_id") or "") == str(owner):
         return None
     if user.get("org_id") and str(user["org_id"]) == str(org_id):
-        return None
+        if _local_membership_ok(org_id, user.get("email")):
+            return None
+        return ("Authenticated identity is not a member of the project organization", 403)
     return ("Project belongs to another organization", 403)

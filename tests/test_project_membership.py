@@ -93,6 +93,27 @@ def test_non_strict_mode_keeps_demo_access(monkeypatch, tmp_path):
     assert status == 200
 
 
+def test_numeric_org_membership_is_verified(monkeypatch, tmp_path):
+    monkeypatch.setenv("OSH_HOME", str(tmp_path / "osh"))
+    from yuleosh.store import Store
+
+    store = Store()
+    store.create_user(1, "b@example.test", "reviewer")
+
+    a1 = {**A, "org_id": "1"}
+    pid = _project(monkeypatch, tmp_path, user=a1)
+    monkeypatch.setenv("YULEOSH_GOVERNANCE_STRICT", "1")
+
+    member = {**B, "org_id": "1"}
+    _, allowed = _call("GET", f"projects/{pid}/workproducts", user=member)
+    assert allowed == 200
+
+    outsider = {"user_id": "x", "email": "x@example.test", "role": "developer", "org_id": "1"}
+    payload, denied = _call("GET", f"projects/{pid}/workproducts", user=outsider)
+    assert denied == 403, payload
+    assert "member" in payload["error"].lower()
+
+
 def test_strict_mode_requires_identity_to_create_project(monkeypatch, tmp_path):
     monkeypatch.setenv("YULEOSH_DESKTOP_HOME", str(tmp_path))
     monkeypatch.setenv("YULEOSH_GOVERNANCE_STRICT", "1")

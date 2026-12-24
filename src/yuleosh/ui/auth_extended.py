@@ -218,20 +218,25 @@ def _check_and_record_failed_attempt(email: str) -> bool:
     the email is already blocked (the attempt is refused without counting).
     """
     now = int(time.time())
+    from yuleosh.audit.governance import record_login_failed
+
     with _SIGNIN_RATE_LIMIT._lock:
         entry = _SIGNIN_RATE_LIMIT._dict.get(email)
         if entry:
             attempts, window_start = entry
             if now - window_start > _RATE_WINDOW_SECONDS:
                 _SIGNIN_RATE_LIMIT._dict[email] = (1, now)
+                record_login_failed(email)
                 return True
             if attempts >= _MAX_SIGNIN_ATTEMPTS:
                 return False
             _SIGNIN_RATE_LIMIT._dict[email] = (attempts + 1, window_start)
+            record_login_failed(email)
             return True
         _SIGNIN_RATE_LIMIT._dict[email] = (1, now)
         if len(_SIGNIN_RATE_LIMIT._dict) > 1000 and hash(email) % 11 == 0:
             _cleanup_stale_rate_entries()
+        record_login_failed(email)
         return True
 
 
