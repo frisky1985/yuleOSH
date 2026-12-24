@@ -749,6 +749,114 @@ class PostgresBackend:
                 raise IntegrityError("raw SHA/size mismatch")
             return raw
 
+    def import_snapshot(self, files: dict[str, bytes]) -> dict:
+        """Insert a validated byte-exact snapshot into an empty project."""
+        from yuleosh.evidence.migrate import validate_snapshot
+
+        summary = validate_snapshot(files)
+        events = [
+            json.loads(line) for line in files["events.jsonl"].splitlines() if line.strip()
+        ]
+        head = json.loads(files["event-head.json"])
+        revisions: dict[str, list[int]] = {}
+        for key in files:
+            if key.startswith("objects/") and "/revisions/" in key:
+                object_id = key[len("objects/"):].split("/", 1)[0]
+                revision = int(key.rsplit("/", 1)[1].split(".")[0])
+                revisions.setdefault(object_id, []).append(revision)
+        with self._transaction() as cur:
+            self._verify_integrity(cur)
+            cur.execute(
+                "SELECT count(*) FROM evidence_objects WHERE project_id = %s",
+                (self.project_id,),
+            )
+            if int(cur.fetchone()[0]) != 0:
+                raise RevisionConflict("target project already contains evidence")
+            for object_id, numbers in sorted(revisions.items()):
+                current_raw = files[f"objects/{object_id}/current.json"]
+                current = json.loads(current_raw)
+                cur.execute(
+                    "INSERT INTO evidence_objects(project_id, object_id, object_type, "
+                    "current_revision, current_sha256, current_bytes, updated_at, updated_by) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        self.project_id, object_id, current["object_type"],
+                        current["revision"], current["current_sha256"], current_raw,
+                        current["updated_at"], current["updated_by"],
+                    ),
+                )
+                for revision in sorted(numbers):
+                    record_raw = files[f"objects/{object_id}/revisions/{revision}.json"]
+                    record = json.loads(record_raw)
+                    cur.execute(
+                        "INSERT INTO evidence_revisions(project_id, object_id, revision, "
+                        "object_type, record_sha256, record_bytes, created_at) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                        (
+                            self.project_id, object_id, revision, record["object_type"],
+                            record["record_sha256"], record_raw, record["created_at"],
+                        ),
+                    )
+                    self._store_artifacts(cur, record, {
+                        meta["path"]: files[meta["path"]]
+                        for meta in (record.get("artifacts") or {}).values()
+                    })
+            for event in events:
+                raw = _canonical(event)
+                cur.execute(
+                    "INSERT INTO evidence_events(project_id, sequence, event_id, object_id, "
+                    "object_type, revision, record_sha256, actor, event_type, timestamp, "
+                    "previous_event_sha256, event_sha256, event_bytes) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        self.project_id, event["sequence"], event["event_id"],
+                        event["object_id"], event["object_type"], event["revision"],
+                        event["record_sha256"], event["actor"], event["event_type"],
+                        event["timestamp"], event["previous_event_sha256"],
+                        event["event_sha256"], raw,
+                    ),
+                )
+            cur.execute(
+                "UPDATE evidence_projects SET event_head_sequence = %s, event_head_sha256 = %s "
+                "WHERE project_id = %s",
+                (int(head["sequence"]), head["event_sha256"], self.project_id),
+            )
+        integrity = self.verify_integrity()
+        if integrity["objects"] != summary["objects"] or integrity["events"] != summary["events"]:
+            raise IntegrityError("imported evidence does not match the snapshot")
+        return summary
+
+    def export_files(self) -> dict[str, bytes]:
+        """Complete byte-exact export (all revisions, pointers, events, artifacts)."""
+        with self._transaction() as cur:
+            self._verify_integrity(cur)
+            events = self._read_events(cur)
+            files: dict[str, bytes] = {
+                "events.jsonl": b"".join(_canonical(event) + b"\n" for event in events),
+                "event-head.json": _json_bytes({
+                    "sequence": len(events),
+                    "event_sha256": events[-1]["event_sha256"] if events else "",
+                }),
+            }
+            for object_id in self._object_ids(cur):
+                cur.execute(
+                    "SELECT current_bytes FROM evidence_objects WHERE project_id = %s "
+                    "AND object_id = %s",
+                    (self.project_id, object_id),
+                )
+                files[f"objects/{object_id}/current.json"] = bytes(cur.fetchone()[0])
+                cur.execute(
+                    "SELECT revision, record_bytes FROM evidence_revisions "
+                    "WHERE project_id = %s AND object_id = %s ORDER BY revision",
+                    (self.project_id, object_id),
+                )
+                for revision, record_bytes in cur.fetchall():
+                    record = json.loads(bytes(record_bytes))
+                    files[f"objects/{object_id}/revisions/{revision}.json"] = bytes(record_bytes)
+                    for stream, meta in (record.get("artifacts") or {}).items():
+                        files[meta["path"]] = self._artifact_bytes(cur, object_id, stream, meta)
+            return files
+
     def snapshot_files(self, baseline_id: str | None = None) -> dict[str, bytes]:
         with self._transaction() as cur:
             integrity = self._verify_integrity(cur)

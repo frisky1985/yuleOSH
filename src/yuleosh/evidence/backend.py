@@ -17,7 +17,6 @@ server backend lands.
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import Any, Callable, ContextManager, Protocol, runtime_checkable
 
 from yuleosh.evidence.workproduct_store import WorkProductStore
@@ -26,8 +25,6 @@ from yuleosh.evidence.workproduct_store import WorkProductStore
 @runtime_checkable
 class EvidenceBackend(Protocol):
     """Operations shared by every evidence backend."""
-
-    root: Path
 
     def locked(self, recover: bool = False) -> ContextManager["EvidenceBackend"]:
         ...
@@ -78,5 +75,5 @@ class LocalBackend(WorkProductStore):
 
     backend_name = "local"
 
-    def __init__(self, project_dir: str | os.PathLike[str]):
-        super().__init__(project_dir)
+    def __init__(self, project_dir: str | os.PathLike[str], read_only: bool = False):
+        super().__init__(project_dir, read_only=read_only)

@@ -348,6 +348,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ev_chain.add_argument("--check", action="store_true", help="Validate only, do not render HTML")
     p_ev_chain.add_argument("--render", action="store_true", help="Render HTML overview (default)")
     p_ev_chain.add_argument("--json", action="store_true", help="Print chain JSON")
+    p_ev_migrate = evisub.add_parser(
+        "migrate", help="Migrate one project's evidence into the central PostgreSQL store")
+    p_ev_migrate.add_argument("--source", required=True, help="Local project directory")
+    p_ev_migrate.add_argument("--project-id", required=True, help="Target project id")
+    p_ev_migrate.add_argument("--dsn", default=None,
+                              help="PostgreSQL DSN (default: YULEOSH_EVIDENCE_DSN)")
+    p_ev_migrate.add_argument("--object-store", default=None,
+                              help="Optional content-addressed object store root")
 
     # config — Profile 变更审计 (Sprint E)
     p_config = sub.add_parser("config", help="Configuration management (Sprint E)")
@@ -913,6 +921,9 @@ def main():
                 render=args.render or not args.check,
                 as_json=args.json,
             ))
+        elif args.evidence_sub == "migrate":
+            from yuleosh.cli.commands.evidence import cmd_evidence
+            sys.exit(cmd_evidence(args))
         else:
             # Legacy — show brief status
             print("📦 Generate ASPICE compliance evidence")

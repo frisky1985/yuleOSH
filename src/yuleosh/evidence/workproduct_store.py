@@ -199,7 +199,7 @@ def _atomic_write(path: Path, raw: bytes) -> None:
 class WorkProductStore:
     """Store rooted at ``<project>/.osh/workproducts``."""
 
-    def __init__(self, project_dir: str | os.PathLike[str]):
+    def __init__(self, project_dir: str | os.PathLike[str], read_only: bool = False):
         self.project_dir = Path(project_dir).resolve()
         self.root = self.project_dir / ".osh" / "workproducts"
         self.objects_dir = self.root / "objects"
@@ -208,20 +208,27 @@ class WorkProductStore:
         self.head_path = self.root / "event-head.json"
         self.lock_path = self.root / ".lock"
         self.recovery_path = self.root / "recovery-required"
-        self.root.mkdir(parents=True, exist_ok=True)
-        self.objects_dir.mkdir(exist_ok=True)
-        self.wal_dir.mkdir(exist_ok=True)
-        self.lock_path.touch(exist_ok=True)
-        with self.locked(recover=True):
-            if not self.events_path.exists():
-                _atomic_write(self.events_path, b"")
-            if not self.head_path.exists():
-                _atomic_write(self.head_path, _json_bytes({"sequence": 0, "event_sha256": ""}))
+        self.read_only = read_only
+        if read_only:
+            # Migration reads must not touch the source directory at all.
+            if not self.root.is_dir() or not self.lock_path.is_file():
+                raise NotFoundError(f"Work product store not found: {self.root}")
+        else:
+            self.root.mkdir(parents=True, exist_ok=True)
+            self.objects_dir.mkdir(exist_ok=True)
+            self.wal_dir.mkdir(exist_ok=True)
+            self.lock_path.touch(exist_ok=True)
+        with self.locked(recover=not read_only):
+            if not read_only:
+                if not self.events_path.exists():
+                    _atomic_write(self.events_path, b"")
+                if not self.head_path.exists():
+                    _atomic_write(self.head_path, _json_bytes({"sequence": 0, "event_sha256": ""}))
             self._verify_integrity_unlocked()
 
     @contextlib.contextmanager
     def locked(self, recover: bool = False) -> Iterator["WorkProductStore"]:
-        with self.lock_path.open("a+b") as lock:
+        with self.lock_path.open("rb" if self.read_only else "a+b") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             try:
                 if self.recovery_path.exists():
@@ -768,4 +775,27 @@ class WorkProductStore:
                     rel = meta["path"]
                     files[rel] = (self.root / rel).read_bytes()
             files["snapshot-integrity.json"] = _json_bytes(integrity)
+            return files
+
+    def export_files(self) -> dict[str, bytes]:
+        """Export every revision, pointer, event and artifact for migration.
+
+        Unlike ``snapshot_files`` (current revisions only), this is a complete
+        byte-exact copy: restored SHAs must equal the source SHAs.
+        """
+        with self.locked(recover=True):
+            self._verify_integrity_unlocked()
+            files: dict[str, bytes] = {
+                "events.jsonl": self.events_path.read_bytes(),
+                "event-head.json": self.head_path.read_bytes(),
+            }
+            for object_id in self._object_ids_unlocked():
+                files[f"objects/{object_id}/current.json"] = self._current_path(object_id).read_bytes()
+                revisions_dir = self._object_dir(object_id) / "revisions"
+                for path in sorted(revisions_dir.glob("*.json")):
+                    revision = int(path.stem)
+                    files[f"objects/{object_id}/revisions/{revision}.json"] = path.read_bytes()
+                    record = self._load_record_unlocked(object_id, revision)
+                    for meta in (record.get("artifacts") or {}).values():
+                        files[meta["path"]] = (self.root / meta["path"]).read_bytes()
             return files
