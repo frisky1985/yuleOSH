@@ -164,3 +164,35 @@ def test_snapshot_contains_event_log_and_object_records(backend, tmp_path):
     assert json.loads(snapshot["snapshot-integrity.json"]) == {
         "ok": True, "objects": 1, "events": 1,
     }
+
+
+def test_lock_scoped_operations_match_between_backends(backend):
+    with backend.locked(recover=True):
+        first = backend.new_object("Requirement", _data(), "alice", "WP-LOCK-1", "DRAFT")
+        second = backend.new_object("DesignItem", _data("D"), "alice", "WP-LOCK-2", "DRAFT")
+
+        def current_of(record):
+            return {
+                "id": record["id"], "object_type": record["object_type"], "revision": 1,
+                "sha256": record["record_sha256"], "status": "DRAFT",
+                "machine_check": None, "reviews": [], "test_run_ids": [],
+                "updated_at": record["updated_at"], "updated_by": record["updated_by"],
+            }
+
+        candidates = backend.commit_entries([
+            {"record": first, "current": current_of(first), "event_type": "created"},
+            {"record": second, "current": current_of(second), "event_type": "created"},
+        ], "alice", None)
+
+        assert [item["id"] for item in candidates] == ["WP-LOCK-1", "WP-LOCK-2"]
+        assert backend.integrity() == {"ok": True, "objects": 2, "events": 2}
+        assert backend.current("WP-LOCK-1")["title"] == "REQ-1"
+        assert backend.at_revision("WP-LOCK-1", 1)["title"] == "REQ-1"
+        assert backend.object_ids() == ["WP-LOCK-1", "WP-LOCK-2"]
+        assert [event["object_id"] for event in backend.read_events()] == [
+            "WP-LOCK-1", "WP-LOCK-2",
+        ]
+
+    staging = backend.staging_dir("RUN-STAGE-1")
+    assert staging.name == "RUN-STAGE-1"
+    assert staging.parent.name == "staging"

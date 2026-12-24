@@ -17,9 +17,12 @@ are never written.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import copy
 import json
 import os
+import tempfile
+from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from yuleosh.evidence.object_store import ObjectStore
@@ -42,6 +45,14 @@ from yuleosh.evidence.workproduct_store import (
 )
 
 _FIXED_ARTIFACTS = {"stdout": "stdout.bin", "stderr": "stderr.bin", "execution": "execution.json"}
+
+# Active (connection, cursor) for lock-scoped reads and validators.
+_ACTIVE_TX: contextvars.ContextVar[Any] = contextvars.ContextVar(
+    "yuleosh_evidence_active_tx", default=None,
+)
+
+# Schema DDL is idempotent but takes catalog locks; run it once per DSN/process.
+_SCHEMA_READY: set[str] = set()
 
 _SCHEMA = (
     """
@@ -182,14 +193,19 @@ class PostgresBackend:
         if not self.dsn and connect is None:
             raise ValueError("postgres DSN is required (pass dsn or set YULEOSH_EVIDENCE_DSN)")
         self._connect_override = connect
-        with self._connection() as conn:
-            with conn.cursor() as cur:
-                # Serialise schema creation across processes: concurrent DDL on
-                # the same tables would otherwise deadlock on catalog locks.
-                cur.execute("SELECT pg_advisory_xact_lock(hashtext('yuleosh.evidence.schema'))")
-                for statement in _SCHEMA:
-                    cur.execute(statement)
-            conn.commit()
+        schema_key = self.dsn or f"connect:{hex(id(connect))}"
+        if schema_key not in _SCHEMA_READY:
+            with self._connection() as conn:
+                with conn.cursor() as cur:
+                    # Serialise schema creation across processes: concurrent DDL
+                    # on the same tables would otherwise deadlock on catalog locks.
+                    cur.execute(
+                        "SELECT pg_advisory_xact_lock(hashtext('yuleosh.evidence.schema'))"
+                    )
+                    for statement in _SCHEMA:
+                        cur.execute(statement)
+                conn.commit()
+            _SCHEMA_READY.add(schema_key)
         with self._connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -220,34 +236,42 @@ class PostgresBackend:
 
     @contextlib.contextmanager
     def _transaction(self) -> Iterator[Any]:
-        """Single writer per project: serialise via advisory transaction lock."""
-        with self._connection() as conn:
-            try:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT pg_advisory_xact_lock(hashtext(%s))", (self.project_id,)
-                    )
-                    yield cur
-                conn.commit()
-            except BaseException:
-                conn.rollback()
-                raise
+        """Project-wide writer serialisation, re-entrant inside one context.
+
+        Any method called while this block is active (a validator, a
+        lock-scoped read) reuses the same cursor instead of opening a second
+        connection, which would self-deadlock on the advisory lock.
+        """
+        active = _ACTIVE_TX.get()
+        if active is not None:
+            yield active[1]
+            return
+        conn = self._connect()
+        cur = conn.cursor()
+        token = None
+        try:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.project_id,))
+            token = _ACTIVE_TX.set((conn, cur))
+            yield cur
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            if token is not None:
+                _ACTIVE_TX.reset(token)
+            cur.close()
+            conn.close()
+
+    def _with_cursor(self, fn):
+        with self._transaction() as cur:
+            return fn(cur)
 
     @contextlib.contextmanager
     def locked(self, recover: bool = False) -> Iterator["PostgresBackend"]:
         """Hold the project writer lock for the duration of the block."""
-        with self._connection() as conn:
-            try:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT pg_advisory_lock(hashtext(%s))", (self.project_id,))
-                yield self
-            finally:
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute("SELECT pg_advisory_unlock(hashtext(%s))", (self.project_id,))
-                    conn.commit()
-                finally:
-                    conn.close()
+        with self._transaction():
+            yield self
 
     # -- read helpers --------------------------------------------------------
 
@@ -520,6 +544,58 @@ class PostgresBackend:
         )
         return event["event_sha256"]
 
+    def _write_entries(self, cur, entries: list[dict], actor: Any,
+                       validator: Callable[[dict], Any] | None) -> list[dict]:
+        """Two-pass commit: validate every candidate, then write all entries."""
+        cur.execute(
+            "SELECT event_head_sequence, event_head_sha256 FROM evidence_projects "
+            "WHERE project_id = %s",
+            (self.project_id,),
+        )
+        head_sequence, previous = cur.fetchone()
+        prepared = []
+        for entry in entries:
+            record = entry["record"]
+            current = copy.deepcopy(entry["current"])
+            current["current_sha256"] = current_sha(current)
+            candidate = candidate_record(record, current)
+            if validator is not None:
+                validator(copy.deepcopy(candidate))
+            prepared.append((entry, record, current, candidate))
+        sequence = int(head_sequence)
+        for entry, record, current, candidate in prepared:
+            cur.execute(
+                "INSERT INTO evidence_objects(project_id, object_id, object_type, "
+                "current_revision, current_sha256, current_bytes, updated_at, updated_by) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (project_id, object_id) DO UPDATE SET "
+                "current_revision = EXCLUDED.current_revision, "
+                "current_sha256 = EXCLUDED.current_sha256, "
+                "current_bytes = EXCLUDED.current_bytes, "
+                "updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by",
+                (
+                    self.project_id, record["id"], record["object_type"],
+                    record["revision"], current["current_sha256"], _json_bytes(current),
+                    record["updated_at"], record["updated_by"],
+                ),
+            )
+            cur.execute(
+                "INSERT INTO evidence_revisions(project_id, object_id, revision, object_type, "
+                "record_sha256, record_bytes, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (project_id, object_id, revision) DO NOTHING",
+                (
+                    self.project_id, record["id"], record["revision"], record["object_type"],
+                    record["record_sha256"], _json_bytes(record), record["created_at"],
+                ),
+            )
+            if entry.get("artifact_bytes"):
+                self._store_artifacts(cur, record, entry["artifact_bytes"])
+            elif record.get("artifacts"):
+                self._verify_artifacts(cur, record)
+            sequence += 1
+            previous = self._append_event(cur, entry, record, actor, sequence, previous)
+        return [item[3] for item in prepared]
+
     def create(self, object_type: str, data: dict[str, Any], actor: Any = "",
                *, object_id: str | None = None, status: str = "DRAFT",
                artifact_bytes: dict[str, bytes] | None = None,
@@ -535,48 +611,17 @@ class PostgresBackend:
             )
             if cur.fetchone() is not None:
                 raise RevisionConflict(f"Object already exists: {record['id']}")
-            record_bytes = _json_bytes(record)
             current = {
                 "id": record["id"], "object_type": object_type, "revision": 1,
                 "sha256": record["record_sha256"], "status": status,
                 "machine_check": None, "reviews": [], "test_run_ids": [],
                 "updated_at": record["updated_at"], "updated_by": record["updated_by"],
             }
-            current["current_sha256"] = current_sha(current)
-            candidate = candidate_record(record, current)
-            if validator is not None:
-                validator(candidate)
-            cur.execute(
-                "INSERT INTO evidence_objects(project_id, object_id, object_type, "
-                "current_revision, current_sha256, current_bytes, updated_at, updated_by) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                (
-                    self.project_id, record["id"], object_type, 1,
-                    current["current_sha256"], _json_bytes(current),
-                    record["updated_at"], record["updated_by"],
-                ),
-            )
-            cur.execute(
-                "INSERT INTO evidence_revisions(project_id, object_id, revision, object_type, "
-                "record_sha256, record_bytes, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                (
-                    self.project_id, record["id"], 1, object_type,
-                    record["record_sha256"], record_bytes, record["created_at"],
-                ),
-            )
-            self._store_artifacts(cur, record, artifact_bytes)
-            cur.execute(
-                "SELECT event_head_sequence, event_head_sha256 FROM evidence_projects "
-                "WHERE project_id = %s",
-                (self.project_id,),
-            )
-            head = cur.fetchone()
-            self._append_event(
-                cur,
-                {"event_type": event_type, "details": details},
-                record, actor, int(head[0]) + 1, head[1],
-            )
-            return candidate
+            return self._write_entries(cur, [{
+                "record": record, "current": current,
+                "artifact_bytes": artifact_bytes or {},
+                "event_type": event_type, "details": details,
+            }], actor, validator)[0]
 
     def update_many(self, updates: list[dict[str, Any]], actor: Any = "",
                     validator: Callable[[dict], Any] | None = None) -> list[dict]:
@@ -584,14 +629,7 @@ class PostgresBackend:
             raise ValueError("updates must be a non-empty list")
         with self._transaction() as cur:
             self._verify_integrity(cur)
-            cur.execute(
-                "SELECT event_head_sequence, event_head_sha256 FROM evidence_projects "
-                "WHERE project_id = %s",
-                (self.project_id,),
-            )
-            head_sequence, previous = cur.fetchone()
-            sequence = int(head_sequence)
-            candidates = []
+            entries = []
             seen = set()
             for spec in updates:
                 object_id = str(spec.get("object_id") or "")
@@ -627,8 +665,8 @@ class PostgresBackend:
                         raise ValueError("data must be an object")
                     record = build_new_revision(current_merged, data, actor)
                     cur.execute(
-                        "SELECT 1 FROM evidence_revisions WHERE project_id = %s AND object_id = %s "
-                        "AND revision = %s",
+                        "SELECT 1 FROM evidence_revisions WHERE project_id = %s "
+                        "AND object_id = %s AND revision = %s",
                         (self.project_id, object_id, record["revision"]),
                     )
                     if cur.fetchone() is not None:
@@ -663,41 +701,13 @@ class PostgresBackend:
                     for key, value in pointer.items():
                         if key not in ("id", "object_type", "revision", "sha256"):
                             current[key] = copy.deepcopy(value)
-                current["current_sha256"] = current_sha(current)
-                candidate = candidate_record(record, current)
-                if validator is not None:
-                    validator(copy.deepcopy(candidate))
-                candidates.append(candidate)
-                cur.execute(
-                    "UPDATE evidence_objects SET current_revision = %s, current_sha256 = %s, "
-                    "current_bytes = %s, updated_at = %s, updated_by = %s "
-                    "WHERE project_id = %s AND object_id = %s",
-                    (
-                        record["revision"], current["current_sha256"], _json_bytes(current),
-                        record["updated_at"], record["updated_by"],
-                        self.project_id, object_id,
-                    ),
-                )
-                revision_sql = (
-                    "INSERT INTO evidence_revisions(project_id, object_id, revision, object_type, "
-                    "record_sha256, record_bytes, created_at) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s)"
-                )
-                if data is None:
-                    # A pointer transition republishes the identical immutable revision.
-                    revision_sql += " ON CONFLICT (project_id, object_id, revision) DO NOTHING"
-                cur.execute(
-                    revision_sql,
-                    (
-                        self.project_id, object_id, record["revision"], record["object_type"],
-                        record["record_sha256"], _json_bytes(record), record["created_at"],
-                    ),
-                )
-                if record.get("artifacts"):
-                    self._verify_artifacts(cur, record)
-                sequence += 1
-                previous = self._append_event(cur, spec, record, actor, sequence, previous)
-            return candidates
+                entries.append({
+                    "record": record, "current": current,
+                    "event_type": spec.get("event_type")
+                    or ("updated" if data is not None else "transition"),
+                    "details": spec.get("details"),
+                })
+            return self._write_entries(cur, entries, actor, validator)
 
     def update(self, object_id: str, data: dict[str, Any], expected_revision: int,
                actor: Any = "", *, event_type: str = "updated",
@@ -719,35 +729,78 @@ class PostgresBackend:
     def read_raw(self, run_id: str, stream: str) -> bytes:
         with self._transaction() as cur:
             self._verify_integrity(cur)
-            run = self._load_current(cur, run_id)
-            if run["object_type"] != "TestRun":
-                raise NotFoundError(f"TestRun not found: {run_id}")
-            meta = (run.get("artifacts") or {}).get(stream)
-            if not isinstance(meta, dict):
-                raise ValueError(f"unknown artifact stream: {stream}")
-            prefix = f"objects/{run_id}/artifacts/"
-            expected = meta.get("path")
-            if not isinstance(expected, str) or not expected.startswith(prefix):
-                raise IntegrityError("raw path identity mismatch")
-            suffix = expected[len(prefix):]
-            if not suffix or "/" in suffix or "\\" in suffix or ".." in suffix:
-                raise IntegrityError("raw path identity mismatch")
-            if stream in _FIXED_ARTIFACTS and suffix != _FIXED_ARTIFACTS[stream]:
-                raise IntegrityError("raw path identity mismatch")
-            cur.execute(
-                "SELECT path, sha256, size FROM evidence_artifacts "
-                "WHERE project_id = %s AND object_id = %s AND stream = %s",
-                (self.project_id, run_id, stream),
-            )
-            row = cur.fetchone()
-            if row is None or row[0] != expected:
-                raise IntegrityError("raw artifact missing")
-            raw = self._artifact_bytes(cur, run_id, stream, meta)
-            if row[1] != meta.get("sha256") or int(row[2]) != meta.get("size"):
-                raise IntegrityError("raw SHA/size mismatch")
-            if _sha(raw) != row[1] or len(raw) != int(row[2]):
-                raise IntegrityError("raw SHA/size mismatch")
-            return raw
+            return self._read_raw(cur, run_id, stream)
+
+    def _read_raw(self, cur, run_id: str, stream: str) -> bytes:
+        run = self._load_current(cur, run_id)
+        if run["object_type"] != "TestRun":
+            raise NotFoundError(f"TestRun not found: {run_id}")
+        meta = (run.get("artifacts") or {}).get(stream)
+        if not isinstance(meta, dict):
+            raise ValueError(f"unknown artifact stream: {stream}")
+        prefix = f"objects/{run_id}/artifacts/"
+        expected = meta.get("path")
+        if not isinstance(expected, str) or not expected.startswith(prefix):
+            raise IntegrityError("raw path identity mismatch")
+        suffix = expected[len(prefix):]
+        if not suffix or "/" in suffix or "\\" in suffix or ".." in suffix:
+            raise IntegrityError("raw path identity mismatch")
+        if stream in _FIXED_ARTIFACTS and suffix != _FIXED_ARTIFACTS[stream]:
+            raise IntegrityError("raw path identity mismatch")
+        cur.execute(
+            "SELECT path, sha256, size FROM evidence_artifacts "
+            "WHERE project_id = %s AND object_id = %s AND stream = %s",
+            (self.project_id, run_id, stream),
+        )
+        row = cur.fetchone()
+        if row is None or row[0] != expected:
+            raise IntegrityError("raw artifact missing")
+        raw = self._artifact_bytes(cur, run_id, stream, meta)
+        if row[1] != meta.get("sha256") or int(row[2]) != meta.get("size"):
+            raise IntegrityError("raw SHA/size mismatch")
+        if _sha(raw) != row[1] or len(raw) != int(row[2]):
+            raise IntegrityError("raw SHA/size mismatch")
+        return raw
+
+    # -- lock-scoped contract used by WorkProductService ---------------------
+
+    def current(self, object_id: str) -> dict:
+        return self._with_cursor(lambda cur: self._load_current(cur, object_id))
+
+    def at_revision(self, object_id: str, revision: int) -> dict:
+        return self._with_cursor(lambda cur: self._load_record(cur, object_id, revision))
+
+    def object_ids(self) -> list[str]:
+        return self._with_cursor(self._object_ids)
+
+    def read_events(self) -> list[dict]:
+        return self._with_cursor(self._read_events)
+
+    def read_raw_unlocked(self, run_id: str, stream: str) -> bytes:
+        return self._with_cursor(lambda cur: self._read_raw(cur, run_id, stream))
+
+    def integrity(self) -> dict:
+        return self._with_cursor(self._verify_integrity)
+
+    def new_object(self, object_type: str, data: dict[str, Any], actor: Any,
+                   object_id: str | None, status: str) -> dict:
+        if object_id is not None and (
+            not object_id or object_id in (".", "..") or any(c in object_id for c in "/\\")
+        ):
+            raise NotFoundError(f"Invalid object id: {object_id}")
+        return build_new_object(object_type, data, actor, object_id, status)
+
+    def commit_entries(self, entries: list[dict[str, Any]], actor: Any,
+                       validator: Callable[[dict], Any] | None) -> list[dict]:
+        return self._with_cursor(
+            lambda cur: self._write_entries(cur, entries, actor, validator)
+        )
+
+    def staging_dir(self, run_id: str) -> Path:
+        spool = Path(tempfile.gettempdir()) / (
+            f"yuleosh-evidence-{_sha((self.dsn + '|' + self.project_id).encode())[:12]}"
+        )
+        return spool / "staging" / run_id
 
     def import_snapshot(self, files: dict[str, bytes]) -> dict:
         """Insert a validated byte-exact snapshot into an empty project."""

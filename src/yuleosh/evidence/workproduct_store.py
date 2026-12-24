@@ -717,30 +717,33 @@ class WorkProductStore:
         }], actor, validator)[0]
 
     def read_raw(self, run_id: str, stream: str) -> bytes:
-        names = {"stdout": "stdout.bin", "stderr": "stderr.bin", "execution": "execution.json"}
         with self.locked(recover=True):
             self._verify_integrity_unlocked()
-            run = self._load_current_unlocked(run_id)
-            if run["object_type"] != "TestRun":
-                raise NotFoundError(f"TestRun not found: {run_id}")
-            meta = (run.get("artifacts") or {}).get(stream)
-            if not isinstance(meta, dict):
-                raise ValueError(f"unknown artifact stream: {stream}")
-            # REQ-WP-094：外部报告原件也需可读取，故按 artifacts 元数据取路径，
-            # 但仍强制"路径必须落在本对象 artifacts/ 单层之下"，不放宽身份校验。
-            prefix = f"objects/{run_id}/artifacts/"
-            expected = meta.get("path")
-            if not isinstance(expected, str) or not expected.startswith(prefix):
-                raise IntegrityError("raw path identity mismatch")
-            suffix = expected[len(prefix):]
-            if not suffix or "/" in suffix or "\\" in suffix or ".." in suffix:
-                raise IntegrityError("raw path identity mismatch")
-            if stream in names and suffix != names[stream]:
-                raise IntegrityError("raw path identity mismatch")
-            raw = (self.root / expected).read_bytes()
-            if meta.get("sha256") != _sha(raw) or meta.get("size") != len(raw):
-                raise IntegrityError("raw SHA/size mismatch")
-            return raw
+            return self._read_raw_unlocked(run_id, stream)
+
+    def _read_raw_unlocked(self, run_id: str, stream: str) -> bytes:
+        names = {"stdout": "stdout.bin", "stderr": "stderr.bin", "execution": "execution.json"}
+        run = self._load_current_unlocked(run_id)
+        if run["object_type"] != "TestRun":
+            raise NotFoundError(f"TestRun not found: {run_id}")
+        meta = (run.get("artifacts") or {}).get(stream)
+        if not isinstance(meta, dict):
+            raise ValueError(f"unknown artifact stream: {stream}")
+        # REQ-WP-094：外部报告原件也需可读取，故按 artifacts 元数据取路径，
+        # 但仍强制"路径必须落在本对象 artifacts/ 单层之下"，不放宽身份校验。
+        prefix = f"objects/{run_id}/artifacts/"
+        expected = meta.get("path")
+        if not isinstance(expected, str) or not expected.startswith(prefix):
+            raise IntegrityError("raw path identity mismatch")
+        suffix = expected[len(prefix):]
+        if not suffix or "/" in suffix or "\\" in suffix or ".." in suffix:
+            raise IntegrityError("raw path identity mismatch")
+        if stream in names and suffix != names[stream]:
+            raise IntegrityError("raw path identity mismatch")
+        raw = (self.root / expected).read_bytes()
+        if meta.get("sha256") != _sha(raw) or meta.get("size") != len(raw):
+            raise IntegrityError("raw SHA/size mismatch")
+        return raw
 
     def snapshot_files(self, baseline_id: str | None = None) -> dict[str, bytes]:
         """Return a consistent snapshot while holding the same transaction lock."""

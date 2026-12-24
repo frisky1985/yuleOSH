@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from yuleosh.desktop import signature as signing
-from yuleosh.evidence.backend import LocalBackend
+from yuleosh.evidence.backend import EvidenceBackend, LocalBackend
 from yuleosh.evidence.workproduct_store import (
     IntegrityError,
     NotFoundError,
@@ -302,7 +302,7 @@ def machine_findings(obj: dict) -> list[dict]:
 
 class WorkProductService:
     def __init__(self, project_dir: str | os.PathLike[str],
-                 store: "LocalBackend | None" = None,
+                 store: "EvidenceBackend | None" = None,
                  project_id: str | None = None):
         self.project_dir = Path(project_dir).resolve()
         self.project_id = project_id or self.project_dir.name
@@ -554,8 +554,8 @@ class WorkProductService:
         expected_sha = link.get("target_sha256") if link.get("target_id") else link.get("source_sha256")
         try:
             if unlocked:
-                other = self.store._load_current_unlocked(other_id)
-                other_at_link = self.store._load_record_unlocked(other_id, int(expected_revision))
+                other = self.store.current(other_id)
+                other_at_link = self.store.at_revision(other_id, int(expected_revision))
             else:
                 other = self.store.get(other_id)
                 other_at_link = self.store.get(other_id, int(expected_revision))
@@ -572,7 +572,7 @@ class WorkProductService:
             back_revision = reciprocal.get("target_revision") if reciprocal.get("target_id") else reciprocal.get("source_revision")
             back_sha = reciprocal.get("target_sha256") if reciprocal.get("target_id") else reciprocal.get("source_sha256")
             if unlocked:
-                item_at_link = self.store._load_record_unlocked(item["id"], int(back_revision))
+                item_at_link = self.store.at_revision(item["id"], int(back_revision))
             else:
                 item_at_link = self.store.get(item["id"], int(back_revision))
             if item_at_link["record_sha256"] != back_sha or item["definition_sha256"] != item_at_link["definition_sha256"]:
@@ -586,8 +586,8 @@ class WorkProductService:
 
     def _runs_for_case(self, case_id: str, unlocked: bool) -> list[dict]:
         if unlocked:
-            ids = self.store._object_ids_unlocked()
-            values = [self.store._load_current_unlocked(oid) for oid in ids]
+            ids = self.store.object_ids()
+            values = [self.store.current(oid) for oid in ids]
         else:
             values = self.store.list()
         return [item for item in values if item["object_type"] == "TestRun" and item.get("test_case_id") == case_id]
@@ -604,14 +604,13 @@ class WorkProductService:
         artifacts = run.get("artifacts") or {}
         for stream in ("stdout", "stderr", "execution"):
             try:
+                meta = artifacts[stream]
                 if unlocked:
-                    meta = artifacts[stream]
-                    raw = (self.store.root / meta["path"]).read_bytes()
+                    raw = self.store.read_raw_unlocked(run["id"], stream)
                     if _sha(raw) != meta["sha256"] or len(raw) != meta["size"]:
                         raise IntegrityError(f"{stream} raw SHA/size mismatch")
                 else:
                     raw = self.store.read_raw(run["id"], stream)
-                    meta = artifacts[stream]
                 if stream == "execution":
                     execution = json.loads(raw)
                     if execution.get("status") != run.get("status") or execution.get("exit_code") != run.get("exit_code"):
@@ -639,7 +638,7 @@ class WorkProductService:
         for link in candidate.get("links", []) or []:
             other_id = link.get("target_id") or link.get("source_id")
             try:
-                other = self.store._load_current_unlocked(other_id) if unlocked else self.store.get(other_id)
+                other = self.store.current(other_id) if unlocked else self.store.get(other_id)
                 if other["object_type"] == "TestCase":
                     cases.append(other)
                 elif other["object_type"] == "TestRun":
@@ -817,7 +816,7 @@ class WorkProductService:
                 # REQ-WP-007/008：有效期必须在同一事务锁内复核，关闭预检后过期的窗口。
                 locked_exemption = self._active_sod_exemption(
                     object_id, candidate["revision"], actor_id,
-                    events=self.store._read_events_unlocked(),
+                    events=self.store.read_events(),
                 )
                 if locked_exemption is None or locked_exemption.get("id") != sod_exemption.get("id"):
                     raise PermissionError("SoD exemption is not active for this approval")
@@ -1291,7 +1290,7 @@ class WorkProductService:
                 "kind": kind, "source": relative, "raw": target.read_bytes(),
                 "artifact": f"report_{index}_{safe_name}",
             })
-        staging = self.store.root / "staging" / run_id
+        staging = self.store.staging_dir(run_id)
         staging.mkdir(parents=True, exist_ok=False)
         stdout_path = staging / "stdout.bin"
         stderr_path = staging / "stderr.bin"
@@ -1428,7 +1427,7 @@ class WorkProductService:
         }
 
         def validate_run(candidate):
-            latest = self.store._load_current_unlocked(test_case_id)
+            latest = self.store.current(test_case_id)
             if expected_revision is not None and latest["revision"] != expected_revision:
                 raise RevisionConflict("TestCase changed while the process was running")
             if latest["definition_sha256"] != case["definition_sha256"]:
@@ -1479,11 +1478,11 @@ class WorkProductService:
             raise ValidationError("Duplicate baseline member")
         expected_revisions = expected_revisions or {}
         with self.store.locked(recover=True):
-            self.store._verify_integrity_unlocked()
+            self.store.integrity()
             members = []
             currents = []
             for object_id in member_ids:
-                item = self.store._load_current_unlocked(object_id)
+                item = self.store.current(object_id)
                 if object_id in expected_revisions and item["revision"] != int(expected_revisions[object_id]):
                     raise RevisionConflict(f"Baseline member revision conflict: {object_id}")
                 if item.get("status") != "APPROVED":
@@ -1556,7 +1555,7 @@ class WorkProductService:
                     "message": "冻结人是集合内全部成员的作者；请复核职责分离风险。",
                     "frozen_by": frozen_by,
                 })
-            record = self.store._new_object("Baseline", {
+            record = self.store.new_object("Baseline", {
                 "title": title.strip(), "content": "Frozen exact approved member revisions",
                 "metadata": {"frozen_by": frozen_by}, "members": members,
                 "sod_warnings": sod_warnings,
@@ -1570,7 +1569,7 @@ class WorkProductService:
             }
             entries = [{"record": record, "current": current, "event_type": "baseline-frozen"}]
             for item in currents:
-                old_record = self.store._load_record_unlocked(item["id"], item["revision"])
+                old_record = self.store.at_revision(item["id"], item["revision"])
                 pointer = {k: copy.deepcopy(item.get(k)) for k in ("machine_check", "reviews", "test_run_ids")}
                 pointer.update({
                     "id": item["id"], "object_type": item["object_type"],
@@ -1579,7 +1578,7 @@ class WorkProductService:
                 })
                 entries.append({"record": old_record, "current": pointer,
                                 "event_type": "baselined", "details": {"baseline_id": baseline_id}})
-            results = self.store._run_transaction(entries, actor, validator=None)
+            results = self.store.commit_entries(entries, actor, validator=None)
             return results[0]
 
     def diff_baselines(self, from_id: str, to_id: str) -> dict:

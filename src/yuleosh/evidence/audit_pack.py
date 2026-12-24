@@ -101,6 +101,14 @@ def _aspice_from_snapshot(objects: list[dict], project_dir: str | os.PathLike[st
     return build_aspice_view(objects, project_dir=project_dir)
 
 
+def _evidence_root(service) -> Path:
+    """Backend-owned evidence root; PostgreSQL backends have no local root."""
+    root = getattr(service.store, "root", None)
+    if isinstance(root, (str, os.PathLike)):
+        return Path(root)
+    return Path(service.project_dir) / ".osh" / "workproducts"
+
+
 def _unreferenced_artifacts(root: Path, files: dict[str, bytes]) -> dict[str, bytes]:
     """收集磁盘上存在但未被任何 TestRun 记录引用的原始证据。
 
@@ -296,7 +304,7 @@ def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None
         "count": len(sod_exemptions),
         "items": sod_exemptions,
     })
-    unreferenced = _unreferenced_artifacts(service.store.root, files)
+    unreferenced = _unreferenced_artifacts(_evidence_root(service), files)
     if unreferenced:
         files.update(unreferenced)
         files["unreferenced-evidence.json"] = _json_bytes({
@@ -318,7 +326,7 @@ def create_audit_pack(service, output_path: str | os.PathLike[str] | None = None
         "entries": {name: {"sha256": _sha(raw), "size": len(raw)} for name, raw in sorted(files.items())},
     }
     if output_path is None:
-        output = service.store.root / "audit-packs" / f"audit-{os.getpid()}-{hashlib.sha256(_canonical(manifest)).hexdigest()[:16]}.zip"
+        output = _evidence_root(service) / "audit-packs" / f"audit-{os.getpid()}-{hashlib.sha256(_canonical(manifest)).hexdigest()[:16]}.zip"
     else:
         output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)

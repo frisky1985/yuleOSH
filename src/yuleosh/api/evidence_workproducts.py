@@ -10,6 +10,7 @@ implementation of the work-product contract.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from yuleosh.api import json_error
@@ -28,6 +29,26 @@ def server_project_dir(project_id: str) -> Path:
     from yuleosh.api import OSH_HOME, resolve_osh_home
 
     return Path(resolve_osh_home(OSH_HOME)) / "projects" / project_id
+
+
+_BACKENDS: dict[tuple[str, str], object] = {}
+
+
+def _service_for(project_id: str) -> WorkProductService:
+    """PostgreSQL when a DSN is configured, else the server-local store."""
+    dsn = os.environ.get("YULEOSH_EVIDENCE_DSN", "").strip()
+    if dsn:
+        from yuleosh.evidence.postgres_backend import PostgresBackend
+
+        key = (dsn, project_id)
+        store = _BACKENDS.get(key)
+        if store is None:
+            store = PostgresBackend(dsn, project_id)
+            _BACKENDS[key] = store
+        return WorkProductService(
+            server_project_dir(project_id), store=store, project_id=project_id,
+        )
+    return WorkProductService(server_project_dir(project_id), project_id=project_id)
 
 
 def _valid_project_id(raw: str) -> bool:
@@ -61,7 +82,7 @@ def handle_evidence_workproducts(method: str, path_tail: str, body: dict, query:
     if access_error:
         return json_error(access_error[0], access_error[1])
 
-    service = WorkProductService(server_project_dir(project_id), project_id=project_id)
+    service = _service_for(project_id)
     from yuleosh.api.desktop_domains.workproducts import _dispatch_workproducts
 
     return _dispatch_workproducts(
