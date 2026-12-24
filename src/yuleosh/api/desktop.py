@@ -711,19 +711,39 @@ _REVIEW_DECISION_ACTION = {
 }
 
 
+_TRUE_FLAGS = {"1", "true", "yes", "on"}
+
+
+def _governance_strict() -> bool:
+    """是否启用严格治理模式（默认关闭，生产环境显式开启）。
+
+    开启后不提供 local-dev 兜底：没有可校验身份就拒绝，避免匿名批准、
+    冻结基线与导出证据。每次调用读取环境变量，便于部署切换与测试。
+    """
+    raw = os.environ.get("YULEOSH_GOVERNANCE_STRICT", "")
+    return raw.strip().lower() in _TRUE_FLAGS
+
+
 def _desktop_user(handler) -> Optional[dict]:
     """Resolve the acting user for desktop governance actions.
 
+    - 严格模式 → 无 handler 或未启用认证时一律返回 None（fail closed）。
     - 无 HTTP handler（进程内调用 / 测试）→ 本地管理员：调用方是受信宿主进程。
     - 本地免登录模式（桌面端默认）→ local-dev 管理员。
     - 启用认证 → 必须提供可校验的 Bearer/cookie 身份，否则返回 None（fail closed）。
     """
+    strict = _governance_strict()
+
     if handler is None:
+        if strict:
+            return None
         from yuleosh.api.middleware import _resolve_local_dev_user
         return _resolve_local_dev_user()
 
     from yuleosh.ui.auth import AUTH_ENABLED
     if not AUTH_ENABLED:
+        if strict:
+            return None
         from yuleosh.api.middleware import _resolve_local_dev_user
         return _resolve_local_dev_user()
 

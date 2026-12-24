@@ -151,6 +151,7 @@
 | `GIT_BRANCH` | _(见源码)_ |
 | `GIT_COMMIT` | _(见源码)_ |
 | `OSH_HOME` | _(见源码)_ |
+| `YULEOSH_GOVERNANCE_STRICT` | 严格治理模式：为 `1/true/yes/on` 时工作产品接口不提供 local-dev 兜底，无身份一律 401；默认关闭，仅生产/服务器部署启用 |
 
 ## 5. 调用示例
 
