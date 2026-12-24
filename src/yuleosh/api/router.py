@@ -119,6 +119,8 @@ _LAZY_HANDLERS.update({
     "desktop": ("yuleosh.api.desktop", "handle_desktop"),
     # Cloud-side receiver for desktop→cloud project sync.
     "desktop-sync": ("yuleosh.api.desktop_sync", "handle_desktop_sync"),
+    # Signed, session-less artifact download (capability URL, fails closed).
+    "evidence-blob": ("yuleosh.api.evidence_blob", "handle_evidence_blob"),
 })
 
 

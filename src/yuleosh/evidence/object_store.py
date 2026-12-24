@@ -161,7 +161,7 @@ def build_artifact_url(secret: str, base_path: str, *, project_id: str, object_i
     signature = hmac.new(
         str(secret).encode("utf-8"), _payload(grant, expires_at), hashlib.sha256,
     ).hexdigest()
-    return f"{base_path}?{urlencode({'expires': expires_at, 'sig': signature})}"
+    return f"{base_path}?{urlencode({'sha256': grant.sha256, 'expires': expires_at, 'sig': signature})}"
 
 
 def verify_artifact_url(secret: str, url: str, *, project_id: str, object_id: str,
