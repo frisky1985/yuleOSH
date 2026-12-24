@@ -1,0 +1,54 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "doc_readable",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:系统元素与边界",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:需求覆盖矩阵",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:接口定义",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "upstream_requirements_present",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "has_system_elements",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "coverage_matrix_consistent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "all_requirements_covered",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "no_unknown_requirements",
+      "passed": true,
+      "detail": ""
+    }
+  ],
+  "element_count": 1,
+  "covered_requirements": [
+    "SYS-REQ-001"
+  ]
+}
