@@ -81,6 +81,98 @@ def _actor_id(actor: Any) -> str:
     return str(actor or "").strip()
 
 
+def record_sha(record: dict) -> str:
+    body = {k: v for k, v in record.items() if k != "record_sha256"}
+    return _sha(_canonical(body))
+
+
+def definition_sha(record: dict) -> str:
+    return _sha(_canonical({
+        "title": record.get("title", ""),
+        "metadata": record.get("metadata", {}),
+        "content": record.get("content", ""),
+        "steps": record.get("steps"),
+    }))
+
+
+def current_sha(current: dict) -> str:
+    return _sha(_canonical({k: v for k, v in current.items() if k != "current_sha256"}))
+
+
+def event_sha(event: dict) -> str:
+    return _sha(_canonical({k: v for k, v in event.items() if k != "event_sha256"}))
+
+
+def candidate_record(record: dict, current: dict) -> dict:
+    """Merge an immutable revision with its current pointer for machine checks."""
+    candidate = copy.deepcopy(record)
+    for key, value in current.items():
+        if key not in ("sha256", "object_type", "id", "revision"):
+            candidate[key] = copy.deepcopy(value)
+    candidate.update({
+        "sha256": record["record_sha256"], "record_sha256": record["record_sha256"],
+        "object_id": record["id"], "type": record["object_type"],
+    })
+    return candidate
+
+
+def build_new_object(object_type: str, data: dict, actor: Any,
+                     object_id: str | None, status: str) -> dict:
+    if object_type not in OBJECT_TYPES:
+        raise ValueError(f"Unknown object type: {object_type}")
+    object_id = object_id or f"WP-{uuid.uuid4().hex[:16]}"
+    now = _now()
+    immutable = {
+        "id", "object_id", "object_type", "type", "revision", "sha256",
+        "record_sha256", "content_sha256", "definition_sha256", "status",
+        "machine_check", "reviews", "test_run_ids", "current_sha256",
+        "created_at", "created_by", "updated_at", "updated_by",
+    }
+    record = {k: copy.deepcopy(v) for k, v in data.items() if k not in immutable}
+    record.update({
+        "id": object_id, "object_type": object_type, "revision": 1,
+        "title": str(data.get("title") or ""),
+        "content": str(data.get("content") or ""),
+        "metadata": copy.deepcopy(data.get("metadata") or {}),
+        "created_at": now, "created_by": _actor_id(actor),
+        "updated_at": now, "updated_by": _actor_id(actor),
+    })
+    record["content_sha256"] = _sha(record["content"].encode("utf-8"))
+    record["definition_sha256"] = definition_sha(record)
+    record["record_sha256"] = record_sha(record)
+    return record
+
+
+def build_new_revision(current: dict, data: dict, actor: Any) -> dict:
+    immutable = {
+        "id", "object_id", "object_type", "type", "revision", "sha256",
+        "record_sha256", "content_sha256", "definition_sha256", "created_at",
+        "created_by", "updated_at", "updated_by", "status", "machine_check",
+        "reviews", "test_run_ids", "current_sha256",
+    }
+    excluded = immutable | set(data)
+    record = {k: copy.deepcopy(v) for k, v in current.items() if k not in excluded}
+    for key, value in data.items():
+        if key not in immutable:
+            record[key] = copy.deepcopy(value)
+    record.update({
+        "id": current["id"],
+        "object_type": current["object_type"],
+        "revision": current["revision"] + 1,
+        "created_at": current.get("created_at") or _now(),
+        "created_by": current.get("created_by") or _actor_id(actor),
+        "updated_at": _now(),
+        "updated_by": _actor_id(actor),
+    })
+    record.setdefault("title", "")
+    record.setdefault("content", "")
+    record.setdefault("metadata", {})
+    record["content_sha256"] = _sha(str(record.get("content") or "").encode("utf-8"))
+    record["definition_sha256"] = definition_sha(record)
+    record["record_sha256"] = record_sha(record)
+    return record
+
+
 def _fsync_dir(path: Path) -> None:
     fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
     try:
@@ -194,22 +286,16 @@ class WorkProductStore:
         return value
 
     def _record_sha(self, record: dict) -> str:
-        body = {k: v for k, v in record.items() if k != "record_sha256"}
-        return _sha(_canonical(body))
+        return record_sha(record)
 
     def _definition_sha(self, record: dict) -> str:
-        return _sha(_canonical({
-            "title": record.get("title", ""),
-            "metadata": record.get("metadata", {}),
-            "content": record.get("content", ""),
-            "steps": record.get("steps"),
-        }))
+        return definition_sha(record)
 
     def _current_sha(self, current: dict) -> str:
-        return _sha(_canonical({k: v for k, v in current.items() if k != "current_sha256"}))
+        return current_sha(current)
 
     def _event_sha(self, event: dict) -> str:
-        return _sha(_canonical({k: v for k, v in event.items() if k != "event_sha256"}))
+        return event_sha(event)
 
     def _read_events_unlocked(self) -> list[dict]:
         if self.events_path.is_symlink() or not self.events_path.is_file():
@@ -374,33 +460,7 @@ class WorkProductStore:
         return events
 
     def _new_revision(self, current: dict, data: dict, actor: Any) -> dict:
-        immutable = {
-            "id", "object_id", "object_type", "type", "revision", "sha256",
-            "record_sha256", "content_sha256", "definition_sha256", "created_at",
-            "created_by", "updated_at", "updated_by", "status", "machine_check",
-            "reviews", "test_run_ids", "current_sha256",
-        }
-        excluded = immutable | set(data)
-        record = {k: copy.deepcopy(v) for k, v in current.items() if k not in excluded}
-        for key, value in data.items():
-            if key not in immutable:
-                record[key] = copy.deepcopy(value)
-        record.update({
-            "id": current["id"],
-            "object_type": current["object_type"],
-            "revision": current["revision"] + 1,
-            "created_at": current.get("created_at") or _now(),
-            "created_by": current.get("created_by") or _actor_id(actor),
-            "updated_at": _now(),
-            "updated_by": _actor_id(actor),
-        })
-        record.setdefault("title", "")
-        record.setdefault("content", "")
-        record.setdefault("metadata", {})
-        record["content_sha256"] = _sha(str(record.get("content") or "").encode("utf-8"))
-        record["definition_sha256"] = self._definition_sha(record)
-        record["record_sha256"] = self._record_sha(record)
-        return record
+        return build_new_revision(current, data, actor)
 
     def _new_object(self, object_type: str, data: dict, actor: Any,
                     object_id: str | None, status: str) -> dict:
@@ -408,26 +468,7 @@ class WorkProductStore:
             raise ValueError(f"Unknown object type: {object_type}")
         object_id = object_id or f"WP-{uuid.uuid4().hex[:16]}"
         self._object_dir(object_id)  # validate the id
-        now = _now()
-        immutable = {
-            "id", "object_id", "object_type", "type", "revision", "sha256",
-            "record_sha256", "content_sha256", "definition_sha256", "status",
-            "machine_check", "reviews", "test_run_ids", "current_sha256",
-            "created_at", "created_by", "updated_at", "updated_by",
-        }
-        record = {k: copy.deepcopy(v) for k, v in data.items() if k not in immutable}
-        record.update({
-            "id": object_id, "object_type": object_type, "revision": 1,
-            "title": str(data.get("title") or ""),
-            "content": str(data.get("content") or ""),
-            "metadata": copy.deepcopy(data.get("metadata") or {}),
-            "created_at": now, "created_by": _actor_id(actor),
-            "updated_at": now, "updated_by": _actor_id(actor),
-        })
-        record["content_sha256"] = _sha(record["content"].encode("utf-8"))
-        record["definition_sha256"] = self._definition_sha(record)
-        record["record_sha256"] = self._record_sha(record)
-        return record
+        return build_new_object(object_type, data, actor, object_id, status)
 
     def _prepare_transaction(self, entries: list[dict], actor: Any,
                              validator: Callable[[dict], Any] | None) -> tuple[dict, list[dict]]:
@@ -454,14 +495,7 @@ class WorkProductStore:
             seen_ids.add(object_id)
             current = entry["current"]
             current["current_sha256"] = self._current_sha(current)
-            candidate = copy.deepcopy(record)
-            for key, value in current.items():
-                if key not in ("sha256", "object_type", "id", "revision"):
-                    candidate[key] = copy.deepcopy(value)
-            candidate.update({
-                "sha256": record["record_sha256"], "record_sha256": record["record_sha256"],
-                "object_id": object_id, "type": record["object_type"],
-            })
+            candidate = candidate_record(record, current)
             if validator is not None:
                 validator(copy.deepcopy(candidate))
             candidates.append(candidate)

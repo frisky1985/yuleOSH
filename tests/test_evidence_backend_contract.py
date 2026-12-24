@@ -9,19 +9,36 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tempfile
+import uuid
 
 import pytest
 
 from yuleosh.evidence.backend import EvidenceBackend, LocalBackend
 from yuleosh.evidence.workproduct_store import RevisionConflict
 
+_PG_SERVER = None
+
 
 def _local(tmp_path):
     return LocalBackend(tmp_path)
 
 
+def _postgres(tmp_path):
+    """Embedded PostgreSQL; the whole module skips when it is unavailable."""
+    import pgserver
+
+    global _PG_SERVER
+    if _PG_SERVER is None:
+        _PG_SERVER = pgserver.get_server(tempfile.mkdtemp(prefix="yuleosh-pg-"))
+    from yuleosh.evidence.postgres_backend import PostgresBackend
+
+    return PostgresBackend(_PG_SERVER.get_uri(), f"proj-{uuid.uuid4().hex[:12]}")
+
+
 BACKEND_FACTORIES = [
     pytest.param(_local, id="local"),
+    pytest.param(_postgres, id="postgres"),
 ]
 
 
