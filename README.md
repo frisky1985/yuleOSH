@@ -34,7 +34,7 @@
 
 ---
 
-> **🇬🇧 English** · [🇨🇳 中文](#yuleosh-嵌入式软件合规开发自动化平台)
+> **🇬🇧 English** · [🇨🇳 中文](#yuleosh-aspice-取证与追溯自动化平台)
 
 ---
 
@@ -453,7 +453,7 @@ Elastic License 2.0 — see [LICENSE](LICENSE) for details. Copyright (c) 2025 f
 
 ---
 
-# yuleOSH — 嵌入式软件合规开发自动化平台
+# yuleOSH ASPICE 取证与追溯自动化平台
 
 ## 📋 目录
 

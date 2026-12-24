@@ -125,7 +125,7 @@ v4 的双引擎假设是「AI 开发当钩子拉新，合规证据当锚留存�
 |---|---|---|
 | `README.md` 首屏 hero + tagline | 改为 v5 锚点叙事 | ✅ 2026-12-24 完成 |
 | `README.md` 中文「项目简介」段 | 改为 v5 取证锚点（英文段本就贴近 v5，未改） | ✅ 2026-12-24 完成 |
-| `README.md` 中文 H1（L456） | 仍为「嵌入式软件合规开发自动化平台」；与顶部锚点 `#yuleosh-…` 耦合，改动需同步锚点，暂留 | ⏳ 待决策 |
+| `README.md` 中文 H1（L456） | 改为「yuleOSH ASPICE 取证与追溯自动化平台」，顶部中文锚点同步为 `#yuleosh-aspice-取证与追溯自动化平台`（去掉破折号，避免锚点生成歧义） | ✅ 2026-12-24 完成 |
 | `docs/product/yuleOSH-product-blueprint.md` | 标注 v4 双引擎已收口 | ✅ 2026-12-24 完成 |
 | `frontend/src/app/page.tsx` Hero | H1 / 副标题 / badge 改为 v5（badge 的 “ASPICE Compliant” 已改为「ASPICE 合规辅助」） | ✅ 2026-12-24 完成 |
 | `index.html` / `pricing.html` / `docs/pricing.md` | **仓库中不存在**（旧定位文档引用的营销静态页不在本 checkout），无需处理 | ➖ 不适用 |
