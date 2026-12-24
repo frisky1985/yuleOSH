@@ -250,6 +250,12 @@
 | `YULEOSH_CI_SERVICE_TOKEN` | CI 服务账号共享令牌：匹配后身份为 `ci_service`，仅可执行测试与读取证据，不可批准、冻结基线或导出 |
 | `YULEOSH_DEV_JWT_SECRET` | _(见源码)_ |
 | `YULEOSH_GOVERNANCE_STRICT` | 严格治理模式：为 `1/true/yes/on` 时工作产品接口不提供 local-dev 兜底，无身份一律 401 |
+| `YULEOSH_OIDC_AUDIENCE` | OIDC 受众校验值；与 issuer、JWKS 同时配置后启用外部令牌校验 |
+| `YULEOSH_OIDC_EMAIL_CLAIM` | 邮箱声明名，默认 `email` |
+| `YULEOSH_OIDC_ISSUER` | OIDC 签发方；`iss` 命中的令牌走 JWKS 校验，不依赖本地会话 |
+| `YULEOSH_OIDC_JWKS_URL` | JWKS 端点，按 `kid` 缓存公钥 5 分钟，未知 `kid` 强制刷新一次 |
+| `YULEOSH_OIDC_ORG_CLAIM` | 组织声明名，默认 `org_id`，用于项目归属校验 |
+| `YULEOSH_OIDC_ROLE_CLAIM` | 角色声明名，默认 `role`；未知角色按 `viewer` 处理 |
 | `YULEOSH_HOST` | _(见源码)_ |
 | `YULEOSH_JWT_SECRET` | _(见源码)_ |
 | `YULEOSH_PORT` | _(见源码)_ |

@@ -400,6 +400,11 @@ def verify_token(token: str) -> dict | None:
     """
     if not token:
         return None
+    # M2.3：外部 IdP 令牌（iss 命中配置的 issuer）走 JWKS 校验，
+    # 不依赖本地会话；iss 不匹配时继续本地 HMAC 流程。
+    from yuleosh.ui import oidc
+    if oidc.configured() and oidc.peek_issuer(token) == oidc.issuer():
+        return oidc.verify_oidc_token(token)
     payload = _decode_token(token)
     if payload is None:
         return None
