@@ -247,6 +247,7 @@
 | `YULEASR_HOME` | _(见源码)_ |
 | `YULEOSH_API_KEY` | _(见源码)_ |
 | `YULEOSH_AUTH_DISABLED` | _(见源码)_ |
+| `YULEOSH_CI_SERVICE_TOKEN` | CI 服务账号共享令牌：匹配后身份为 `ci_service`，仅可执行测试与读取证据，不可批准、冻结基线或导出 |
 | `YULEOSH_DEV_JWT_SECRET` | _(见源码)_ |
 | `YULEOSH_GOVERNANCE_STRICT` | 严格治理模式：为 `1/true/yes/on` 时工作产品接口不提供 local-dev 兜底，无身份一律 401 |
 | `YULEOSH_HOST` | _(见源码)_ |

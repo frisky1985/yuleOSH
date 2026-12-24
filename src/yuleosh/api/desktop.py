@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -724,15 +725,41 @@ def _governance_strict() -> bool:
     return raw.strip().lower() in _TRUE_FLAGS
 
 
+def _ci_service_user(handler) -> Optional[dict]:
+    """CI 服务账号：配置共享令牌后按常量时间比对。
+
+    服务账号只用于执行测试与读取证据，不具备批准、基线与导出权限；
+    与人类身份分开命名，避免冲突地占用组织角色词表。
+    """
+    expected = os.environ.get("YULEOSH_CI_SERVICE_TOKEN", "")
+    if not expected or handler is None:
+        return None
+    from yuleosh.api.middleware import _extract_token
+
+    token = _extract_token(getattr(handler, "headers", {}) or {})
+    if not token or not hmac.compare_digest(token, expected):
+        return None
+    return {
+        "user_id": "ci-service",
+        "email": "ci-service@local",
+        "role": "ci_service",
+        "service_account": True,
+    }
+
+
 def _desktop_user(handler) -> Optional[dict]:
     """Resolve the acting user for desktop governance actions.
 
+    - 配置了 CI 服务令牌且请求携带匹配令牌 → `ci_service`（仅执行/读取）。
     - 严格模式 → 无 handler 或未启用认证时一律返回 None（fail closed）。
     - 无 HTTP handler（进程内调用 / 测试）→ 本地管理员：调用方是受信宿主进程。
     - 本地免登录模式（桌面端默认）→ local-dev 管理员。
     - 启用认证 → 必须提供可校验的 Bearer/cookie 身份，否则返回 None（fail closed）。
     """
     strict = _governance_strict()
+    service_user = _ci_service_user(handler)
+    if service_user:
+        return service_user
 
     if handler is None:
         if strict:

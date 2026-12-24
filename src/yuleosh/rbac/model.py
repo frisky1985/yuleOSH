@@ -49,8 +49,12 @@ from yuleosh.rbac.role_contract import (  # isort: skip
     ROLE_VIEWER,
 )
 
+# 服务账号不是组织角色，不进入 role_contract / 邀请词表；
+# 它只有执行与读取权限，避免「未知角色回退 developer」把 CI 提权。
+ROLE_CI_SERVICE = "ci_service"
+
 ALL_ROLES = [ROLE_ADMIN, ROLE_DEVELOPER, ROLE_REVIEWER, ROLE_AUDITOR,
-             ROLE_VIEWER, ROLE_QUALITY_MANAGER]
+             ROLE_VIEWER, ROLE_QUALITY_MANAGER, ROLE_CI_SERVICE]
 
 # Human-readable labels
 ROLE_LABELS = {
@@ -60,6 +64,7 @@ ROLE_LABELS = {
     ROLE_AUDITOR: "Auditor",
     ROLE_VIEWER: "Viewer",
     ROLE_QUALITY_MANAGER: "Quality Manager",
+    ROLE_CI_SERVICE: "CI Service Account",
 }
 
 
@@ -121,7 +126,7 @@ PERMISSION_MATRIX = {
     # ── Evidence ────────────────────────────────────────────────────────
     "evidence": {
         "view":       [ROLE_ADMIN, ROLE_DEVELOPER, ROLE_REVIEWER, ROLE_AUDITOR,
-                       ROLE_VIEWER, ROLE_QUALITY_MANAGER],
+                       ROLE_VIEWER, ROLE_QUALITY_MANAGER, ROLE_CI_SERVICE],
         "upload":     [ROLE_ADMIN, ROLE_DEVELOPER],
         "delete":     [ROLE_ADMIN],
         "export":     [ROLE_ADMIN, ROLE_REVIEWER, ROLE_AUDITOR, ROLE_QUALITY_MANAGER],
@@ -145,9 +150,9 @@ PERMISSION_MATRIX = {
     # ── Test / CI results ───────────────────────────────────────────────
     "test": {
         "view":       [ROLE_ADMIN, ROLE_DEVELOPER, ROLE_REVIEWER, ROLE_AUDITOR,
-                       ROLE_VIEWER, ROLE_QUALITY_MANAGER],
-        "run":        [ROLE_ADMIN, ROLE_DEVELOPER],
-        "upload":     [ROLE_ADMIN, ROLE_DEVELOPER],
+                       ROLE_VIEWER, ROLE_QUALITY_MANAGER, ROLE_CI_SERVICE],
+        "run":        [ROLE_ADMIN, ROLE_DEVELOPER, ROLE_CI_SERVICE],
+        "upload":     [ROLE_ADMIN, ROLE_DEVELOPER, ROLE_CI_SERVICE],
     },
 }
 
@@ -185,6 +190,8 @@ def get_role_from_user_info(user_info: Optional[dict]) -> str:
     if not user_info:
         return ROLE_AUDITOR  # Lowest access when unauthenticated
     role = user_info.get("role", "developer")
+    if role == ROLE_CI_SERVICE:
+        return ROLE_CI_SERVICE
     # 懒导入避免与 role_contract 的循环依赖（role_contract 顶部导入 model 的 ROLE_* 常量）。
     from yuleosh.rbac.role_contract import ROLE_TO_TIER
     return ROLE_TO_TIER.get(role, ROLE_DEVELOPER)
