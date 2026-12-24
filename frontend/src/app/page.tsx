@@ -94,18 +94,18 @@ export default function LandingPage() {
           <div className="text-center max-w-4xl mx-auto">
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-[#10b981]/30 bg-[#10b981]/5 text-[#10b981] text-xs font-medium mb-8">
               <span className="w-2 h-2 rounded-full bg-[#10b981] animate-pulse"></span>
-              🚗 ASPICE Compliant · 开源 · 14天免费试用 · Docker 自托管
+              🚗 ASPICE 合规辅助 · 开源 · 14天免费试用 · Docker 自托管
             </div>
 
             <h1 className="text-4xl sm:text-5xl md:text-7xl font-black tracking-tight leading-[1.1] mb-6">
-              <span className="gradient-text">一站式 ASPICE 合规</span><br />
-              <span className="text-[#e2e8f0]">AI 嵌入式开发平台</span>
+              <span className="gradient-text">ASPICE 取证与追溯自动化</span><br />
+              <span className="text-[#e2e8f0]">让审计证据长在流水线上</span>
             </h1>
 
             <p className="text-lg sm:text-xl text-[#94a3b8] max-w-3xl mx-auto mb-6 leading-relaxed">
-              <strong className="text-[#10b981]">Automotive SPICE compliant out of the box.</strong><br />
-              从自然语言需求到硬件测试固件，<strong className="text-[#e2e8f0]">AI Agent 全自动编排</strong>。
-              一站式覆盖需求管理、架构设计、代码生成、CI/CD 到 ASPICE 合规审计。
+              <strong className="text-[#10b981]">Audit-ready evidence, emitted by your firmware pipeline.</strong><br />
+              左边 spec 进，右边证据包出。<strong className="text-[#e2e8f0]">反假绿校验 · 双向追溯 · 一键证据包</strong>。
+              同一条流水线建固件、出证据，审计准备从两周缩到一次构建。
             </p>
 
             <p className="text-sm text-[#64748b] max-w-lg mx-auto mb-10">

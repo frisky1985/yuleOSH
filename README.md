@@ -1,8 +1,8 @@
 <div align="center">
   <h1>yuleOSH</h1>
-  <p><strong>嵌入式软件合规开发自动化平台<br>
-  Embedded Software Compliance Automation Platform<br>
-  AI 辅助 · SWE 全流程 · 证据包一键生成</strong></p>
+  <p><strong>让 ASPICE 审计证据成为研发流水线的自动副产物<br>
+  Audit-Ready Evidence, Emitted by Your Firmware Pipeline<br>
+  反假绿校验 · 双向追溯 · 一键证据包</strong></p>
 
   <!-- Badges -->
   <p>
@@ -448,7 +448,7 @@ Elastic License 2.0 — see [LICENSE](LICENSE) for details. Copyright (c) 2025 f
 ---
 
 <p align="center">
-  <sub>Built for embedded teams who ship quality firmware, fast.</sub>
+  <sub>Evidence your auditor can defend — grown from the pipeline that builds your firmware.</sub>
 </p>
 
 ---
@@ -474,9 +474,9 @@ Elastic License 2.0 — see [LICENSE](LICENSE) for details. Copyright (c) 2025 f
 
 ## 项目简介
 
-**yuleOSH** 是嵌入式软件合规开发自动化平台（ASPICE 辅助工具），由 AI 驱动，将自然语言需求自动转化为完整、CI/CD就绪的固件工程，辅助 Automotive SPICE 全部 **47 个过程域**（SWE/SYS/HWE/MLE/SUP/MAN/ACQ/SPL/PIM/REU/VAL）的合规证据准备。它用 AI 辅助流水线替代了需求工程、代码生成、审查、测试规划和合规证据收集中繁琐的人工环节。
+**yuleOSH** 是面向汽车电子软件团队的 **ASPICE 取证与追溯自动化平台**：让审计证据成为固件研发流水线的自动副产物。它把团队已有的工程动作（写 spec、构建、测试、CI）直接转成可审计的证据——覆盖 Automotive SPICE 全部 **47 个过程域**（SWE/SYS/HWE/MLE/SUP/MAN/ACQ/SPL/PIM/REU/VAL）的证据准备、确定性门禁判定、双向追溯矩阵，以及一键证据包。AI 辅助生成，审计现场能站得住的是证据本身。
 
-**一句话：** yuleOSH 接收需求描述，输出经过审查、测试、CI集成的固件，并附带 ASPICE 合规辅助证据——AI 辅助完成。
+**一句话：** yuleOSH 把审计准备从「审计前两周手工考古」变成「跑一次流水线、一键出证据包」——追溯矩阵、门禁判定与证据包，都产自建固件的那条流水线，而不是事后补出来的。
 
 ---
 
@@ -743,5 +743,5 @@ Elastic License 2.0 — 详见 [LICENSE](LICENSE)。Copyright (c) 2025 frisky198
 ---
 
 <p align="center">
-  <sub>为认真交付优质固件的嵌入式团队而构建。</sub>
+  <sub>审计能站得住的证据，长在建固件的那条流水线上。</sub>
 </p>
