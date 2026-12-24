@@ -22,6 +22,7 @@ import json
 import os
 from typing import Any, Callable, Iterator
 
+from yuleosh.evidence.object_store import ObjectStore
 from yuleosh.evidence.workproduct_store import (
     OBJECT_TYPES,
     IntegrityError,
@@ -171,16 +172,21 @@ class PostgresBackend:
 
     backend_name = "postgres"
 
-    def __init__(self, dsn: str | None, project_id: str, *, connect: Any = None):
+    def __init__(self, dsn: str | None, project_id: str, *, connect: Any = None,
+                 object_store: ObjectStore | None = None):
         if not str(project_id or "").strip():
             raise ValueError("project_id is required")
         self.project_id = str(project_id)
+        self.object_store = object_store
         self.dsn = dsn or os.environ.get("YULEOSH_EVIDENCE_DSN", "")
         if not self.dsn and connect is None:
             raise ValueError("postgres DSN is required (pass dsn or set YULEOSH_EVIDENCE_DSN)")
         self._connect_override = connect
         with self._connection() as conn:
             with conn.cursor() as cur:
+                # Serialise schema creation across processes: concurrent DDL on
+                # the same tables would otherwise deadlock on catalog locks.
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext('yuleosh.evidence.schema'))")
                 for statement in _SCHEMA:
                     cur.execute(statement)
             conn.commit()
@@ -324,6 +330,23 @@ class PostgresBackend:
             raise IntegrityError("event head indicates truncation or an incomplete commit")
         return events
 
+    def _artifact_bytes(self, cur, object_id: str, stream: str, meta: dict) -> bytes:
+        if self.object_store is not None:
+            try:
+                return self.object_store.get(meta["sha256"])
+            except NotFoundError as exc:
+                raise IntegrityError(f"execution artifact missing: {meta.get('path')}") from exc
+        cur.execute(
+            "SELECT b.content FROM evidence_artifacts a "
+            "JOIN evidence_blobs b ON b.sha256 = a.sha256 "
+            "WHERE a.project_id = %s AND a.object_id = %s AND a.stream = %s",
+            (self.project_id, object_id, stream),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise IntegrityError(f"execution artifact missing: {meta.get('path')}")
+        return bytes(row[0])
+
     def _verify_artifacts(self, cur, record: dict) -> None:
         artifacts = record.get("artifacts") or {}
         if not isinstance(artifacts, dict):
@@ -342,17 +365,17 @@ class PostgresBackend:
             if stream in _FIXED_ARTIFACTS and suffix != _FIXED_ARTIFACTS[stream]:
                 raise IntegrityError("execution artifact path identity mismatch")
             cur.execute(
-                "SELECT a.path, a.sha256, a.size, b.content FROM evidence_artifacts a "
-                "JOIN evidence_blobs b ON b.sha256 = a.sha256 "
-                "WHERE a.project_id = %s AND a.object_id = %s AND a.stream = %s",
+                "SELECT path, sha256, size FROM evidence_artifacts "
+                "WHERE project_id = %s AND object_id = %s AND stream = %s",
                 (self.project_id, object_id, stream),
             )
             row = cur.fetchone()
             if row is None:
                 raise IntegrityError(f"execution artifact missing: {expected_rel}")
-            path, sha256, size, content = row[0], row[1], int(row[2]), bytes(row[3])
+            path, sha256, size = row[0], row[1], int(row[2])
             if path != expected_rel or sha256 != meta.get("sha256") or size != meta.get("size"):
                 raise IntegrityError(f"execution artifact SHA/size mismatch: {expected_rel}")
+            content = self._artifact_bytes(cur, object_id, stream, meta)
             if _sha(content) != sha256 or len(content) != size:
                 raise IntegrityError(f"execution artifact SHA/size mismatch: {expected_rel}")
 
@@ -446,11 +469,14 @@ class PostgresBackend:
             sha256 = _sha(raw)
             if meta.get("sha256") != sha256 or meta.get("size") != len(raw):
                 raise IntegrityError(f"execution artifact SHA/size mismatch: {rel}")
-            cur.execute(
-                "INSERT INTO evidence_blobs(sha256, size, content) VALUES (%s, %s, %s) "
-                "ON CONFLICT (sha256) DO NOTHING",
-                (sha256, len(raw), raw),
-            )
+            if self.object_store is not None:
+                self.object_store.put(sha256, raw)
+            else:
+                cur.execute(
+                    "INSERT INTO evidence_blobs(sha256, size, content) VALUES (%s, %s, %s) "
+                    "ON CONFLICT (sha256) DO NOTHING",
+                    (sha256, len(raw), raw),
+                )
             cur.execute(
                 "INSERT INTO evidence_artifacts(project_id, object_id, stream, path, sha256, size) "
                 "VALUES (%s, %s, %s, %s, %s, %s) "
@@ -709,15 +735,14 @@ class PostgresBackend:
             if stream in _FIXED_ARTIFACTS and suffix != _FIXED_ARTIFACTS[stream]:
                 raise IntegrityError("raw path identity mismatch")
             cur.execute(
-                "SELECT a.path, a.sha256, a.size, b.content FROM evidence_artifacts a "
-                "JOIN evidence_blobs b ON b.sha256 = a.sha256 "
-                "WHERE a.project_id = %s AND a.object_id = %s AND a.stream = %s",
+                "SELECT path, sha256, size FROM evidence_artifacts "
+                "WHERE project_id = %s AND object_id = %s AND stream = %s",
                 (self.project_id, run_id, stream),
             )
             row = cur.fetchone()
             if row is None or row[0] != expected:
                 raise IntegrityError("raw artifact missing")
-            raw = bytes(row[3])
+            raw = self._artifact_bytes(cur, run_id, stream, meta)
             if row[1] != meta.get("sha256") or int(row[2]) != meta.get("size"):
                 raise IntegrityError("raw SHA/size mismatch")
             if _sha(raw) != row[1] or len(raw) != int(row[2]):
@@ -763,14 +788,7 @@ class PostgresBackend:
                 )
                 files[f"objects/{object_id}/current.json"] = bytes(cur.fetchone()[0])
                 record = self._load_record(cur, object_id, revision)
-                for meta in (record.get("artifacts") or {}).values():
-                    cur.execute(
-                        "SELECT b.content FROM evidence_blobs b WHERE b.sha256 = %s",
-                        (meta["sha256"],),
-                    )
-                    blob = cur.fetchone()
-                    if blob is None:
-                        raise IntegrityError("snapshot artifact missing")
-                    files[meta["path"]] = bytes(blob[0])
+                for stream, meta in (record.get("artifacts") or {}).items():
+                    files[meta["path"]] = self._artifact_bytes(cur, object_id, stream, meta)
             files["snapshot-integrity.json"] = _json_bytes(integrity)
             return files
