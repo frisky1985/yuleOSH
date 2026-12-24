@@ -129,7 +129,7 @@ v4 的双引擎假设是「AI 开发当钩子拉新，合规证据当锚留存�
 | `docs/product/yuleOSH-product-blueprint.md` | 标注 v4 双引擎已收口 | ✅ 2026-12-24 完成 |
 | `frontend/src/app/page.tsx` Hero | H1 / 副标题 / badge 改为 v5（badge 的 “ASPICE Compliant” 已改为「ASPICE 合规辅助」） | ✅ 2026-12-24 完成 |
 | `index.html` / `pricing.html` / `docs/pricing.md` | **仓库中不存在**（旧定位文档引用的营销静态页不在本 checkout），无需处理 | ➖ 不适用 |
-| 销售 deck / PoC 脚本 | 按五段叙事重写 | ⏳ |
+| 销售 deck / PoC 脚本 | 按五段叙事重写 | ✅ 2026-12-24 完成（`sales-deck-v5.md`、`poc-script-v5.md`；旧 `mvp-demo-script.md` 已标注被取代） |
 
 ---
 
