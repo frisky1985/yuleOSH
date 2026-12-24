@@ -793,6 +793,8 @@ def _authorize_review_action(user: Optional[dict], action: str,
     from yuleosh.rbac.model import check_role
 
     if not check_role(user, "review", action):
+        from yuleosh.audit.governance import record_denied
+        record_denied(user, "review", action)
         role = str(user.get("role") or "unknown")
         return _json({
             "ok": False,

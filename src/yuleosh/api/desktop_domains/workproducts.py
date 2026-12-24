@@ -48,6 +48,8 @@ def _deny(user: dict | None, resource: str, action: str) -> tuple | None:
     if resource:
         from yuleosh.rbac.model import check_role
         if not check_role(user, resource, action):
+            from yuleosh.audit.governance import record_denied
+            record_denied(user, resource, action)
             return _json({"ok": False, "error": f"Permission denied: {resource}.{action}"}, 403)
     return None
 
