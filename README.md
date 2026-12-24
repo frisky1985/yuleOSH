@@ -1,8 +1,8 @@
 <div align="center">
   <h1>yuleOSH</h1>
-  <p><strong>嵌入式软件合规开发自动化平台<br>
-  Embedded Software Compliance Automation Platform<br>
-  AI 辅助 · SWE 全流程 · 证据包一键生成</strong></p>
+  <p><strong>让 ASPICE 审计证据成为研发流水线的自动副产物<br>
+  Audit-Ready Evidence, Emitted by Your Firmware Pipeline<br>
+  反假绿校验 · 双向追溯 · 一键证据包</strong></p>
 
   <!-- Badges -->
   <p>
@@ -448,7 +448,7 @@ Elastic License 2.0 — see [LICENSE](LICENSE) for details. Copyright (c) 2025 f
 ---
 
 <p align="center">
-  <sub>Built for embedded teams who ship quality firmware, fast.</sub>
+  <sub>Evidence your auditor can defend — grown from the pipeline that builds your firmware.</sub>
 </p>
 
 ---
@@ -743,5 +743,5 @@ Elastic License 2.0 — 详见 [LICENSE](LICENSE)。Copyright (c) 2025 frisky198
 ---
 
 <p align="center">
-  <sub>为认真交付优质固件的嵌入式团队而构建。</sub>
+  <sub>审计能站得住的证据，长在建固件的那条流水线上。</sub>
 </p>
