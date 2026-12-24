@@ -45,20 +45,16 @@ def _local_membership_ok(org_id, email) -> bool:
     )
 
 
-def project_access_error(project_id: str, user: dict | None) -> tuple[str, int] | None:
-    """返回 (错误信息, 状态码)；None 表示允许访问。"""
+def access_error_for_meta(meta: dict | None, user: dict | None) -> tuple[str, int] | None:
+    """按项目元数据判定访问权；桌面与服务端共用同一套归属语义。"""
     if not _strict():
         return None
     if not user:
         return ("Authentication required", 401)
-
-    from yuleosh.desktop import workspace
-    from yuleosh.rbac.model import get_role_from_user_info
-
-    try:
-        meta = workspace._load_meta(project_id)
-    except FileNotFoundError:
+    if meta is None:
         return None  # 交由下游返回 404，避免把不存在当成越权
+
+    from yuleosh.rbac.model import get_role_from_user_info
 
     if get_role_from_user_info(user) == "admin":
         return None
@@ -74,3 +70,17 @@ def project_access_error(project_id: str, user: dict | None) -> tuple[str, int] 
             return None
         return ("Authenticated identity is not a member of the project organization", 403)
     return ("Project belongs to another organization", 403)
+
+
+def project_access_error(project_id: str, user: dict | None) -> tuple[str, int] | None:
+    """返回 (错误信息, 状态码)；None 表示允许访问。"""
+    if not _strict():
+        return None
+
+    from yuleosh.desktop import workspace
+
+    try:
+        meta = workspace._load_meta(project_id)
+    except FileNotFoundError:
+        return None  # 交由下游返回 404，避免把不存在当成越权
+    return access_error_for_meta(meta, user)

@@ -125,6 +125,13 @@ def handle_evidence(method: str, path_tail: str, body: dict, query: dict, handle
     project_id = _qp(query or {}, "project_id")
     current_user = kwargs.get("current_user") or {}
     org_id = current_user.get("org_id")
+    if path_tail == "workproducts" or path_tail.startswith("workproducts/"):
+        from yuleosh.api.evidence_workproducts import handle_evidence_workproducts
+
+        return handle_evidence_workproducts(
+            method, path_tail[len("workproducts"):].strip("/"), body, query,
+            handler, current_user=current_user,
+        )
     if path_tail == "generate" and method == "POST":
         return _generate_evidence(body)
     elif path_tail == "stage" and method == "POST":

@@ -104,17 +104,20 @@ def _pack_verify_path(project_id: str, raw: str) -> Path:
 
 
 def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
-              query: dict, handler=None) -> tuple:
-    user = _desktop_user(handler)
+              query: dict, handler=None, *, service: WorkProductService | None = None,
+              user: dict | None = None, access_check: bool = True) -> tuple:
+    if user is None:
+        user = _desktop_user(handler)
     denied = _deny(user, "", "")
     if denied:
         return denied
-    from yuleosh.api.desktop_domains._access import project_access_error
-    access_error = project_access_error(project_id, user)
-    if access_error:
-        return _json({"ok": False, "error": access_error[0]}, access_error[1])
+    if access_check:
+        from yuleosh.api.desktop_domains._access import project_access_error
+        access_error = project_access_error(project_id, user)
+        if access_error:
+            return _json({"ok": False, "error": access_error[0]}, access_error[1])
     actor = _actor(user)
-    service = _service(project_id)
+    service = service or _service(project_id)
     data = body if isinstance(body, dict) else {}
 
     if not parts:
@@ -401,9 +404,13 @@ def _dispatch(project_id: str, method: str, parts: list[str], body: Any,
 
 
 def _dispatch_workproducts(project_id: str, method: str, parts: list[str], body: Any,
-                           query: dict, handler=None) -> tuple:
+                           query: dict, handler=None, *,
+                           service: WorkProductService | None = None,
+                           user: dict | None = None,
+                           access_check: bool = True) -> tuple:
     try:
-        return _dispatch(project_id, method, parts, body, query, handler)
+        return _dispatch(project_id, method, parts, body, query, handler,
+                         service=service, user=user, access_check=access_check)
     except FileNotFoundError as exc:
         return _json({"ok": False, "error": str(exc)}, 404)
     except (RevisionConflict, InvalidTransition, issue_domain.InvalidTransition, IntegrityError, RecoveryRequired) as exc:
