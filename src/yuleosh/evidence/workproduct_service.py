@@ -22,11 +22,11 @@ from pathlib import Path
 from typing import Any
 
 from yuleosh.desktop import signature as signing
+from yuleosh.evidence.backend import LocalBackend
 from yuleosh.evidence.workproduct_store import (
     IntegrityError,
     NotFoundError,
     RevisionConflict,
-    WorkProductStore,
     _actor_id,
     _canonical,
     _json_bytes,
@@ -301,11 +301,12 @@ def machine_findings(obj: dict) -> list[dict]:
 
 
 class WorkProductService:
-    def __init__(self, project_dir: str | os.PathLike[str], store: WorkProductStore | None = None,
+    def __init__(self, project_dir: str | os.PathLike[str],
+                 store: "LocalBackend | None" = None,
                  project_id: str | None = None):
         self.project_dir = Path(project_dir).resolve()
         self.project_id = project_id or self.project_dir.name
-        self.store = store or WorkProductStore(self.project_dir)
+        self.store = store or LocalBackend(self.project_dir)
 
     def create(self, object_type: str, data: dict[str, Any] | None = None,
                actor: Any = None, status: str = "DRAFT", **fields: Any) -> dict:
