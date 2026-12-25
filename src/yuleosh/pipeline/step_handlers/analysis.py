@@ -36,8 +36,12 @@ __all__ = ["step_super_analysis", "step_hermes_prd", "step_internal_review"]
 # PRD section coverage guard (2026-08-13)
 # ------------------------------------------------------------------
 
-# Spec section IDs that the PRD must cover: `### SR-001`, `### SW-004`
-_SPEC_SECTION_ID_RE = re.compile(r"^#{2,4}\s+([A-Z]{2}-\d+)\b", re.IGNORECASE)
+# Spec section IDs that the PRD must cover: `### SR-001`, `### SW-004`,
+# `### BCM-DOOR-001`.  The middle segment is not limited to four letters —
+# ECU specs use `BCM-LIGHT-001` / `BCM-WIPER-001`; a narrower pattern silently
+# collects zero sections and turns this guard into a no-op.
+_SPEC_SECTION_ID_RE = re.compile(
+    r"^#{2,4}\s+([A-Z]{2,8}(?:-[A-Z]{2,8})?-\d+)\b", re.IGNORECASE)
 # PRD section heading carrying a spec ID: `### 4.1 硬件抽象层 (SR-001)`
 _PRD_COVERED_SECTION_RE = re.compile(r"\(?([A-Z]{2}-\d+)\)?", re.IGNORECASE)
 

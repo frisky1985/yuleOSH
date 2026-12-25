@@ -55,6 +55,17 @@ class TestExtractShalls:
         shalls = _extract_shalls(spec)
         assert [s["section"] for s in shalls] == ["SR-001", "SW-004"]
 
+    def test_tracks_compound_section_ids(self):
+        """ECU spec headings (BCM-LIGHT-001) must scope their SHALL statements."""
+        spec = (
+            "### BCM-LIGHT-001: Headlight Control\n"
+            "- The system SHALL control low beam via PWM\n"
+            "### BCM-WIPER-001: Wiper Speed Control\n"
+            "- The system SHALL control wiper motor speeds\n"
+        )
+        shalls = _extract_shalls(spec)
+        assert [s["section"] for s in shalls] == ["BCM-LIGHT-001", "BCM-WIPER-001"]
+
     def test_shall_not_kind(self):
         spec = "- Application modules SHALL NOT access registers\n"
         shalls = _extract_shalls(spec)
@@ -111,6 +122,22 @@ class TestExtractPrdRequirements:
         # heading itself contributes one requirement; the SHALL line another
         assert any(r["id"] == "FR-001" for r in reqs)
         assert any("run motor" in r["text"] for r in reqs)
+
+    def test_compound_section_ids_preserved(self):
+        """ECU spec IDs like BCM-LIGHT-001 must keep their full prefix parent."""
+        prd = (
+            "### 3.1 前照灯控制 (BCM-LIGHT-001)\n\n"
+            "| FR-010 | 远/近光 PWM 控制 | P0 | note |\n"
+            "### 3.2 转向灯控制 (BCM-LIGHT-002)\n\n"
+            "| FR-011 | 转向灯 1.5Hz | P0 | note |\n"
+            "### 1.1 系统初始化 (BCM-REQ-001)\n\n"
+            "| FR-001 | 上电初始化 | P0 | note |\n"
+        )
+        reqs = _extract_prd_requirements(prd)
+        sections = [r["section"] for r in reqs]
+        assert sections == ["BCM-LIGHT-001", "BCM-LIGHT-002", "BCM-REQ-001"]
+        # 旧正则会从 BCM-REQ-001 里截出 REQ-001 并丢弃 BCM-LIGHT-* 全部段落
+        assert "REQ-001" not in sections
 
     def test_freeform_keyword_lines(self):
         prd = (

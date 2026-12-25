@@ -150,3 +150,161 @@ def test_run_internal_verification_fails_final_report_without_facts(session):
 
     with pytest.raises(PipelineStepError):
         iv.run_internal_verification(session, "final-report", str(report))
+
+
+# ---------------------------------------------------------------------------
+# verify_super_analysis — per-section trace uniqueness
+# ---------------------------------------------------------------------------
+
+def _super_doc(session, understanding: str, priority: str) -> str:
+    return f"""# S.U.P.E.R Analysis
+
+> Source spec: {session.spec_path}
+
+## S — Situation
+Context.
+
+## U — Understanding
+{understanding}
+
+## P — Problem
+Objectives.
+
+## E — Execution
+Milestones.
+
+## R — Resources
+Tools.
+
+## P — Priority
+{priority}
+"""
+
+
+def test_verify_super_analysis_allows_same_requirement_in_understanding_and_priority(
+        session, tmp_path):
+    """同一个需求在 Understanding 与 Priority 各出现一次是提示词要求的合法输出。"""
+    doc = _super_doc(
+        session,
+        "- SR-001 — power-on self test is mandatory\n- SR-002 — watchdog feed is mandatory",
+        "- SR-001 — P0\n- SR-002 — P1",
+    )
+    path = tmp_path / "super-analysis.md"
+    path.write_text(doc, encoding="utf-8")
+
+    result = iv.verify_super_analysis(session, str(path))
+
+    assert result["status"] == "passed"
+    check = next(c for c in result["checks"] if c["name"] == "trace_rows_unique")
+    assert check["passed"] is True
+
+
+def test_verify_super_analysis_rejects_duplicate_trace_within_one_section(
+        session, tmp_path):
+    """同一章节内重复追溯同一需求仍必须失败。"""
+    doc = _super_doc(
+        session,
+        "- SR-001 — power-on self test\n- SR-001 — power-on self test (again)\n- SR-002 — watchdog",
+        "- SR-001 — P0\n- SR-002 — P1",
+    )
+    path = tmp_path / "super-analysis.md"
+    path.write_text(doc, encoding="utf-8")
+
+    result = iv.verify_super_analysis(session, str(path))
+
+    assert result["status"] == "failed"
+    check = next(c for c in result["checks"] if c["name"] == "trace_rows_unique")
+    assert check["passed"] is False
+    assert "SR-001" in check["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Compound requirement IDs (BCM-LIGHT-001 …)
+# ---------------------------------------------------------------------------
+
+COMPOUND_SPEC = """# BCM Specification
+
+### BCM-LIGHT-001: Headlight Control
+- The system SHALL control low beam via PWM.
+
+### BCM-WIPER-001: Wiper Speed Control
+- The system SHALL control wiper motor speeds.
+"""
+
+COMPOUND_PRD = """# PRD: bcm
+
+> Generated from spec: {spec_path}
+
+## Product Overview
+BCM body controller.
+
+## Goals & Success Metrics
+- Wake-up under 50 ms.
+
+## User Stories
+### US-01: 前照灯 (BCM-LIGHT-001)
+
+## Functional Requirements
+
+### 3.1 前照灯控制 (BCM-LIGHT-001)
+
+| 需求 ID | 描述 | 优先级 | 实现说明 |
+|---|---|---|---|
+| FR-001 | The system SHALL control low beam via PWM | P0 | duty mapping |
+
+### 4.1 雨刮速度控制 (BCM-WIPER-001)
+
+| 需求 ID | 描述 | 优先级 | 实现说明 |
+|---|---|---|---|
+| FR-002 | The system SHALL control wiper motor speeds | P0 | speed table |
+
+## Non-Functional Requirements
+- Real-time: 10 ms task cycle.
+
+## Acceptance Criteria
+- AC-01: low beam within 50 ms.
+
+## Out of Scope
+- Rear wiper.
+"""
+
+
+@pytest.fixture()
+def compound_session(tmp_path, monkeypatch):
+    monkeypatch.setenv("OSH_HOME", str(tmp_path))
+    monkeypatch.setenv("OSH_SESSIONS_DIR", str(tmp_path / "sessions"))
+    spec = tmp_path / "spec.md"
+    spec.write_text(COMPOUND_SPEC, encoding="utf-8")
+    return PipelineSession("iv-compound", str(spec))
+
+
+def test_verify_super_analysis_recognizes_compound_requirement_ids(
+        compound_session, tmp_path):
+    """中间段超过 4 个字母的需求 ID (BCM-LIGHT-001) 不能被追溯正则漏掉。"""
+    doc = _super_doc(
+        compound_session,
+        "- BCM-LIGHT-001 — headlight is contractual\n"
+        "- BCM-WIPER-001 — wiper speed is contractual",
+        "- BCM-LIGHT-001 — P0\n- BCM-WIPER-001 — P1",
+    )
+    path = tmp_path / "super-analysis.md"
+    path.write_text(doc, encoding="utf-8")
+
+    result = iv.verify_super_analysis(compound_session, str(path))
+
+    assert result["status"] == "passed"
+    assert result["requirement_ids"] == ["BCM-LIGHT-001", "BCM-WIPER-001"]
+
+
+def test_verify_prd_accepts_compound_requirement_ids(compound_session, tmp_path):
+    """PRD 用 (BCM-LIGHT-001) 标注章节时，不得被判成 invented spec section。"""
+    doc = COMPOUND_PRD.format(spec_path=compound_session.spec_path)
+    path = tmp_path / "prd.md"
+    path.write_text(doc, encoding="utf-8")
+
+    result = iv.verify_prd(compound_session, str(path))
+
+    failed = [c for c in result["checks"] if not c["passed"]]
+    assert result["status"] == "passed", failed
+    assert "BCM-LIGHT-001" in result["requirement_ids"]
+    assert result["uncovered_shalls"] == []
