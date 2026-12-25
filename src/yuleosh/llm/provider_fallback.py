@@ -62,7 +62,7 @@ log = logging.getLogger("llm.provider_fallback")
 # Constants
 # ═══════════════════════════════════════════════════════════════════════
 
-VALID_PROVIDERS: tuple = ("deepseek", "anthropic", "openai", "ollama", "mock")
+VALID_PROVIDERS: tuple = ("deepseek", "anthropic", "openai", "volcengine", "ollama", "mock")
 
 DEFAULT_FALLBACK_ORDER: tuple = ("deepseek", "anthropic", "openai", "ollama", "mock")
 
@@ -73,6 +73,8 @@ PROVIDER_KEY_ENVS: dict[str, tuple] = {
     # openai 也接受 LLM_API_KEY：自建 OpenAI 兼容端点（如本机 Ollama）通常
     # 填 LLM_API_KEY=任意非空串（见 PROVIDER_DEFAULT_MODELS / OpenAIProvider）。
     "openai": ("OPENAI_API_KEY", "LLM_API_KEY"),
+    # 火山引擎方舟（OpenAI 兼容）。
+    "volcengine": ("ARK_API_KEY", "VOLCENGINE_API_KEY", "LLM_API_KEY"),
     # ollama：本机本地模型，无需 API key（按可达性判断是否可用）。
     "ollama": (),
     "mock": (),
@@ -223,6 +225,11 @@ def provider_available(provider_name: str, provider: Any) -> bool:
 
             comp = resolve_openai_compat()
             if comp.get("api_key") or comp.get("base_url"):
+                return True
+        if name == "volcengine":
+            from yuleosh.secret_vault import resolve_provider_api_key
+
+            if resolve_provider_api_key("volcengine"):
                 return True
         return False
     return True

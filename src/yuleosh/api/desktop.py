@@ -73,17 +73,21 @@ log = logging.getLogger("api.desktop")
 # the desktop workspace and mirror it into the process environment, which
 # is what yuleosh.llm resolves at call time.
 
-LLM_PROVIDERS: tuple = ("deepseek", "openai", "anthropic", "mock")
+LLM_PROVIDERS: tuple = ("deepseek", "openai", "anthropic", "volcengine", "mock")
 
 # Provider → default API base URL (mirrors yuleosh.llm.providers.*).
 _LLM_DEFAULT_BASE_URLS: dict[str, str] = {
     "deepseek": "https://api.deepseek.com",
     "openai": "https://api.openai.com",
     "anthropic": "https://api.anthropic.com",
+    "volcengine": "https://ark.cn-beijing.volces.com/api/coding/v3",
 }
 
 # Provider → env vars consumed by the LLM provider implementations.
-_ALL_KEY_ENVS = ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
+_ALL_KEY_ENVS = (
+    "LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "ARK_API_KEY", "VOLCENGINE_API_KEY",
+)
 
 
 def _settings_path() -> Path:
@@ -392,10 +396,14 @@ def _update_llm_settings(body: Any) -> tuple:
 # green result means the endpoint, key and model name are all usable. Stats
 # are persisted so the settings dialog can show recent test history.
 
+_API_VERSION_SUFFIX = re.compile(r"/v\d+[a-z0-9]*$", re.IGNORECASE)
+
+
 def _llm_endpoint(base_url: str, path: str) -> str:
     base = (base_url or "").rstrip("/")
-    # Accept both root URLs and endpoints already ending in /v1.
-    if base.endswith("/v1"):
+    # Accept root URLs, ``/v1`` endpoints and versioned roots such as
+    # Volcengine Ark's ``.../api/coding/v3`` (request goes directly under it).
+    if _API_VERSION_SUFFIX.search(base):
         return f"{base}{path}"
     return f"{base}/v1{path}"
 

@@ -7,12 +7,18 @@ const PROVIDER_MODELS: Record<string, string[]> = {
   deepseek: ["deepseek-chat", "deepseek-v3", "deepseek-coder"],
   anthropic: ["claude-3-5-sonnet", "claude-3-opus", "claude-3-haiku"],
   openai: ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"],
+  volcengine: [
+    "doubao-seed-2-2-turbo-261215",
+    "kimi-k3-1-pro-261024",
+    "deepseek-v4-1-flash-261214",
+  ],
 };
 
 const PROVIDER_LABEL: Record<string, string> = {
   deepseek: "DeepSeek",
   anthropic: "Anthropic (Claude)",
   openai: "OpenAI (GPT)",
+  volcengine: "火山引擎方舟 (Ark)",
 };
 
 export default function LLMSettingsModal({

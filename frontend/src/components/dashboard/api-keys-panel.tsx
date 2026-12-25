@@ -28,6 +28,7 @@ const PROVIDERS: { value: string; label: string; kind: ProviderKind; defaultKey:
   { value: "deepseek", label: "DeepSeek", kind: "key", defaultKey: "DEEPSEEK_API_KEY" },
   { value: "openai", label: "OpenAI", kind: "key", defaultKey: "OPENAI_API_KEY" },
   { value: "anthropic", label: "Anthropic (Claude)", kind: "key", defaultKey: "ANTHROPIC_API_KEY" },
+  { value: "volcengine", label: "火山引擎方舟 (Ark)", kind: "key", defaultKey: "ARK_API_KEY" },
   { value: "embed", label: "Embed (YULEOSH_EMBED)", kind: "key", defaultKey: "YULEOSH_EMBED_API_KEY" },
   { value: "ollama", label: "Ollama（本机/自建端点）", kind: "endpoint", defaultKey: "LLM_BASE_URL" },
   { value: "custom", label: "自定义（OpenAI 兼容）", kind: "endpoint", defaultKey: "LLM_BASE_URL" },

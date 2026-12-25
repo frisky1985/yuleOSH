@@ -23,6 +23,7 @@ _LLM_KEY_ENVS: dict[str, tuple] = {
     "deepseek": ("DEEPSEEK_API_KEY", "LLM_API_KEY"),
     "openai": ("OPENAI_API_KEY", "LLM_API_KEY"),
     "anthropic": ("ANTHROPIC_API_KEY",),
+    "volcengine": ("ARK_API_KEY", "VOLCENGINE_API_KEY", "LLM_API_KEY"),
     "mock": (),
 }
 

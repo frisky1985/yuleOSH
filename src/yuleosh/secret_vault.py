@@ -39,6 +39,8 @@ PROVIDER_KEY_ENV: dict[str, tuple[str, ...]] = {
     "deepseek": ("DEEPSEEK_API_KEY", "LLM_API_KEY"),
     "anthropic": ("ANTHROPIC_API_KEY",),
     "openai": ("OPENAI_API_KEY", "LLM_API_KEY"),
+    # 火山引擎方舟：ARK_API_KEY 为官方约定名，VOLCENGINE_API_KEY 为兼容别名。
+    "volcengine": ("ARK_API_KEY", "VOLCENGINE_API_KEY", "LLM_API_KEY"),
     "embed": ("YULEOSH_EMBED_API_KEY",),
 }
 
@@ -55,6 +57,8 @@ ALLOWED_KEY_NAMES = {
     "DEEPSEEK_API_KEY",
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
+    "ARK_API_KEY",
+    "VOLCENGINE_API_KEY",
     "LLM_API_KEY",
     "LLM_BASE_URL",
     "LLM_MODEL",

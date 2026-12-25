@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 
 from yuleosh.secret_vault import resolve_openai_compat, resolve_provider_api_key
 import time
@@ -46,6 +47,25 @@ log = logging.getLogger("llm.providers.openai")
 
 DEFAULT_BASE_URL = "https://api.openai.com"
 DEFAULT_API_MODEL = "gpt-4o"
+
+# A base URL that already ends in an API version (``/v1``, ``/v3`` …) is the
+# full API root; otherwise the conventional ``/v1`` prefix is added.
+_VERSION_SUFFIX = re.compile(r"/v\d+[a-z0-9]*$", re.IGNORECASE)
+
+
+def chat_completions_url(base_url: str) -> str:
+    """Build ``.../chat/completions`` for OpenAI-compatible endpoints.
+
+    Handles both providers rooted at a host (``https://api.openai.com``) and
+    providers whose base URL already carries the version path, such as
+    Volcengine Ark's ``.../api/coding/v3``.
+    """
+    base = (base_url or "").strip().rstrip("/")
+    if not base:
+        base = DEFAULT_BASE_URL
+    if _VERSION_SUFFIX.search(base):
+        return f"{base}/chat/completions"
+    return f"{base}/v1/chat/completions"
 
 
 class OpenAIProvider(AbstractProvider):
@@ -78,6 +98,28 @@ class OpenAIProvider(AbstractProvider):
         return "openai"
 
     # ------------------------------------------------------------------
+    # Resolution hooks (overridden by OpenAI-compatible providers)
+    # ------------------------------------------------------------------
+
+    def _resolve_api_key(self) -> str:
+        compat = resolve_openai_compat()
+        return compat.get("api_key") or resolve_provider_api_key("openai") or ""
+
+    def _resolve_base_url(self) -> str:
+        compat = resolve_openai_compat()
+        return self._base_url_override or compat.get("base_url") or DEFAULT_BASE_URL
+
+    def _resolve_model(self, config: LLMConfig) -> str:
+        compat = resolve_openai_compat()
+        return config.model or compat.get("model") or DEFAULT_API_MODEL
+
+    def _missing_key_message(self) -> str:
+        return (
+            "OpenAI provider (openai): 缺少 API key，请配置环境变量 "
+            "OPENAI_API_KEY 或 LLM_API_KEY，或在「API 密钥」页新增 Ollama / 自定义端点"
+        )
+
+    # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
@@ -95,19 +137,15 @@ class OpenAIProvider(AbstractProvider):
         """
         # 统一取值链：环境变量优先，保险库（openai/ollama/custom 命名空间）
         # 兜底——使 UI 在「API 密钥」页配置的 Ollama / 自定义端点真正生效。
-        compat = resolve_openai_compat()
-        api_key = compat.get("api_key") or resolve_provider_api_key("openai") or ""
+        api_key = self._resolve_api_key()
         if not api_key:
-            raise RuntimeError(
-                "OpenAI provider (openai): 缺少 API key，请配置环境变量 "
-                "OPENAI_API_KEY 或 LLM_API_KEY，或在「API 密钥」页新增 Ollama / 自定义端点"
-            )
+            raise RuntimeError(self._missing_key_message())
 
         # OpenAI 兼容端点直接用 config.model（Ollama tag 等任意模型名）。
         # config.model 优先；UI 配置的 LLM_MODEL 经 vault 兜底。
-        api_model = config.model or compat.get("model") or DEFAULT_API_MODEL
-        base_url = self._base_url_override or compat.get("base_url") or DEFAULT_BASE_URL
-        url = f"{base_url}/v1/chat/completions"
+        api_model = self._resolve_model(config)
+        base_url = self._resolve_base_url()
+        url = chat_completions_url(base_url)
         # 流式为 opt-in：需同时满足 config.stream=True 且已提供 on_chunk 消费者，
         # 否则保持原非流式路径（请求体与旧实现字面一致）。
         streaming = bool(
@@ -165,7 +203,9 @@ class OpenAIProvider(AbstractProvider):
 
         choices = data.get("choices") or []
         if not choices:
-            raise RuntimeError(f"OpenAI provider (openai): 响应缺少 choices: {data}")
+            raise RuntimeError(
+                f"OpenAI provider ({self.provider_name}): 响应缺少 choices: {data}"
+            )
         choice = choices[0]
         content = choice.get("message", {}).get("content")
         if content is None:
@@ -239,7 +279,8 @@ class OpenAIProvider(AbstractProvider):
             ) as exc:
                 last_error = exc
                 log.warning(
-                    "OpenAI provider (openai): attempt %d/%d failed: %s",
+                    "OpenAI provider (%s): attempt %d/%d failed: %s",
+                    self.provider_name,
                     attempt,
                     max_retries,
                     exc,
@@ -248,6 +289,6 @@ class OpenAIProvider(AbstractProvider):
                     backoff = 1.0 * (2 ** (attempt - 1))
                     time.sleep(backoff)
         raise RuntimeError(
-            f"OpenAI provider (openai): LLM 请求在 {max_retries} 次重试后失败: "
+            f"OpenAI provider ({self.provider_name}): LLM 请求在 {max_retries} 次重试后失败: "
             f"{last_error}"
         ) from last_error

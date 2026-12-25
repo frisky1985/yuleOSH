@@ -10,6 +10,7 @@ from yuleosh.llm.providers.base import (
 from yuleosh.llm.providers.deepseek import DeepSeekProvider
 from yuleosh.llm.providers.mock import MockProvider
 from yuleosh.llm.providers.openai import OpenAIProvider
+from yuleosh.llm.providers.volcengine import VolcengineProvider
 
 __all__ = [
     "PRICING_TABLE",
@@ -20,4 +21,5 @@ __all__ = [
     "LLMResponse",
     "MockProvider",
     "OpenAIProvider",
+    "VolcengineProvider",
 ]

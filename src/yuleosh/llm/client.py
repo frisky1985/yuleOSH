@@ -95,13 +95,14 @@ TASK_RAG_SOURCES: Dict[str, List[str]] = {
 # LLM_MODEL env 覆盖模型名（保持既有 chat_completion 语义）；provider
 # 随 env 或模型名推断。LLM_BASE_URL / LLM_API_KEY 由 provider 层读取。
 
-VALID_PROVIDERS: tuple = ("deepseek", "anthropic", "openai", "mock")
+VALID_PROVIDERS: tuple = ("deepseek", "anthropic", "openai", "volcengine", "mock")
 
 # Provider env 覆盖时使用的默认模型（与 docs/llm-strategy.md 路由表一致）。
 PROVIDER_DEFAULT_MODELS: dict[str, str] = {
     "anthropic": "claude-4-sonnet",
     "deepseek": "deepseek-v4",
     "openai": "gpt-4o",
+    "volcengine": "doubao-seed-2-2-turbo-261215",
     "mock": "deepseek-v4",
 }
 
@@ -111,6 +112,7 @@ PROVIDER_MODEL_MAP: dict[str, str] = {
     "claude-4-haiku": "anthropic",
     "deepseek-v4": "deepseek",
     "gpt-4o": "openai",
+    "doubao-seed-2-2-turbo-261215": "volcengine",
 }
 
 
@@ -226,6 +228,9 @@ def _get_provider(provider_name: str) -> AbstractProvider:
         elif provider_name == "openai":
             from yuleosh.llm.providers.openai import OpenAIProvider
             _PROVIDER_REGISTRY[provider_name] = OpenAIProvider()
+        elif provider_name == "volcengine":
+            from yuleosh.llm.providers.volcengine import VolcengineProvider
+            _PROVIDER_REGISTRY[provider_name] = VolcengineProvider()
         elif provider_name == "ollama":
             from yuleosh.llm.providers.ollama import OllamaProvider
             _PROVIDER_REGISTRY[provider_name] = OllamaProvider()
@@ -1031,21 +1036,31 @@ def chat_completion(
     import urllib.request as _ur
     import urllib.error as _ue
 
-    api_key = (
-        _os.environ.get("LLM_API_KEY")
-        or _os.environ.get("DEEPSEEK_API_KEY")
-        or _os.environ.get("OPENAI_API_KEY")
-        or ""
+    provider_name = _os.environ.get("YULEOSH_LLM_PROVIDER", "").strip().lower()
+    if provider_name == "volcengine":
+        from yuleosh.llm.providers.volcengine import (
+            DEFAULT_API_MODEL as _ARK_MODEL,
+            DEFAULT_BASE_URL as _ARK_BASE,
+        )
+
+        default_base, default_model = _ARK_BASE, _ARK_MODEL
+        key_envs = ("ARK_API_KEY", "VOLCENGINE_API_KEY", "LLM_API_KEY")
+    else:
+        default_base, default_model = "https://api.deepseek.com", "deepseek-chat"
+        key_envs = ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY")
+
+    api_key = next(
+        (_os.environ.get(env, "") for env in key_envs if _os.environ.get(env)), ""
     )
     if not api_key:
         # SEC-PK: fall back to the encrypted vault (env-first above).
         from yuleosh.secret_vault import resolve_api_key
 
         api_key = resolve_api_key(
-            "LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", provider="deepseek"
+            *key_envs, provider="volcengine" if provider_name == "volcengine" else "deepseek"
         )
-    base_url = _os.environ.get("LLM_BASE_URL", "https://api.deepseek.com").rstrip("/")
-    model = _os.environ.get("LLM_MODEL", "deepseek-chat")
+    base_url = _os.environ.get("LLM_BASE_URL", default_base).rstrip("/")
+    model = _os.environ.get("LLM_MODEL", default_model)
 
     if not api_key:
         # 外部无 key：若启用本地降级且本机 Ollama 可用，直接用本地模型产出真实
@@ -1064,7 +1079,9 @@ def chat_completion(
                 log.warning("无外部 key 且本地 Ollama 降级失败，回退无 key 错误: %s", local_exc)
         raise RuntimeError("No LLM API key found in environment")
 
-    url = f"{base_url}/v1/chat/completions"
+    from yuleosh.llm.providers.openai import chat_completions_url
+
+    url = chat_completions_url(base_url)
     body = {
         "model": model,
         "messages": [
@@ -1086,7 +1103,7 @@ def chat_completion(
             # 解析出的 model/base_url 回填，让前端 reset 帧显示真实模型/提供方。
             emitter.model = model
             if not emitter.provider:
-                emitter.provider = (
+                emitter.provider = provider_name or (
                     "deepseek" if "deepseek" in base_url else "openai-compatible"
                 )
             streamed = _stream_legacy_chat(

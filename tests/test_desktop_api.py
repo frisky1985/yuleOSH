@@ -2617,7 +2617,9 @@ class TestLLMSettings:
         assert resp["model"] == ""
         assert resp["base_url"] == ""
         assert resp["default_model"] == "deepseek-v4"
-        assert resp["providers"] == ["deepseek", "openai", "anthropic", "mock"]
+        assert resp["providers"] == [
+            "deepseek", "openai", "anthropic", "volcengine", "mock",
+        ]
         assert resp["api_key_set"] is False
         assert resp["api_key_masked"] == ""
 

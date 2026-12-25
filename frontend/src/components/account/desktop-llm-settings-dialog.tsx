@@ -19,6 +19,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   deepseek: "DeepSeek",
   openai: "OpenAI / 兼容端点",
   anthropic: "Anthropic",
+  volcengine: "火山引擎方舟（Ark，OpenAI 兼容）",
   mock: "Mock（离线演示，无需 Key）",
 };
 
@@ -295,7 +296,7 @@ export function DesktopLLMSettingsDialog({ open, onOpenChange }: DesktopLLMSetti
                 value={provider}
                 onChange={(e) => edit(() => setProvider(e.target.value))}
               >
-                {(config?.providers ?? ["deepseek", "openai", "anthropic", "mock"]).map((p) => (
+                {(config?.providers ?? ["deepseek", "openai", "anthropic", "volcengine", "mock"]).map((p) => (
                   <option key={p} value={p}>
                     {PROVIDER_LABELS[p] ?? p}
                   </option>
