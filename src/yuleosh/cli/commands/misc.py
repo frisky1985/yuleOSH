@@ -826,6 +826,7 @@ def cmd_pipeline_run(
     reason: str = "",
     approved_by: str = None,
     dry_run: bool = False,
+    strict_audit: bool = False,
 ):
     if dry_run:
         from yuleosh.pipeline.run_plan import (
@@ -861,10 +862,71 @@ def cmd_pipeline_run(
         options["plan_reason"] = reason
     if approved_by is not None:
         options["plan_approved_by"] = approved_by
+    if strict_audit:
+        # 严格档：LLM 参数固定为 greedy + 证据缺失即判红（默认档不传该键）。
+        options["strict_audit"] = True
     session = run_pipeline(
         spec_path, mock=mock, from_step=from_step, **options
     )
     sys.exit(0 if session.status == "completed" else 1)
+
+
+def cmd_pipeline_provenance(target: str = "", as_json: bool = False,
+                            strict: bool = False):
+    """对账一次运行（或一个 session 目录）的 LLM 调用溯源证据。
+
+    退出码：0 = pass / skipped（mock 运行），1 = fail。
+    """
+    from yuleosh.pipeline.llm_provenance import audit_run
+
+    resolved = _resolve_provenance_target(target)
+    if resolved is None:
+        print(f"❌ 找不到 session: {target or '<latest>'}", file=sys.stderr)
+        sys.exit(1)
+
+    policy = {"mode": "strict"} if strict else None
+    try:
+        report = audit_run(resolved, policy=policy)
+    except (OSError, ValueError) as exc:
+        print(f"❌ 无法读取 session 证据: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    if as_json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        print(f"LLM 调用溯源对账: run={report.get('run_id') or '?'} "
+              f"policy={report.get('policy')} → {report.get('status')}")
+        summary = report.get("summary") or {}
+        print(f"  调用 {summary.get('calls', 0)} 条 / 产物绑定 "
+              f"{summary.get('artifact_bindings', 0)} 条 / 步骤 "
+              f"{summary.get('steps', 0)} 个")
+        if report.get("reason"):
+            print(f"  {report['reason']}")
+        for rule in report.get("rules") or []:
+            print(f"  [{rule['id']}] {rule['status']:<4} {rule['detail']}")
+
+    sys.exit(0 if report.get("status") in ("pass", "skipped") else 1)
+
+
+def _resolve_provenance_target(target: str):
+    """把 run_id / session 目录 / session.json 解析成可审计路径。"""
+    from yuleosh.pipeline.session import resolve_sessions_root
+
+    if not target:
+        root = resolve_sessions_root()
+        candidates = sorted(
+            (p for p in root.iterdir() if (p / "session.json").is_file()),
+            key=lambda p: p.stat().st_mtime,
+        ) if root.is_dir() else []
+        return candidates[-1] if candidates else None
+
+    path = Path(target).expanduser()
+    if path.is_file():
+        return path
+    if path.is_dir():
+        return path
+    candidate = resolve_sessions_root() / target
+    return candidate if (candidate / "session.json").is_file() else None
 
 
 def cmd_pipeline_status(name: str = None):

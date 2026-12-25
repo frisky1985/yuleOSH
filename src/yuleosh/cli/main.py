@@ -115,6 +115,7 @@ from yuleosh.cli.commands.misc import (  # noqa: E402
     cmd_spec_cp,
     cmd_pipeline_run,
     cmd_pipeline_status,
+    cmd_pipeline_provenance,
     cmd_autonomy_scan,
     cmd_autonomy_ticket_add,
     cmd_autonomy_ticket_list,
@@ -272,9 +273,23 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pipe_run.add_argument("--approved-by", default=None, help="Approver for N-A decisions")
     p_pipe_run.add_argument("--dry-run", action="store_true",
                             help="Preview the RunPlan without creating a session or executing steps")
+    p_pipe_run.add_argument("--strict-audit", action="store_true",
+                            help="Strict LLM provenance: fix greedy params and fail a step when evidence is missing")
     p_pipe_run.add_argument("spec", help="Specification file path")
     p_pipe_status = psub.add_parser("status", help="Show pipeline status")
     p_pipe_status.add_argument("name", nargs="?", help="Pipeline session name")
+    p_pipe_prov = psub.add_parser(
+        "provenance", help="Audit LLM call provenance of a run (R1-R7)",
+    )
+    p_pipe_prov.add_argument(
+        "target", nargs="?", default="",
+        help="run id / session dir / session.json (default: latest run)",
+    )
+    p_pipe_prov.add_argument("--json", action="store_true", help="Output JSON report")
+    p_pipe_prov.add_argument(
+        "--strict", action="store_true",
+        help="Enforce strict-audit rules (fixed params, sidecar evidence required)",
+    )
 
     # mcp — Model Context Protocol server (route B: proxy over local HTTP API)
     p_mcp = sub.add_parser("mcp", help="Model Context Protocol server")
@@ -805,9 +820,14 @@ def main():
                 profile=args.profile, only=args.only, skip=args.skip,
                 not_applicable=args.not_applicable, reason=args.reason,
                 approved_by=args.approved_by, dry_run=args.dry_run,
+                strict_audit=getattr(args, "strict_audit", False),
             )
         elif args.pipeline_sub == "status":
             cmd_pipeline_status(args.name)
+        elif args.pipeline_sub == "provenance":
+            cmd_pipeline_provenance(
+                args.target, as_json=args.json, strict=args.strict,
+            )
         else:
             parser.print_help()
             sys.exit(1)

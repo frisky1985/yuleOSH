@@ -238,6 +238,22 @@ class HardwareTestConfig:
 
 
 @dataclass
+class LlmPolicyConfig:
+    """LLM 调用溯源策略（ci-config.yaml 的 ``llm`` 块）。
+
+    ``strict_audit`` 为 True 时 pipeline 走严格档：LLM 调用参数固定为 greedy，
+    且记录/产物绑定缺失即判该步失败。``temperature`` / ``top_p`` / ``seed`` /
+    ``max_tokens`` 为严格档使用的固定参数，``None`` 表示沿用内置默认。
+    """
+
+    strict_audit: bool = False
+    temperature: float | None = None
+    top_p: float | None = None
+    seed: int | None = None
+    max_tokens: int | None = None
+
+
+@dataclass
 class CiConfig:
     """Complete CI configuration for a yuleOSH project."""
 
@@ -252,6 +268,8 @@ class CiConfig:
     # 方向3 (2026-08-11): 门禁强度矩阵 — step_key → block|warn|info
     # 空 dict = 用 gate_policy.DEFAULT_GATE_POLICY（resolve_gate 兜底）
     gate_policy: dict[str, str] = field(default_factory=dict)
+    # LLM 调用溯源策略（llm 块）：默认 record（只记录），strict_audit 开启严格档。
+    llm: LlmPolicyConfig = field(default_factory=LlmPolicyConfig)
 
 
 # ------------------------------------------------------------------
@@ -629,6 +647,17 @@ def _parse_ci_config(raw: dict | None) -> CiConfig:
             hw_block.get("test_scripts_dir", cfg.hardware_test.test_scripts_dir)
         )
         cfg.hardware_test.mock = bool(hw_block.get("mock", False))
+
+    # LLM 调用溯源策略块（ci-config.yaml -> llm）
+    llm_block = raw.get("llm", {})
+    if isinstance(llm_block, dict):
+        cfg.llm.strict_audit = bool(llm_block.get("strict_audit", False))
+        for key in ("temperature", "top_p"):
+            if llm_block.get(key) is not None:
+                setattr(cfg.llm, key, float(llm_block[key]))
+        for key in ("seed", "max_tokens"):
+            if llm_block.get(key) is not None:
+                setattr(cfg.llm, key, int(llm_block[key]))
 
     return cfg
 

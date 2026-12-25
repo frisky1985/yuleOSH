@@ -196,6 +196,17 @@ class PipelineSession:
         # Type is yuleosh.pipeline.knowledge_injection.PipelineKnowledgeConfig
         # (avoid import cycle; cached by _call_llm on first use).
         self.pipeline_knowledge_config: object = None
+        # ── LLM 调用溯源（provenance）──
+        # llm_calls — 每次 LLM 调用一条记录（模型/参数/prompt 摘要/输出摘要/
+        #   用量/耗时/状态 + 哈希链）；默认档只记录，严格档据此 fail-closed。
+        # llm_artifact_bindings — 产物 → 产生它的调用的 SHA-256 绑定。
+        # llm_provenance_policy — 本轮策略 {mode: record|strict, source, params}，
+        #   由 orchestrator 在开跑前解析并写入（见 pipeline.llm_provenance）。
+        self.llm_calls: list[dict] = []
+        self.llm_artifact_bindings: list[dict] = []
+        self.llm_provenance_policy: dict | None = None
+        # D2 并行组: 多 worker 并发记录 provenance，需独立锁保护。
+        self._provenance_lock = threading.RLock()
 
     def _ensure_session_dir(self) -> Path:
         """Ensure the session directory exists and return its path.
@@ -364,6 +375,13 @@ class PipelineSession:
             # Derived ASPICE activity view; execution facts remain in steps/ledger.
             "activity_results": activity_results,
             "run_plan": getattr(self, "run_plan", None),
+            # LLM 调用溯源（provenance）：记录 + 产物绑定的可审计快照。
+            # 侧车文件同内容写在 <session_dir>/llm-provenance.json，供离线对账。
+            "llm_provenance": {
+                "policy": getattr(self, "llm_provenance_policy", None),
+                "calls": getattr(self, "llm_calls", []) or [],
+                "artifact_bindings": getattr(self, "llm_artifact_bindings", []) or [],
+            },
         }
 
 
