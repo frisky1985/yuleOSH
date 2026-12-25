@@ -56,6 +56,34 @@ def test_resolve_coverage_project_dir_fallback():
     assert _ccg._resolve_coverage_project_dir(S()) == "/proj"
 
 
+def test_resolve_coverage_project_dir_root_spec_uses_project_dir():
+    """spec 在工程根时不得上溯两层落到工程的父目录。"""
+    class S:
+        spec_path = "/proj/bcm-demo/spec.md"
+        project_dir = "/proj/bcm-demo"
+        session_dir = "/proj/bcm-demo/.osh/sessions/x"
+
+    assert _ccg._resolve_coverage_project_dir(S()) == "/proj/bcm-demo"
+
+
+def test_resolve_coverage_project_dir_root_spec_without_project_dir():
+    class S:
+        spec_path = "/proj/bcm-demo/spec.md"
+        session_dir = "/proj/bcm-demo/.osh/sessions/x"
+
+    assert _ccg._resolve_coverage_project_dir(S()) == "/proj/bcm-demo"
+
+
+def test_resolve_coverage_project_dir_prefers_spec_when_project_dir_differs():
+    """OSH_HOME 指向别处时，仍以 spec 所属工程为准。"""
+    class S:
+        spec_path = "/proj/bcm-demo/docs/spec.md"
+        project_dir = "/workspace"
+        session_dir = "/workspace/.osh/sessions/x"
+
+    assert _ccg._resolve_coverage_project_dir(S()) == "/proj/bcm-demo"
+
+
 @pytest.mark.skipif(shutil.which("gcc") is None, reason="gcc not installed")
 def test_g6_gpio_template_compiles_with_macro():
     """复制 gpio-led-chaser 模板到临时目录, 直接跑 run_c_test_suite,

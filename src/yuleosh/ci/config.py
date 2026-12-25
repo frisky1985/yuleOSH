@@ -370,6 +370,24 @@ def load_ci_config(
     return _parse_ci_config(raw)
 
 
+def _module_line_threshold(module: str, value: object) -> float:
+    """Normalise a per-module coverage threshold to a line percentage.
+
+    Both documented shapes are accepted: ``{Module: 80}`` and the ECU-template
+    form ``{Module: {line: 80}}``.  Anything else fails closed with the module
+    name so a typo cannot silently disable the gate.
+    """
+    if isinstance(value, dict):
+        value = value.get("line", value.get("threshold_line"))
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"coverage.module_thresholds['{module}'] must be a number "
+            f"or {{line: <number>}}"
+        ) from exc
+
+
 def _parse_ci_config(raw: dict | None) -> CiConfig:
     """Parse raw dict into a CiConfig dataclass."""
     if not raw:
@@ -423,7 +441,8 @@ def _parse_ci_config(raw: dict | None) -> CiConfig:
         module_thresholds = cov_block.get("module_thresholds", {})
         if isinstance(module_thresholds, dict):
             cfg.coverage.module_thresholds = {
-                k: float(v) for k, v in module_thresholds.items()
+                str(k): _module_line_threshold(k, v)
+                for k, v in module_thresholds.items()
             }
 
     # MISRA block

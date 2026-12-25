@@ -38,15 +38,20 @@ log = logging.getLogger("pipeline.step_handlers.c_coverage_gate")
 def _resolve_coverage_project_dir(session: PipelineSession) -> str:
     """Resolve the C project directory for the coverage gate.
 
-    Prefers deriving it from ``session.spec_path`` (``<project>/docs/spec.md``
-    → ``<project>``), which is robust regardless of where the ``.osh`` session
-    directory lives. ``spec_path`` is authoritative, so no existence check is
-    applied. Falls back to the legacy heuristic (``session_dir/../..`` = project)
-    for sessions without a spec path.
+    Derived from ``session.spec_path``, which is authoritative: a spec under
+    ``<project>/docs/spec.md`` (or ``specs/``) means ``<project>``, while a spec
+    sitting directly at the project root (``<project>/spec.md``) is already in
+    the project directory and must not be walked up again — doing so lands on
+    the project's *parent* and makes the gate look for ``CMakeLists.txt``
+    outside the project.  Falls back to the legacy heuristic
+    (``session_dir/../..`` = project) for sessions without a spec path.
     """
     spec = getattr(session, "spec_path", None)
     if spec:
-        return str(Path(spec).resolve().parent.parent)
+        spec_dir = Path(spec).resolve().parent
+        if spec_dir.name.lower() in ("docs", "doc", "specs", "spec"):
+            return str(spec_dir.parent)
+        return str(spec_dir)
     sd = getattr(session, "session_dir", None)
     if sd:
         return str(Path(sd).parent.parent.parent)

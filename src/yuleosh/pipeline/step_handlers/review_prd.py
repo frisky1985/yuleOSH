@@ -72,8 +72,9 @@ def _extract_shalls(spec_content: str) -> list[dict]:
     current_section = ""
     for idx, line in enumerate(lines, 1):
         stripped = line.strip()
-        # Track section context: `### SR-001: 硬件抽象` / `### SW-004: ...` / `### Req-001: ...`
-        sec_m = re.match(r"^#{2,4}\s+([A-Z]{2}-\d+|Req-\d+)", stripped, re.IGNORECASE)
+        # Track section context: `### SR-001: 硬件抽象` / `### SW-004: ...` /
+        # `### Req-001: ...` / `### BCM-DOOR-001: ...`
+        sec_m = re.match(rf"^#{{2,4}}\s+({_REQ_SECTION_ID})", stripped, re.IGNORECASE)
         if sec_m:
             current_section = sec_m.group(1)
             continue
@@ -127,9 +128,15 @@ _TABLE_ROW_RE = re.compile(
     r"^\s*\|\s*([A-Za-z]{1,4}-?\d+(?:\.\d+)?)\s*\|\s*(.+?)\s*\|",
     re.IGNORECASE,
 )
-# PRD section heading that carries a spec section ID: `### 4.1 硬件抽象层 (SR-001)` or `### 4.1 (Req-001)`
+#: Requirement / section ID grammar: ``SR-001`` / ``Req-001.1`` / ``BCM-DOOR-001``.
+#: The middle segment is not limited to four letters — ECU specs use
+#: ``BCM-LIGHT-001`` / ``BCM-WIPER-001`` and a ``{2,4}`` bound silently drops
+#: both the PRD section and its spec-side counterpart.
+_REQ_SECTION_ID = r"[A-Z]{2,8}(?:-[A-Z]{2,8})?-\d+(?:\.\d+)*"
+# PRD section heading that carries a spec section ID: `### 4.1 硬件抽象层 (SR-001)`,
+# `### 2.1 车门锁控制 (BCM-DOOR-001)` or `### 4.1 (Req-001)`
 _PRD_SECTION_ID_RE = re.compile(
-    r"^#{2,4}\s+.*?\(?\b([A-Z]{2}-\d+|Req-\d+)\b\)?\s*$",
+    rf"^#{{2,4}}\s+.*?\(?\s*\b({_REQ_SECTION_ID})\)?\s*$",
     re.IGNORECASE,
 )
 # Generic requirement ID inside a heading: `### FR-001 ...`, `### REQ-12 ...`

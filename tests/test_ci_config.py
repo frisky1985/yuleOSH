@@ -158,6 +158,35 @@ class TestLoadCIConfigParsed:
         assert "src/cross/" in cfg.coverage.module_thresholds
         assert cfg.coverage.module_thresholds["src/cross/"] == 85.0
 
+    def test_module_thresholds_accept_nested_line_shape(self, tmp_project):
+        """ECU 模板使用 {line: n} 形状；解析后应归一为行覆盖率数值。"""
+        cfg_path = Path(tmp_project) / ".yuleosh" / "ci-config.yaml"
+        cfg_path.write_text(
+            "coverage:\n"
+            "  module_thresholds:\n"
+            "    Door_SWC:\n"
+            "      line: 80\n"
+            "    Light_SWC: 75.5\n",
+            encoding="utf-8",
+        )
+
+        cfg = load_ci_config(tmp_project)
+
+        assert cfg.coverage.module_thresholds == {"Door_SWC": 80.0, "Light_SWC": 75.5}
+
+    def test_module_thresholds_invalid_value_fails_closed(self, tmp_project):
+        cfg_path = Path(tmp_project) / ".yuleosh" / "ci-config.yaml"
+        cfg_path.write_text(
+            "coverage:\n"
+            "  module_thresholds:\n"
+            "    Door_SWC:\n"
+            "      condition: 80\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="Door_SWC"):
+            load_ci_config(tmp_project)
+
     def test_parsed_hardware_test(self, with_default_config):
         """WHEN config specifies HIL THEN settings are applied."""
         cfg = load_ci_config(with_default_config)
