@@ -28,6 +28,7 @@ MagicMock session 诚实）：直接返回占位内容，不调 LLM，与现有 
 
 import logging
 import os
+import time
 
 # @req RS-001
 
@@ -217,6 +218,9 @@ def call_step_llm(
     temperature: float = 0.3,
     max_tokens: int = 4096,
     task_type: str | None = None,
+    top_p: float | None = None,
+    seed: int | None = None,
+    meta_out: dict | None = None,
 ) -> str:
     """Unified per-step LLM entry point (方案 C, C4).
 
@@ -230,6 +234,11 @@ def call_step_llm(
             ``resolve_config`` defaults).
         task_type: Optional explicit task_type override; when None it is
             resolved from the step's agent role.
+        top_p / seed: 可选采样参数。仅当调用方显式传入（严格档固定参数）时
+            写入 ``LLMConfig``；None 保持 provider 默认（向后兼容）。
+        meta_out: 可选输出字典 —— 回填本次调用实际使用的 system prompt、
+            model/provider、usage、耗时，供 provenance 记录留痕
+            （调用方不传时行为完全不变）。
 
     Returns:
         The LLM response content (str).
@@ -274,10 +283,16 @@ def call_step_llm(
 
     # b. 统一入口：task_type 从当前步骤 agent 角色解析。
     resolved_task_type = task_type or resolve_step_role(session)
+    _started = time.monotonic()
     try:
         config = resolve_config(user_prompt, effective_system, resolved_task_type, None)
         config.temperature = temperature
         config.max_tokens = max_tokens
+        # 严格档固定参数：top_p/seed 只在调用方显式给出时下发（默认档 None 不变）。
+        if top_p is not None:
+            config.top_p = top_p
+        if seed is not None:
+            config.seed = seed
         result = LLMClient.call_sync(
             prompt=user_prompt,
             system_prompt=effective_system,
@@ -304,6 +319,21 @@ def call_step_llm(
         ) from e
 
     content = result.get("content", "")
+
+    # b2. provenance 回填：调用方（stages/llm.py）据实际生效的 prompt 与模型
+    # 写留痕记录 —— 严格档靠它复算参数与输出哈希。
+    if isinstance(meta_out, dict):
+        try:
+            meta_out.update({
+                "system_prompt": effective_system,
+                "user_prompt": user_prompt,
+                "model": str(result.get("model", "") or ""),
+                "provider": str(getattr(config, "provider", "") or ""),
+                "usage": result.get("usage") or {},
+                "duration_ms": int((time.monotonic() - _started) * 1000),
+            })
+        except Exception as _meta_err:  # noqa: BLE001 — 元数据回填不得阻断调用
+            log.debug("provenance meta_out fill failed: %s", _meta_err)
 
     # H3-1c: extract and strip the CONFIDENCE: line from the LLM output.
     # Store parsed confidence on session for H3-1d gate triage.

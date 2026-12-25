@@ -1306,6 +1306,17 @@ def run_internal_verification(session, step_key: str, output_path: str) -> str |
         return None
 
     evidence_path = Path(output_path).with_name(f"{step_key}-verification.json")
+    # LLM 调用溯源（provenance）：把该步骤的调用数 / determinism / 产物绑定
+    # 写入验证证据，审计员可据此把「验证结论」与「生成输入」对齐。只写证据，
+    # 不改判定（严格档的强制对账在 orchestrator 收尾处）。
+    try:
+        from yuleosh.pipeline import llm_provenance as _prov
+
+        summary = _prov.step_summary(session, step_key)
+        if summary.get("calls"):
+            result["llm_provenance"] = summary
+    except Exception:  # noqa: BLE001 — 证据附加不得影响验证判定
+        pass
     evidence_path.write_text(
         json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8"
     )

@@ -13,9 +13,10 @@ migration to llm/client.py (see tech-debt P0-2).
 
 import logging
 import os
+import time
 from typing import Optional
 
-from yuleosh.pipeline.session import PipelineSession
+from yuleosh.pipeline.session import PipelineSession, PipelineStepError
 from yuleosh.llm.client import chat_completion
 from yuleosh.agent_registry import (
     AGENT_SAFE_BASELINE,
@@ -170,24 +171,66 @@ def _call_llm(
     step_key = _tl_step_key() or (
         getattr(session, "pipeline_knowledge_step_key", "") or ""
     )
+    # LLM 调用溯源（provenance）：默认档只记录；严格档把参数固定为 greedy 并
+    # 在步骤收尾强制证据完整（orchestrator 调用 audit_step）。mock 运行不留痕。
+    from yuleosh.pipeline import llm_provenance as _prov
+
+    _record_prov = _prov.should_record(session)
+    _prov_policy = _prov.get_policy(session) if _record_prov else None
+    _prov_started = time.monotonic()
+    _prov_meta: dict = {}
+    _prov_params: dict = {}
+
+    def _record_provenance(content: str, status: str, error: str = "") -> None:
+        if not _record_prov:
+            return
+        try:
+            _prov.record_call(
+                session,
+                step_key=step_key if isinstance(step_key, str) else "",
+                system_prompt=_prov_meta.get("system_prompt", system_prompt),
+                user_prompt=_prov_meta.get("user_prompt", user_prompt),
+                content=content,
+                model=_prov_meta.get("model", ""),
+                provider=_prov_meta.get("provider", ""),
+                usage=_prov_meta.get("usage") or {},
+                params=_prov_params,
+                duration_ms=int((time.monotonic() - _prov_started) * 1000),
+                status=status,
+                error=error,
+            )
+        except Exception as _prov_err:  # noqa: BLE001 — 证据不得阻断调用
+            log.warning("LLM provenance record failed (non-fatal): %s", _prov_err)
+
     if isinstance(step_key, str) and step_key in _gateway_step_keys():
         from yuleosh.pipeline.llm_gateway import call_step_llm
 
         temperature = kwargs.pop("temperature", 0.3)
         max_tokens = kwargs.pop("max_tokens", 4096)
+        _prov_params = _prov.apply_policy(
+            _prov_policy, temperature=temperature, max_tokens=max_tokens
+        )
         if kwargs:
             log.warning(
                 "llm_gateway step '%s': unsupported kwargs ignored: %s",
                 step_key,
                 sorted(kwargs),
             )
-        content = call_step_llm(
-            session,
-            system_prompt,
-            user_prompt,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
+        try:
+            content = call_step_llm(
+                session,
+                system_prompt,
+                user_prompt,
+                temperature=_prov_params.get("temperature", temperature),
+                max_tokens=_prov_params.get("max_tokens", max_tokens),
+                top_p=_prov_params.get("top_p"),
+                seed=_prov_params.get("seed"),
+                meta_out=_prov_meta,
+            )
+        except PipelineStepError as _gw_err:
+            _record_provenance("", "failed", str(_gw_err))
+            raise
+        _record_provenance(content, "success")
         return {"content": content}
 
     # Inject agent constraints into the system prompt
@@ -269,12 +312,30 @@ def _call_llm(
             log.warning("context_guard check failed (non-fatal): %s", e)
 
     client = session.llm_client if session.llm_client is not None else _fallback
-    from yuleosh.pipeline.session import PipelineStepError
+
+    # LLM 调用溯源：严格档把参数固定为 greedy；默认档沿用调用方参数只做记录。
+    _prov_params = _prov.apply_policy(
+        _prov_policy,
+        temperature=kwargs.get("temperature", 0.3),
+        max_tokens=kwargs.get("max_tokens", 4096),
+        top_p=kwargs.get("top_p"),
+        seed=kwargs.get("seed"),
+    )
+    if _prov_policy and _prov_policy.get("mode") == "strict":
+        kwargs["temperature"] = _prov_params["temperature"]
+        kwargs["max_tokens"] = _prov_params["max_tokens"]
+        # 旧 chat_completion 路径不下发 top_p/seed —— 记录里如实留 None，
+        # 可复现性由 temperature=0（greedy）保证，不写没发出去的参数。
+        _prov_params["top_p"] = None
+        _prov_params["seed"] = None
+    _prov_meta["system_prompt"] = effective_system
+    _prov_meta["user_prompt"] = user_prompt
 
     try:
-        return client(effective_system, user_prompt, **kwargs)
+        result = client(effective_system, user_prompt, **kwargs)
     except PipelineStepError:
         # 已是明确的"不可 fallback"失败语义（如阻塞门禁），原样上抛。
+        _record_provenance("", "failed", "PipelineStepError")
         raise
     except Exception as _llm_err:  # noqa: BLE001
         # 单步 LLM 调用失败（超时 / 网络 / 模型错误）须上报，不可静默成
@@ -287,9 +348,22 @@ def _call_llm(
             os.environ.get("LLM_MODEL", getattr(session, "llm_model", "") or "?"),
             _llm_err,
         )
+        _record_provenance("", "failed", str(_llm_err))
         raise PipelineStepError(
             f"LLM call for step {step_key} failed: {_llm_err}"
         ) from _llm_err
+
+    # 记录模型/用量（注入的 mock client 可能只返回 {"content": ...}）。
+    _prov_meta["model"] = str(result.get("model", "") or "") if isinstance(result, dict) else ""
+    _prov_meta["usage"] = (result.get("usage") or {}) if isinstance(result, dict) else {}
+    _prov_meta["provider"] = (
+        str(result.get("provider", "") or "") if isinstance(result, dict) else ""
+    )
+    _record_provenance(
+        str(result.get("content", "") or "") if isinstance(result, dict) else "",
+        "success",
+    )
+    return result
 
 
 def _check_llm_key() -> Optional[str]:

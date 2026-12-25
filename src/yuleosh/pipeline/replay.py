@@ -52,6 +52,8 @@ ARTIFACT_DIR = "artifacts"
 MANIFEST_NAME = "manifest.json"
 EVIDENCE_PACK_NAME = "evidence-pack.zip"
 SOURCE_SPEC_NAME = "source-spec"
+# LLM 调用溯源侧车证据（与 pipeline.llm_provenance.SIDECAR_NAME 同名）。
+LLM_PROVENANCE_NAME = "llm-provenance.json"
 
 
 class ReplayValidationError(ValueError):
@@ -226,6 +228,25 @@ def build_replay_manifest(
     if gate_path.exists():
         gates = _read_json(gate_path)
 
+    # LLM 调用溯源（provenance）：只透传运行真实落下的证据。旧 session 没有
+    # 该字段时置 None —— replay 绝不伪造「有调用记录」。
+    provenance_summary = None
+    prov = session.get("llm_provenance")
+    if isinstance(prov, dict):
+        prov_calls = prov.get("calls")
+        prov_calls = prov_calls if isinstance(prov_calls, list) else []
+        prov_bindings = prov.get("artifact_bindings")
+        prov_bindings = prov_bindings if isinstance(prov_bindings, list) else []
+        sidecar = session_dir / LLM_PROVENANCE_NAME
+        provenance_summary = {
+            "policy": (prov.get("policy") or {}).get("mode")
+            if isinstance(prov.get("policy"), dict)
+            else None,
+            "calls": len(prov_calls),
+            "artifact_bindings": len(prov_bindings),
+            "sidecar_sha256": _sha256_file(sidecar) if sidecar.is_file() else None,
+        }
+
     spec_path = session.get("spec_path")
     source_spec = None
     spec_sha = None
@@ -268,6 +289,8 @@ def build_replay_manifest(
             "mock_mode": bool(session.get("mock_mode", False)),
             "token_usage_total": session.get("token_usage_total"),
             "unmapped_steps": unmapped,
+            # LLM 调用溯源摘要（policy / 调用数 / 产物绑定数 / 侧车哈希）。
+            "llm_provenance": provenance_summary,
         },
         "steps": steps,
         "gates": gates,
@@ -341,6 +364,9 @@ def export_replay_bundle(
         gate_path = session_dir / "gate-summary.json"
         if gate_path.is_file():
             zf.write(gate_path, "gate-summary.json")
+        prov_path = session_dir / LLM_PROVENANCE_NAME
+        if prov_path.is_file():
+            zf.write(prov_path, LLM_PROVENANCE_NAME)
         for name in sorted(used):
             zf.write(artifacts_dir / name, f"{ARTIFACT_DIR}/{name}")
         if source_spec_name:
@@ -469,5 +495,25 @@ def validate_replay_bundle(bundle_dir: str | Path) -> dict:
             raise ReplayValidationError(f"evidence pack is corrupt: {exc}") from exc
         if bad:
             raise ReplayValidationError(f"evidence pack member is corrupt: {bad}")
+
+    # LLM 调用溯源侧车：manifest 声明了哈希就必须能在证据包里复算出来，
+    # 否则视为证据缺失（不静默通过）。
+    prov = run.get("llm_provenance")
+    if isinstance(prov, dict) and prov.get("sidecar_sha256"):
+        pack_info = manifest.get("evidence_pack") or {}
+        rel = _safe_relative_url(str(pack_info.get("url") or ""), base)
+        try:
+            with zipfile.ZipFile(bundle_dir / rel) as zf:
+                blob = zf.read(LLM_PROVENANCE_NAME)
+        except (KeyError, zipfile.BadZipFile, OSError) as exc:
+            raise ReplayValidationError(
+                "evidence pack is missing the LLM provenance sidecar"
+            ) from exc
+        actual = hashlib.sha256(blob).hexdigest()
+        if actual != prov["sidecar_sha256"]:
+            raise ReplayValidationError(
+                "LLM provenance sidecar hash mismatch: "
+                f"expected {str(prov['sidecar_sha256'])[:12]}…, got {actual[:12]}…"
+            )
 
     return manifest
