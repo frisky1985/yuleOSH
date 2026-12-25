@@ -175,3 +175,16 @@ def test_secret_vault_whitelists_ark_key():
 
     assert "ARK_API_KEY" in secret_vault.ALLOWED_KEY_NAMES
     assert secret_vault.PROVIDER_KEY_ENV["volcengine"][0] == "ARK_API_KEY"
+
+
+def test_pipeline_key_check_accepts_ark_key(monkeypatch, tmp_path):
+    from yuleosh.pipeline.stages import _check_llm_key
+
+    monkeypatch.setenv("OSH_HOME", str(tmp_path))
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("YULEOSH_JWT_SECRET", raising=False)
+    monkeypatch.setenv("ARK_API_KEY", "ark-test-key")
+
+    assert _check_llm_key() == "ark-test-key"

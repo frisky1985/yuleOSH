@@ -293,15 +293,30 @@ def _call_llm(
 
 
 def _check_llm_key() -> Optional[str]:
-    """Check for a valid LLM API key in environment variables.
+    """Check for a usable LLM API key (env or encrypted vault).
 
-    Returns the key if found, or None if neither LLM_API_KEY nor
-    OPENAI_API_KEY is set.
+    Mirrors provider key resolution so every configured provider — including
+    Volcengine Ark (``ARK_API_KEY``) — can run AI steps without aliasing its
+    key into ``LLM_API_KEY``.
     """
+    provider = (os.environ.get("YULEOSH_LLM_PROVIDER") or "").strip().lower()
+    vault_key = ""
+    if provider:
+        try:
+            from yuleosh import secret_vault
+
+            if secret_vault.vault_available():
+                vault_key = secret_vault.resolve_provider_api_key(provider)
+        except Exception:  # noqa: BLE001 — a broken vault must fall back to env
+            vault_key = ""
+
     key = (
-        os.environ.get("LLM_API_KEY")
+        vault_key
+        or os.environ.get("LLM_API_KEY")
         or os.environ.get("DEEPSEEK_API_KEY")
         or os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("ARK_API_KEY")
+        or os.environ.get("VOLCENGINE_API_KEY")
     )
     if not key:
         print("""
@@ -310,9 +325,10 @@ def _check_llm_key() -> Optional[str]:
 yuleOSH's pipeline requires an LLM API key to run AI agent steps.
 Set one of these environment variables:
 
-    export LLM_API_KEY=sk-...        # OpenAI/OpenAI-compatible API
-    export DEEPSEEK_API_KEY=sk-...   # DeepSeek
-    export OPENAI_API_KEY=sk-...     # OpenAI
+    export LLM_API_KEY=sk-...          # OpenAI/OpenAI-compatible API
+    export DEEPSEEK_API_KEY=sk-...     # DeepSeek
+    export OPENAI_API_KEY=sk-...       # OpenAI
+    export ARK_API_KEY=...             # 火山引擎方舟 (Volcengine Ark)
 
 Then re-run: yuleosh pipeline run <spec>
 
