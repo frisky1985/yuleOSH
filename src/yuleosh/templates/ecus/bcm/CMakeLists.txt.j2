@@ -1,0 +1,56 @@
+# {{ project_name }} — Build System ({{ mcu }} / {{ asil_label }})
+#
+# Host build for the SWC unit tests:
+#   test_runner  — Unity suites linked against the SWCs and the BSW mocks
+#   ENABLE_COVERAGE=ON — gcov instrumentation for c_coverage_gate (gcovr)
+#
+# The target build (cross toolchain) is produced by the pipeline's
+# `development` / `codegen-deploy` steps; this file only covers the host-side
+# verification that the pipeline gates consume.
+
+cmake_minimum_required(VERSION 3.13)
+project({{ project_name }} C)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+# Single test binary at the build root so `ctest` works for every generator.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+option(ENABLE_COVERAGE "Enable gcov coverage instrumentation" OFF)
+if(ENABLE_COVERAGE)
+  add_compile_options(--coverage -O0 -g)
+  add_link_options(--coverage)
+endif()
+
+# ── SWC sources under unit test ────────────────────────────────────────
+# Power_SWC / Wiper_SWC are not covered by the current suites; compiling them
+# here would report 0% coverage for code no test exercises.
+set(SWC_UNDER_TEST
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/app/Door_SWC.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/app/Light_SWC.c
+)
+
+set(TEST_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/unity/src/unity.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/mocks/Mock_Bsw.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_door_swc.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_light_swc.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_main.c
+)
+
+enable_testing()
+
+add_executable(test_runner ${SWC_UNDER_TEST} ${TEST_SOURCES})
+target_include_directories(test_runner PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/bsw
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/unity/src
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/mocks
+)
+target_compile_options(test_runner PRIVATE -Wall -Wextra)
+
+add_test(NAME bcm_swc_unit_tests COMMAND test_runner)
+
+# phony 'check' target for Makefile-style invocation
+add_custom_target(check COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure)

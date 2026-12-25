@@ -44,6 +44,14 @@ FUNC(void, LIGHT_CODE) Light_Init(void)
     Pwm_SetOutputToIdle(PWM_CHANNEL_DRL);
 }
 
+/**
+ * @brief Read back the current headlight activation bitmap.
+ */
+uint8_t Light_GetHeadlightState(void)
+{
+    return headlightState;
+}
+
 FUNC(void, LIGHT_CODE) Light_MainFunction(void)
 {
     uint8_t lightCmd;

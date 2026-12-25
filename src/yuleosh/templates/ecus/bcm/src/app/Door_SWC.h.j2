@@ -11,6 +11,9 @@
 
 #include "Std_Types.h"
 #include "Dem_Types.h"
+#include "Dem.h"
+#include "Dio.h"
+#include "Icu.h"
 
 /* ── Constants ─────────────────────────────────────────────────────── */
 
@@ -42,6 +45,14 @@ FUNC(void, DOOR_CODE) Door_MainFunction(void);
 FUNC(void, DOOR_CODE) Door_ActuateLock(uint8_t doorIndex, Door_LockState targetState);
 FUNC(void, DOOR_CODE) Door_ProcessMirrorControl(void);
 FUNC(void, DOOR_CODE) Door_EnterSafeState(uint8_t channel);
+
+/**
+ * @brief Read back the last confirmed lock state of one door.
+ *
+ * Unit tests and diagnostics need the state without touching the static
+ * storage, so no test depends on internal linkage.
+ */
+Door_LockState Door_GetLockState(uint8_t doorIndex);
 
 /* ── Inline helpers ─────────────────────────────────────────────────── */
 

@@ -156,6 +156,23 @@ def scan_req_annotations(src_dir: Path) -> dict[str, list[str]]:
     return annotation_map
 
 
+def scan_test_req_annotations(project_dir: str | Path) -> dict[str, list[str]]:
+    """Scan ``tests/`` for ``@req`` annotations (requirement → test files).
+
+    C projects declare requirement coverage as ``// @req Req-001`` next to the
+    test case; ctest/Unity runs produce no per-test JSON report, so this
+    annotation is the only machine-readable requirement → test evidence.
+    Without it, statement-level SHALLs can never be marked test-covered and the
+    TRACE gate reports a false red for fully annotated C projects.
+
+    Returns dict mapping uppercased requirement ID → relative test file paths.
+    """
+    tests_dir = Path(project_dir) / "tests"
+    if not tests_dir.is_dir():
+        return {}
+    return scan_req_annotations(tests_dir)
+
+
 def scan_test_code_links(project_dir: Path) -> dict[str, dict]:
     """Scan test files for @tests annotations linking tests to source code.
 
@@ -443,7 +460,8 @@ def extract_shall_statements(spec_path: str, start_index: int = 0) -> list[dict]
 
     # Pattern to match requirement section headers
     section_req_id_pattern = re.compile(
-        r'^#{1,6}\s+([A-Z][A-Z0-9]*(?:-REQ)?-\d+(?:\.\d+)?)\b', re.IGNORECASE
+        r'^#{1,6}\s+([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)?(?:-REQ)?-\d+(?:\.\d+)?)\b',
+        re.IGNORECASE
     )
 
     # Broad SHALL keyword search — works for both English and Chinese text
@@ -1319,6 +1337,8 @@ def generate_lrm(project_dir: str, spec_path: Optional[str] = None) -> dict:
 
     # Scan for @tests annotations (test → code direct links)
     test_code_links = scan_test_code_links(Path(project_dir))
+    # 测试侧 @req 注解: C/ctest 工程没有逐用例报告, 这是唯一的需求→测试证据
+    test_req_annotations = scan_test_req_annotations(project_dir)
     # Import-level links: test file → production module it exercises
     code_test_links = scan_code_test_links(project_dir)
     desktop_test_links = scan_desktop_test_links(project_dir)
@@ -1353,6 +1373,19 @@ def generate_lrm(project_dir: str, spec_path: Optional[str] = None) -> dict:
         matching_tests = _find_tests_for_requirement(
             test_reports, spec_req_id, shall["statement"], project_dir=str(project_dir)
         )
+
+        # 测试文件里的 @req 注解是声明式证据: C/ctest 工程跑完不产出逐用例
+        # 报告, 只有注解能把语句级 SHALL 关联到真正覆盖它的测试文件。
+        if not matching_tests:
+            for lookup_id in dict.fromkeys([spec_req_id, req_id]):
+                annotated = test_req_annotations.get(str(lookup_id).upper(), [])
+                if annotated:
+                    matching_tests = [
+                        {"file": test_file, "status": "linked",
+                         "source": "test-req-annotation"}
+                        for test_file in annotated[:MAX_DERIVED_TESTS]
+                    ]
+                    break
 
         # Fallback: a requirement is verified when the code implementing it is
         # exercised by a pytest file. Links are derived from real imports and

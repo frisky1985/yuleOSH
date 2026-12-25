@@ -86,8 +86,10 @@ def test_resolve_coverage_project_dir_prefers_spec_when_project_dir_differs():
 
 @pytest.mark.skipif(shutil.which("gcc") is None, reason="gcc not installed")
 def test_g6_gpio_template_compiles_with_macro():
-    """复制 gpio-led-chaser 模板到临时目录, 直接跑 run_c_test_suite,
-    断言 gcc 回退路径因定义了 LED_CHASER_UNIT_TEST 而通过 (无重复 main)。"""
+    """复制 gpio-led-chaser 模板到临时目录, 直接跑 run_c_test_suite。
+
+    有 CMakeLists.txt 时走自动 configure + ctest（真正执行）, 否则走 gcc 回退;
+    两条路径都必须复用 LED_CHASER_UNIT_TEST 宏且不出现重复 main。"""
     repo_root = Path(__file__).resolve().parents[1]
     src = repo_root / "templates" / "gpio-led-chaser"
     if not src.exists():
@@ -95,6 +97,26 @@ def test_g6_gpio_template_compiles_with_macro():
     dst = Path(__import__("tempfile").mkdtemp()) / "gpio-led-chaser"
     shutil.copytree(src, dst)
     result = _tcu.run_c_test_suite(dst)
-    # gcc 回退路径: 编译成功 (returncode==0) 且 status 非 failed
     assert result["returncode"] == 0, result.get("output", "")
     assert result["status"] != "failed", result.get("output", "")
+
+
+@pytest.mark.skipif(shutil.which("cmake") is None or shutil.which("gcc") is None,
+                    reason="cmake/gcc not installed")
+def test_unit_tests_run_via_ctest_without_prebuilt_build_dir():
+    """有 CMakeLists.txt 但无 build 目录时, 必须自动 configure 并真正执行 ctest。
+
+    旧行为: 落到 gcc-compile-check, 只编译不执行 → "0 passed, 0 failed, passed"
+    的弱证据（运行时才失败的测试被漏掉）。"""
+    repo_root = Path(__file__).resolve().parents[1]
+    src = repo_root / "templates" / "gpio-led-chaser"
+    if not src.exists():
+        pytest.skip("gpio-led-chaser template not found")
+    dst = Path(__import__("tempfile").mkdtemp()) / "gpio-led-chaser"
+    shutil.copytree(src, dst)
+
+    result = _tcu.run_c_test_suite(dst)
+
+    assert result["runner"] == "ctest", result.get("output", "")
+    assert result["status"] == "passed", result.get("output", "")
+    assert result["passed"] >= 1

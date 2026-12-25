@@ -98,7 +98,8 @@ def run_c_test_suite(project_dir: str | Path,
     _EXCLUDED_DIRS = {
         ".git", ".osh", ".yuleosh", ".pytest_cache", "__pycache__",
         "artifacts", "build", "cmake-build", "cmake-build-debug",
-        "cmake-build-release", "cmake-build-coverage", "node_modules",
+        "cmake-build-release", "cmake-build-coverage", "cmake-build-unit",
+        "node_modules",
         "third_party", "third-party", "vendor", "external",
     }
 
@@ -148,6 +149,33 @@ def run_c_test_suite(project_dir: str | Path,
         list(project_dir.glob("build")) +
         list(project_dir.glob("cmake-build*"))
     )
+    cmake_lists = project_dir / "CMakeLists.txt"
+    if not any((d / "CTestTestfile.cmake").exists() for d in cmake_build_dirs) \
+            and cmake_lists.is_file():
+        # 2026-12-25 (bcm/gpio 验证): 首次运行没有 build 目录时，旧逻辑直接落到
+        # gcc-compile-check —— 只编译不执行，报告 "0 passed, 0 failed, passed"
+        # 属弱证据（运行时才失败的测试会被漏掉）。工程自带 CMakeLists.txt 时
+        # 必须先真正 configure + build + ctest。
+        unit_build_dir = project_dir / "cmake-build-unit"
+        try:
+            log.info("No ctest build dir — configuring %s", unit_build_dir)
+            cfg = safe_subprocess_run(
+                ["cmake", "-S", str(project_dir), "-B", str(unit_build_dir)],
+                capture_output=True, text=True, timeout=timeout_build,
+            )
+            if cfg.returncode == 0:
+                cmake_build_dirs.append(unit_build_dir)
+            else:
+                log.warning(
+                    "CMake configure failed (rc=%d): %s",
+                    cfg.returncode,
+                    (cfg.stderr or cfg.stdout)[-500:],
+                )
+        except FileNotFoundError:
+            log.info("cmake not found, cannot configure unit test build")
+        except subprocess.TimeoutExpired:
+            log.warning("CMake configure timed out after %ds", timeout_build)
+
     for build_dir in cmake_build_dirs:
         ctest_cfg = build_dir / "CTestTestfile.cmake"
         if not ctest_cfg.exists():
@@ -159,7 +187,6 @@ def run_c_test_suite(project_dir: str | Path,
             # objcopy/linker 产物, host ctest 全红)。机制: 正常步骤也校验
             # CMakeCache 新鲜度 — CMakeLists.txt 比 CMakeCache.txt 新 →
             # 自动重新 configure (不删目录, 保留增量产物)。
-            cmake_lists = project_dir / "CMakeLists.txt"
             cache_file = build_dir / "CMakeCache.txt"
             if cmake_lists.exists() and cache_file.exists():
                 try:

@@ -32,11 +32,15 @@ VALID_STATUS_TRANSITIONS = {
 
 # ── ID patterns ───────────────────────────────────────────────────────────────
 
-ID_PATTERN = re.compile(r"^([A-Z][A-Z0-9]*(?:-REQ)?(?:-SHALL(?:\-NOT)?)?)-(\d+)(?:\.(\d+))?$", re.IGNORECASE)
+ID_PATTERN = re.compile(r"^([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)?(?:-REQ)?(?:-SHALL(?:\-NOT)?)?)-(\d+)(?:\.(\d+))?$", re.IGNORECASE)
 # Pattern for SHALL table-style IDs like KL-SHALL-01, PE-SHALL-NOT-01
 TABLE_ID_PATTERN = re.compile(r"^([A-Za-z]+)-SHALL(?:\-NOT)?-(\d+)$")
+# Requirement heading: `### SR-001: …` / `### BCM-DOOR-001: …`.  复合 ID 的
+# 中间段（DOOR/LIGHT/WIPER）必须先被识别，否则整节需求被当成散落 SHALL 条目,
+# 合成出 BCMREQ00-SHALL-1 这类变形 ID（2026-12-25 bcm 验证）。
 HEADER_ID_PATTERN = re.compile(
-    r"^#{2,4}\s+((?:[A-Z][A-Z0-9]*(?:-REQ)?)-[\d.]+):?\s*(.*)$", re.IGNORECASE
+    r"^#{2,4}\s+((?:[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)?(?:-REQ)?)-[\d.]+):?\s*(.*)$",
+    re.IGNORECASE,
 )
 # ── Data classes ──────────────────────────────────────────────────────────────
 
@@ -241,7 +245,7 @@ def parse_spec(filepath: str) -> SpecDocument:
     current_scenario: SpecScenario | None = None
     current_section: str | None = None  # "req", "scenario", "intro"
 
-    req_pattern = re.compile(r"^#{2,4}\s+(?:Requirement(?!s)\b|[A-Za-z]+-\d[\w.]*):?\s*(.*)$", re.IGNORECASE)
+    req_pattern = re.compile(r"^#{2,4}\s+(?:Requirement(?!s)\b|[A-Za-z]+(?:-[A-Za-z]+)?-\d[\w.]*):?\s*(.*)$", re.IGNORECASE)
     scenario_pattern = re.compile(r"^#{2,4}\s+Scenario:\s*(.+)$", re.IGNORECASE)
     reason_pattern = re.compile(r"^#{2,5}\s+Reason\s*$", re.IGNORECASE)
     acceptance_pattern = re.compile(r"^#{2,5}\s+(?:Acceptance|验收)", re.IGNORECASE)
