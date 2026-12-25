@@ -89,7 +89,7 @@ def _has_c_sources(project_dir: str) -> bool:
         return False
     _SKIP_DIRS = {"third_party", "build", ".git", "__pycache__",
                   ".osh", ".venv", "venv", "node_modules",
-                  "artifacts", "cmake-build-coverage"}
+                  "artifacts", "cmake-build-coverage", "cmake-build-unit"}
     _C_EXTS = (".c", ".h", ".cpp", ".cc", ".cxx", ".hpp")
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]

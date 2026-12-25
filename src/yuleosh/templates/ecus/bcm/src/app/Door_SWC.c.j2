@@ -10,6 +10,8 @@
  */
 
 #include "Door_SWC.h"
+#include "Bsw_Cfg.h"
+#include "LinIf.h"
 #include "Rte_Door_SWC.h"
 #include "SchM_Door_SWC.h"
 
@@ -133,6 +135,18 @@ FUNC(void, DOOR_CODE) Door_ProcessMirrorControl(void)
         /* Send LIN frame to mirror actuator */
         LinIf_Transmit(LIN_CHANNEL_MIRROR, mirrorPosH, mirrorPosV);
     }
+}
+
+/**
+ * @brief Read back the last confirmed lock state of one door.
+ */
+FUNC(Door_LockState, DOOR_CODE) Door_GetLockState(uint8_t doorIndex)
+{
+    if (doorIndex >= DOOR_NUM_DOORS)
+    {
+        return DOOR_LOCKED;
+    }
+    return doorLockStates[doorIndex];
 }
 
 /**

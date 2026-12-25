@@ -12,7 +12,7 @@
 #include "Mock_Dio.h"
 #include "Mock_Dem.h"
 
-void setUp(void)
+void setUp_light(void)
 {
     Pwm_Init_Expect(&Pwm_Config);
     Pwm_SetOutputToIdle_Expect(PWM_CHANNEL_LOW_BEAM);
@@ -21,8 +21,9 @@ void setUp(void)
     Light_Init();
 }
 
-void tearDown(void) {}
+void tearDown_light(void) {}
 
+// @req BCM-LIGHT-001
 void test_Light_SetLowBeam_ActivatesPWM(void)
 {
     Pwm_SetDutyCycle_Expect(PWM_CHANNEL_LOW_BEAM, 100U);
@@ -31,9 +32,10 @@ void test_Light_SetLowBeam_ActivatesPWM(void)
     Light_SetHeadlight(LIGHT_LOW_BEAM, LIGHT_ON);
 
     /* Verify internal state */
-    TEST_ASSERT(headlightState & LIGHT_LOW_BEAM);
+    TEST_ASSERT_TRUE(Light_GetHeadlightState() & LIGHT_LOW_BEAM);
 }
 
+// @req BCM-LIGHT-001
 void test_Light_HighBeamOff_SetsDutyZero(void)
 {
     Pwm_SetDutyCycle_Expect(PWM_CHANNEL_HIGH_BEAM, 0U);
@@ -41,9 +43,10 @@ void test_Light_HighBeamOff_SetsDutyZero(void)
 
     Light_SetHeadlight(LIGHT_HIGH_BEAM, LIGHT_OFF);
 
-    TEST_ASSERT_FALSE(headlightState & LIGHT_HIGH_BEAM);
+    TEST_ASSERT_FALSE(Light_GetHeadlightState() & LIGHT_HIGH_BEAM);
 }
 
+// @req BCM-LIGHT-002
 void test_Light_TurnSignalLeft_DrivesDIOPin(void)
 {
     Dio_WriteChannel_Expect(DIO_PIN_TURN_LEFT, 1U);
@@ -52,6 +55,7 @@ void test_Light_TurnSignalLeft_DrivesDIOPin(void)
     Light_ProcessTurnSignals(LIGHT_CMD_TURN_LEFT);
 }
 
+// @req BCM-LIGHT-002
 void test_Light_Hazard_BothSignals(void)
 {
     Dio_WriteChannel_Expect(DIO_PIN_TURN_LEFT, 1U);
@@ -60,6 +64,7 @@ void test_Light_Hazard_BothSignals(void)
     Light_ProcessTurnSignals(LIGHT_CMD_HAZARD);
 }
 
+// @req BCM-LIGHT-004
 void test_Light_BrakeLightActivates(void)
 {
     Dio_WriteChannel_Expect(DIO_PIN_BRAKE_LIGHT, 1U);

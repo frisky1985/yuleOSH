@@ -125,6 +125,45 @@ def test_generate_lrm_multifile_ids_are_globally_unique(tmp_path):
     assert len(set(ids)) == len(ids)
 
 
+def test_generate_lrm_links_tests_via_req_annotation(tmp_path):
+    """测试文件里的 @req 注解必须把语句级 SHALL 关联到测试。
+
+    C/ctest 工程跑完不产出逐用例报告，注解是唯一的需求→测试证据；缺了它
+    TRACE 门禁会对已注解的工程误报红（gpio-led-chaser 23.5% 即此原因）。
+    """
+    (tmp_path / "spec.md").write_text(
+        "# Spec\n\n## Req-001: Boot\n\n- The system SHALL boot within 5 s.\n",
+        encoding="utf-8",
+    )
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_boot.c").write_text(
+        "// @req Req-001\nvoid test_boot(void) { }\n", encoding="utf-8"
+    )
+
+    # 与 orchestrator 一致：传入本次运行实际使用的 spec（根目录 spec.md 不会被自动发现）
+    result = generate_lrm(str(tmp_path), spec_path=str(tmp_path / "spec.md"))
+
+    rows = result["requirements"]
+    assert len(rows) == 1
+    assert rows[0]["has_test"] is True
+    assert rows[0]["test_reports"][0]["source"] == "test-req-annotation"
+
+
+def test_extract_shall_statements_keeps_compound_section_id(tmp_path):
+    """`### BCM-LIGHT-001:` 这类复合 ID 必须成为 SHALL 的 req_id。"""
+    spec = tmp_path / "spec.md"
+    spec.write_text(
+        "### BCM-LIGHT-001: Headlight Control\n"
+        "- The system SHALL drive low beam via PWM.\n",
+        encoding="utf-8",
+    )
+
+    results = extract_shall_statements(str(spec))
+
+    assert results and results[0]["req_id"] == "BCM-LIGHT-001"
+
+
 # ------------------------------------------------------------------
 # generate_lrt (requirements -> test mapping)
 # ------------------------------------------------------------------

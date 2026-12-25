@@ -1,0 +1,72 @@
+/**
+ * @file test_main.c
+ * @brief Unity entry point for the {{ project_name }} SWC unit tests
+ *
+ * Both suites are linked into one binary, so their fixtures are named
+ * ``setUp_<suite>``/``tearDown_<suite>`` and dispatched here.
+ */
+
+#include "unity.h"
+#include "Mock_Bsw.h"
+
+/* ── Suite fixtures (defined in the test files) ────────────────────── */
+
+void setUp_door(void);
+void tearDown_door(void);
+void setUp_light(void);
+void tearDown_light(void);
+
+/* ── Test cases ────────────────────────────────────────────────────── */
+
+void test_Door_Init_SetsAllLocksLocked(void);
+void test_Door_LockAll_EngagesAllActuators(void);
+void test_Door_ReadbackMismatch_ReportsDTC(void);
+
+void test_Light_SetLowBeam_ActivatesPWM(void);
+void test_Light_HighBeamOff_SetsDutyZero(void);
+void test_Light_TurnSignalLeft_DrivesDIOPin(void);
+void test_Light_Hazard_BothSignals(void);
+void test_Light_BrakeLightActivates(void);
+
+static int suite_is_light;
+
+/* Unity calls these around every RUN_TEST(). */
+void setUp(void)
+{
+    Mock_Reset();
+    if (suite_is_light) {
+        setUp_light();
+    } else {
+        setUp_door();
+    }
+}
+
+void tearDown(void)
+{
+    if (suite_is_light) {
+        tearDown_light();
+    } else {
+        tearDown_door();
+    }
+    /* Every declared BSW expectation must have been consumed. */
+    Mock_Verify();
+}
+
+int main(void)
+{
+    UnityBegin("{{ project_name }} unit tests");
+
+    suite_is_light = 0;
+    RUN_TEST(test_Door_Init_SetsAllLocksLocked);
+    RUN_TEST(test_Door_LockAll_EngagesAllActuators);
+    RUN_TEST(test_Door_ReadbackMismatch_ReportsDTC);
+
+    suite_is_light = 1;
+    RUN_TEST(test_Light_SetLowBeam_ActivatesPWM);
+    RUN_TEST(test_Light_HighBeamOff_SetsDutyZero);
+    RUN_TEST(test_Light_TurnSignalLeft_DrivesDIOPin);
+    RUN_TEST(test_Light_Hazard_BothSignals);
+    RUN_TEST(test_Light_BrakeLightActivates);
+
+    return UnityEnd();
+}

@@ -615,7 +615,13 @@ def _emit_traceability_artifacts(session) -> Optional[dict]:
         return None
     try:
         from yuleosh.alm.traceability import write_authoritative_traceability
-        result = write_authoritative_traceability(str(project_dir))
+        # 传入本次运行实际使用的 spec：spec 位于工程根（spec.md）时
+        # generate_lrm 只自动发现 docs/spec.md 与 specs/*.md，会把需求数读成 0，
+        # 让 TRACE 门禁退化为 not-run。
+        spec_path = getattr(session, "spec_path", None)
+        result = write_authoritative_traceability(
+            str(project_dir), spec_path=str(spec_path) if spec_path else None
+        )
     except Exception as exc:  # noqa: BLE001 - defensive, 非致命
         log.warning("traceability emission failed (non-fatal): %s", exc)
         return None

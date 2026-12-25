@@ -13,27 +13,29 @@
 
 /* ── Test Setup ────────────────────────────────────────────────────── */
 
-void setUp(void)
+void setUp_door(void)
 {
     Door_Init();
 }
 
-void tearDown(void)
+void tearDown_door(void)
 {
     /* No cleanup needed */
 }
 
 /* ── Tests ─────────────────────────────────────────────────────────── */
 
+// @req BCM-DOOR-001
 void test_Door_Init_SetsAllLocksLocked(void)
 {
     /* All doors should be locked after init */
-    TEST_ASSERT_EQUAL(DOOR_LOCKED, doorLockStates[0]);
-    TEST_ASSERT_EQUAL(DOOR_LOCKED, doorLockStates[1]);
-    TEST_ASSERT_EQUAL(DOOR_LOCKED, doorLockStates[2]);
-    TEST_ASSERT_EQUAL(DOOR_LOCKED, doorLockStates[3]);
+    TEST_ASSERT_EQUAL(DOOR_LOCKED, Door_GetLockState(0U));
+    TEST_ASSERT_EQUAL(DOOR_LOCKED, Door_GetLockState(1U));
+    TEST_ASSERT_EQUAL(DOOR_LOCKED, Door_GetLockState(2U));
+    TEST_ASSERT_EQUAL(DOOR_LOCKED, Door_GetLockState(3U));
 }
 
+// @req BCM-DOOR-001
 void test_Door_LockAll_EngagesAllActuators(void)
 {
     Dio_WriteChannel_Expect(0U, DOOR_LOCKED);
@@ -54,6 +56,7 @@ void test_Door_LockAll_EngagesAllActuators(void)
     Door_ActuateLock(3U, DOOR_LOCKED);
 }
 
+// @req BCM-SAF-004
 void test_Door_ReadbackMismatch_ReportsDTC(void)
 {
     /* Simulate actuator failure: write LOCKED but read UNLOCKED */
@@ -66,5 +69,5 @@ void test_Door_ReadbackMismatch_ReportsDTC(void)
     Door_ActuateLock(0U, DOOR_LOCKED);
 
     /* Door should still be LOCKED in safe state */
-    TEST_ASSERT_EQUAL(DOOR_LOCKED, doorLockStates[0]);
+    TEST_ASSERT_EQUAL(DOOR_LOCKED, Door_GetLockState(0U));
 }

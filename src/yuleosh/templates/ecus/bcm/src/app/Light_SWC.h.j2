@@ -10,6 +10,8 @@
 #define LIGHT_SWC_H
 
 #include "Std_Types.h"
+#include "Dem_Types.h"
+#include "Dem.h"
 #include "Pwm.h"
 #include "Dio.h"
 
@@ -60,5 +62,12 @@ FUNC(void, LIGHT_CODE) Light_SetHeadlight(uint8_t beam, uint8_t state);
 FUNC(void, LIGHT_CODE) Light_ProcessTurnSignals(uint8_t lightCmd);
 FUNC(void, LIGHT_CODE) Light_ProcessInterior(uint8_t lightCmd);
 FUNC(void, LIGHT_CODE) Light_ProcessBrakeLight(uint8_t lightCmd);
+
+/**
+ * @brief Read back the current headlight activation bitmap.
+ *
+ * Exposed for unit tests and diagnostics — the bitmap itself stays static.
+ */
+uint8_t Light_GetHeadlightState(void);
 
 #endif /* LIGHT_SWC_H */

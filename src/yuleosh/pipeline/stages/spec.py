@@ -303,8 +303,10 @@ def _parse_requirements(spec_path: str) -> list[dict]:
         current_shalls = []
         in_requirement = False
         # OpenSpec 风格: `### SR-001:` / `### SW-004:` / legacy `### Req-001`
+        # 复合 ID（`### BCM-DOOR-001:`）同样必须识别 —— 否则整节需求被漏掉，
+        # 调用方只能退化到合成 ID（2026-12-25 bcm 验证）。
         req_header_re = re.compile(
-            r"^#{2,4}\s+([A-Za-z]{2,4}-\d+)\b",
+            r"^#{2,4}\s+([A-Za-z]{2,8}(?:-[A-Za-z]{2,8})?-\d+(?:\.\d+)?)\b",
         )
         for line in lines:
             stripped = line.strip()
