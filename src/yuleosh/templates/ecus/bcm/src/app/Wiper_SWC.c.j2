@@ -11,6 +11,7 @@
 
 #include "Wiper_SWC.h"
 #include "Rte_Wiper_SWC.h"
+#include "Dem.h"
 
 /* ── Local Constants ───────────────────────────────────────────────── */
 
@@ -26,6 +27,7 @@ static uint8_t  wiperSpeed;
 static uint16_t rainSensorValue;
 static uint16_t wiperTimer;
 static uint8_t  washCycleCount;
+static uint8_t  wiper_delay_stage;
 
 /* ── Runnable Functions ────────────────────────────────────────────── */
 
