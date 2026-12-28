@@ -718,13 +718,85 @@ class CodegenEngine:
         re.MULTILINE,
     )
 
-    def _truncate_context(self, user_prompt: str) -> str:
-        """Keep the single-file prompt short so reasoning has room to answer."""
+    _BLOCK_HEADING_RE = re.compile(r"^#{2,4}\s+\S.*$", re.MULTILINE)
+    _CONTEXT_TRUNCATED_MARKER = "\n\n[... 上下文已截断以满足单文件输出预算 ...]"
+
+    def _split_context_blocks(
+        self, text: str
+    ) -> tuple[str, list[tuple[str, str]]]:
+        """Split a markdown document into ``(preamble, [(heading, block)])``."""
+        matches = list(self._BLOCK_HEADING_RE.finditer(text))
+        if len(matches) < 2:
+            return text, []
+        blocks: list[tuple[str, str]] = []
+        for i, m in enumerate(matches):
+            end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+            blocks.append((m.group(0).lstrip("#").strip(), text[m.start():end]))
+        return text[: matches[0].start()], blocks
+
+    def _truncate_context(self, user_prompt: str, *, focus: str = "") -> str:
+        """Fit the prompt into the single-file budget without dropping 需求.
+
+        旧实现直接截断**前缀**：需求文档超长时，尾部段落（安全需求、验收
+        场景）整段丢失，模型不可能生成对应实现——这是静默丢需求，比截断
+        更危险。新实现按 markdown 标题切成需求段落，按 ``focus``（目标文件
+        路径 + 职责）的相关度挑选，并显式列出被省略的段落标题，便于审计。
+        """
         limit = self.file_by_file_context_chars
         text = user_prompt or ""
         if len(text) <= limit:
             return text
-        return text[:limit] + "\n\n[... 上下文已截断以满足单文件输出预算 ...]"
+
+        preamble, blocks = self._split_context_blocks(text)
+        if not blocks:
+            return text[:limit] + self._CONTEXT_TRUNCATED_MARKER
+
+        head = preamble[: limit // 4]
+        # 预留尾部省略说明的空间，避免说明本身把 prompt 顶出预算。
+        budget = max(limit - len(head) - 300, 0)
+
+        order = list(range(len(blocks)))
+        if focus:
+            terms = {w.lower() for w in re.findall(r"[A-Za-z0-9_]{3,}", focus)}
+            if terms:
+                def _score(idx: int) -> tuple[int, int]:
+                    heading, block = blocks[idx]
+                    haystack = f"{heading}\n{block}".lower()
+                    hits = sum(1 for t in terms if t in haystack)
+                    return (-hits, idx)
+
+                order = sorted(range(len(blocks)), key=_score)
+
+        picked: list[int] = []
+        used = 0
+        for idx in order:
+            block = blocks[idx][1]
+            if used + len(block) <= budget:
+                picked.append(idx)
+                used += len(block)
+
+        if picked:
+            picked.sort()
+            picked_set = set(picked)
+            body = "".join(blocks[i][1] for i in picked)
+            dropped = [blocks[i][0] for i in range(len(blocks))
+                       if i not in picked_set]
+        else:
+            # 单块就超预算：保留相关度最高的那块的前半，避免空上下文。
+            first = order[0]
+            body = blocks[first][1][:budget]
+            dropped = [blocks[i][0] for i in range(len(blocks)) if i != first]
+
+        note = ""
+        if dropped:
+            preview = "，".join(dropped[:8]) + (" 等" if len(dropped) > 8 else "")
+            note = (f"\n\n[... 因输出预算省略 {len(dropped)} 个段落: "
+                    f"{preview} ...]")
+            log.info(
+                "Codegen context: 省略 %d/%d 个段落 (focus=%s): %s",
+                len(dropped), len(blocks), focus or "-", preview,
+            )
+        return head + body + note + self._CONTEXT_TRUNCATED_MARKER
 
     def _plan_generation_files(
         self,
@@ -795,7 +867,7 @@ class CodegenEngine:
         "拆小 + 精简"约束重试一次，避免把半截代码写盘。
         """
         prompt = (
-            f"{self._truncate_context(user_prompt)}\n\n"
+            f"{self._truncate_context(user_prompt, focus=f'{path} {purpose}')}\n\n"
             "## 本次任务：只生成一个文件\n"
             f"目标文件：{path}\n"
             f"该文件职责：{purpose or '（见上方需求）'}\n"

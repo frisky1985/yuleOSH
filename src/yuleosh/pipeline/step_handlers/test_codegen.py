@@ -31,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 
 from yuleosh.pipeline.session import PipelineSession, PipelineStepError
+from yuleosh.llm.budget import resolve_max_tokens
 
 log = logging.getLogger("pipeline.step_handlers.test_codegen")
 
@@ -526,9 +527,10 @@ def step_test_codegen(session: PipelineSession) -> str:
         system_prompt, user_prompt = _build_prompt(
             session, requirements, scenarios, headers, harness, sources,
             repair_note, scenario_only=bool(existing))
-        # max_tokens=20000 (2026-12-28): doubao-seed-2-2 的 C 测试输出更长，
-        # 与 architecture / test-planning 同步放宽，避免测试文件被截断。
-        result = _call_llm(session, system_prompt, user_prompt, max_tokens=20000)
+        # max_tokens 默认 20000（可用 YULEOSH_LLM_MAX_TOKENS_TEST_CODEGEN 覆盖）：
+        # doubao-seed-2-2 的 C 测试输出更长，避免测试文件被截断。
+        result = _call_llm(session, system_prompt, user_prompt,
+                           max_tokens=resolve_max_tokens("test-codegen", 20000))
         content = (result or {}).get("content", "") if isinstance(result, dict) \
             else str(result or "")
         written = _write_test_files(project_dir, content)

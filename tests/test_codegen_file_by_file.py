@@ -229,3 +229,50 @@ def test_max_files_limit_respected(tmp_path, monkeypatch):
     assert len(calls) == 2, "清单 1 次 + 仅 1 个文件"
     assert (tmp_path / "out" / "src" / "a.c").exists()
     assert not (tmp_path / "out" / "src" / "b.c").exists()
+
+
+# ── 上下文分片（2026-12-29 方案 B）────────────────────────────────────
+
+
+def _long_context() -> str:
+    """构造超长需求上下文：6 个需求段落，每段约 300 字符。"""
+    blocks = []
+    for i in range(1, 7):
+        body = "。".join(
+            [f"SCM-REQ-00{i} 的第{j}条约束：系统应在规定时间内完成动作" for j in range(8)]
+        )
+        blocks.append(f"### SCM-REQ-00{i}: 需求 {i}\n- {body}\n")
+    return "# 座椅控制器规格\n\n" + "\n".join(blocks)
+
+
+def test_truncate_context_keeps_relevant_blocks(tmp_path, monkeypatch):
+    monkeypatch.setenv("YULEOSH_CODEGEN_CONTEXT_CHARS", "1200")
+    engine = CodegenEngine(output_dir=tmp_path / "out")
+    context = _long_context()
+    assert len(context) > engine.file_by_file_context_chars
+
+    prompt = engine._truncate_context(context, focus="src/Seat_Memory.c 记忆功能")
+
+    assert "上下文已截断以满足单文件输出预算" in prompt
+    assert "SCM-REQ-006" in prompt, "相关需求段落必须保留"
+    assert "省略" in prompt, "被省略的段落必须显式列出，便于审计"
+    assert len(prompt) < len(context)
+
+
+def test_truncate_context_falls_back_without_headings(tmp_path, monkeypatch):
+    monkeypatch.setenv("YULEOSH_CODEGEN_CONTEXT_CHARS", "200")
+    engine = CodegenEngine(output_dir=tmp_path / "out")
+
+    prompt = engine._truncate_context("无标题的长文本 " * 100, focus="src/a.c")
+
+    assert "上下文已截断以满足单文件输出预算" in prompt
+    assert len(prompt) <= 200 + 100
+
+
+def test_truncate_context_leaves_short_prompt_untouched(tmp_path, monkeypatch):
+    monkeypatch.setenv("YULEOSH_CODEGEN_CONTEXT_CHARS", "12000")
+    engine = CodegenEngine(output_dir=tmp_path / "out")
+    context = "### SCM-REQ-001: 短上下文\n- 只有一条\n"
+
+    assert engine._truncate_context(context, focus="src/a.c") == context
+
