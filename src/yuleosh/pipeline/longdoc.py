@@ -71,3 +71,55 @@ def call_document_llm(
         f"{step}: LLM 输出连续 {MAX_ATTEMPTS} 次被截断，拒绝写入半截文档 — "
         + "; ".join(signals)
     )
+
+
+def generate_document(
+    session: PipelineSession,
+    step: str,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    title: str,
+    required_ids: Sequence[str] = (),
+    max_tokens: int,
+    extra_rules: Sequence[str] = (),
+    call_llm=None,
+) -> tuple[str, dict]:
+    """Long-document entry point: 分阶段优先（方案 C），否则回退一次性生成。
+
+    分阶段（章节清单 → 逐章 → 汇总 → 审计）从根本上避免单次长输出被截断；
+    当章节规划不可用（模型不配合 / 章数不足）时回退到带截断重试的一次性
+    生成，保证流水线不会卡死。
+    """
+    caller = call_llm or _call_llm
+
+    from yuleosh.pipeline.sectioned import generate_sectioned_document
+
+    document, audit = generate_sectioned_document(
+        session,
+        step,
+        system_prompt,
+        user_prompt,
+        title=title,
+        required_ids=required_ids,
+        max_tokens=max_tokens,
+        call_llm=caller,
+    )
+    if document:
+        return document, {
+            "content": document,
+            "model": "sectioned",
+            "usage": audit.get("usage") or {},
+            "sections": audit.get("sections"),
+            "coverage_pct": audit.get("coverage_pct"),
+        }
+
+    return call_document_llm(
+        session,
+        step,
+        system_prompt,
+        user_prompt,
+        max_tokens=max_tokens,
+        extra_rules=extra_rules,
+        call_llm=caller,
+    )
