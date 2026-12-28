@@ -20,6 +20,8 @@ from pathlib import Path
 
 from yuleosh.pipeline.session import PipelineSession, PipelineStepError
 from yuleosh.pipeline.stages import timed_step, _call_llm, _parse_spec
+from yuleosh.pipeline.doc_truncation import detect_truncation
+from yuleosh.llm.budget import resolve_max_tokens
 from yuleosh.pipeline.step_handlers.mock_skip import write_llm_unavailable_skip
 from yuleosh.pipeline.prompts import (
     build_super_analysis_prompt,
@@ -104,40 +106,18 @@ def _detect_prd_truncation(prd_content: str, scenario_count: int) -> list[str]:
     """Detect PRD truncation/incompleteness signals (2026-08-16).
 
     PRD 生成无截断检测曾导致 AC-003 空 stub + 防夹/霍尔丢失验收场景整体缺失
-    (claude-review blocker 1)。三重启发式:
+    (claude-review blocker 1)。通用硬信号（空输出 / 未闭合表格行 / 未闭合
+    代码块）复用 ``pipeline.doc_truncation``，此处追加 PRD 专属信号：
 
-    1. 尾部未闭合: 最后一个非空行以 `|` 结尾 (表格行被切断)
-    2. AC 数 < 场景数: PRD 的 AC-NNN 数应 >= spec 场景数
+    1. AC 数 < 场景数: PRD 的 AC-NNN 数应 >= spec 场景数
        (spec 每个验收场景都应有对应 AC)
-    3. 缺收尾章节: PRD 未包含 Out of Scope (prompt 强制要求第 7 节)
+    2. 缺收尾章节: PRD 未包含 Out of Scope (prompt 强制要求第 7 节)
 
     返回截断信号列表; 无信号返回 []。
     """
-    signals: list[str] = []
+    signals: list[str] = detect_truncation(prd_content)
     if not prd_content or not prd_content.strip():
         return ["PRD 输出为空"]
-
-    lines = [ln.rstrip() for ln in prd_content.splitlines() if ln.strip()]
-    if lines:
-        last = lines[-1]
-        # 真实截断特征 1: 最后一行以 `|` 开头但不以 `|` 结尾
-        # (表格行被切断, 如 "| FR-002 | desc | P1")。正常完整表格行
-        # ("| a | b |") 以 `|` 结尾; 正常结束语行不以 `|` 开头。
-        if last.lstrip().startswith("|") and not last.rstrip().endswith("|"):
-            signals.append(
-                "文档以未闭合表格行结尾（最后一行以 `|` 开头但未闭合）— 输出被截断"
-            )
-        # 真实截断特征 2: 最后一行是孤立半行表格 (如 "| AC-003 |" 无内容)
-        last_clean = last.strip()
-        if re.fullmatch(r"\|[^\|]*\|", last_clean) and last_clean.count("|") <= 2:
-            signals.append(
-                "最后一行是孤立的表格半行（仅有 0~1 个单元格）— 输出可能被截断"
-            )
-        # 2026-08-17 修复注记: 旧实现用 re.search(r"\|[ \t]*$", tail, re.M)
-        # 匹配尾部 3 行内**任何**以 `|` 结尾的行 — traceability 矩阵的
-        # 正常表格行就是以 `|` 结尾 → 完整 PRD 被误报截断 (r19 实证:
-        # PRD 完整含结束语却报 "末尾存在未闭合表格结构")。新实现只查
-        # 最后一行本身, 不再扫尾部 3 行。
 
     ac_count = len(re.findall(r"\bAC-\d+\b", prd_content))
     if scenario_count > 0 and ac_count < scenario_count:
@@ -173,8 +153,11 @@ def step_super_analysis(session: PipelineSession) -> str:
         )
 
         try:
+            # max_tokens 默认 20000（可用 YULEOSH_LLM_MAX_TOKENS_SUPER_ANALYSIS
+            # 覆盖）：S.U.P.E.R 需覆盖全部需求小节，16000 在 65 条需求的
+            # spec 上会吃掉 reasoning 预算。
             result = _call_llm(session, system_prompt, user_prompt,
-                               max_tokens=16000)
+                               max_tokens=resolve_max_tokens("super-analysis", 20000))
         except Exception as e:
             log.error(f"LLM call failed during S.U.P.E.R analysis: {e}")
             # Graceful degradation (2026-09-16): when the LLM provider is
@@ -307,11 +290,12 @@ def step_hermes_prd(session: PipelineSession) -> str:
         timeout_s = int(os.environ.get("YULEOSH_CODEGEN_LLM_TIMEOUT", "120"))
         for attempt in range(max_retries + 1):
             try:
-                # max_tokens=24000 (2026-12-28): doubao-seed-2-2 实测 16000 仍截断
-                # （prd.md 尾部缺 Acceptance Criteria / Out of Scope，prd.verify
-                # 判红），与 architecture/test-planning 同步放宽长文档预算。
+                # max_tokens 默认 24000（可用 YULEOSH_LLM_MAX_TOKENS_PRD 覆盖）：
+                # doubao-seed-2-2 实测 16000 仍截断（prd.md 尾部缺 Acceptance
+                # Criteria / Out of Scope，prd.verify 判红）。
                 result = _call_llm(session, system_prompt, user_prompt,
-                                   max_tokens=24000, timeout=timeout_s)
+                                   max_tokens=resolve_max_tokens("prd", 24000),
+                                   timeout=timeout_s)
             except Exception as e:
                 log.error(f"LLM call failed during PRD generation: {e}")
                 # Graceful degradation (2026-09-16): when the LLM provider is

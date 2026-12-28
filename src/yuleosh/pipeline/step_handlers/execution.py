@@ -27,6 +27,8 @@ from typing import Optional
 
 from yuleosh.pipeline.session import PipelineSession, PipelineStepError
 from yuleosh.pipeline.stages import timed_step, _call_llm, _parse_spec
+from yuleosh.llm.budget import resolve_max_tokens
+from yuleosh.pipeline.longdoc import call_document_llm
 
 # C++ 泛化 (2026-08-21 A1 dogfood): 语言检测/seed 收集需识别 C++ 扩展名
 _CPP_EXTENSIONS = {".cpp", ".cc", ".cxx", ".c++"}
@@ -131,10 +133,22 @@ def step_claude_arch(session: PipelineSession) -> str:
         )
 
         try:
-            # max_tokens=20000 (2026-12-28): doubao-seed-2-2 实测在 8192 处截断
-            # （architecture.md 缺 Design Units / Key Design Considerations，
-            # architecture.verify 判红）；按长文档步骤统一放宽到 20000。
-            result = _call_llm(session, system_prompt, user_prompt, max_tokens=20000)
+            # max_tokens 默认 20000（可用 YULEOSH_LLM_MAX_TOKENS_ARCHITECTURE 覆盖）：
+            # doubao-seed-2-2 实测在 8192 处截断（architecture.md 缺 Design Units /
+            # Key Design Considerations，architecture.verify 判红）。截断即重试一次，
+            # 仍截断则 fail-closed，不写半截文档。
+            analysis, result = call_document_llm(
+                session,
+                "architecture",
+                system_prompt,
+                user_prompt,
+                max_tokens=resolve_max_tokens("architecture", 20000),
+                extra_rules=(
+                    "architecture.md 必须包含 Design Units 与 "
+                    "Key Design Considerations 章节",
+                ),
+                call_llm=_call_llm,
+            )
         except Exception as e:  # noqa: BLE001
             log.error(f"LLM call failed during architecture analysis: {e}")
             raise PipelineStepError(
@@ -142,7 +156,6 @@ def step_claude_arch(session: PipelineSession) -> str:
                 f"Spec: {session.spec_path}"
             )
 
-        analysis = result["content"]
         usage = result.get("usage", {})
         log.info(
             "LLM returned %d tokens (prompt=%s, completion=%s)",
@@ -551,17 +564,26 @@ def _step_claude_dev_planning(session: PipelineSession) -> str:
         )
 
         try:
-            # max_tokens=20000 (2026-12-28): doubao-seed-2-2 输出更长，原 14000
-            # 已接近触顶（12932），统一放宽避免覆盖矩阵被截断。
-            result = _call_llm(session, system_prompt, user_prompt, max_tokens=20000)
+            # max_tokens 默认 20000（可用 YULEOSH_LLM_MAX_TOKENS_DEVELOPMENT 覆盖）：
+            # doubao-seed-2-2 输出更长，原 14000 已接近触顶（12932）。截断即重试
+            # 一次，仍截断则 fail-closed，不写半截计划文档。
+            plan, result = call_document_llm(
+                session,
+                "development",
+                system_prompt,
+                user_prompt,
+                max_tokens=resolve_max_tokens("development", 20000),
+                extra_rules=(
+                    "development-plan.md 的覆盖矩阵必须包含全部需求条目",
+                ),
+                call_llm=_call_llm,
+            )
         except Exception as e:
             log.error(f"LLM call failed during development planning: {e}")
             raise PipelineStepError(
                 f"Development planning LLM call failed: {e}\n"
                 f"Spec: {session.spec_path}"
             )
-
-        plan = result["content"]
         usage = result.get("usage", {})
         log.info(
             "LLM returned %d tokens (prompt=%s, completion=%s)",
@@ -991,9 +1013,20 @@ def step_test_planning(session: PipelineSession) -> str:
 
         # --- Call LLM ---
         try:
-            # max_tokens=20000 (2026-12-28): doubao-seed-2-2 实测在 8192 处截断
-            # （test-plan.md 缺章节与追溯行），与架构步骤同一策略放宽。
-            result = _call_llm(session, system_prompt, user_prompt, max_tokens=20000)
+            # max_tokens 默认 20000（可用 YULEOSH_LLM_MAX_TOKENS_TEST_PLANNING
+            # 覆盖）：doubao-seed-2-2 实测在 8192 处截断（test-plan.md 缺章节与
+            # 追溯行）。截断即重试一次，仍截断则 fail-closed。
+            plan, result = call_document_llm(
+                session,
+                "test-planning",
+                system_prompt,
+                user_prompt,
+                max_tokens=resolve_max_tokens("test-planning", 20000),
+                extra_rules=(
+                    "test-plan.md 必须保留完整的用例表与需求追溯矩阵",
+                ),
+                call_llm=_call_llm,
+            )
         except Exception as e:  # noqa: BLE001
             log.error(f"LLM call failed during test planning: {e}")
             raise PipelineStepError(
@@ -1001,7 +1034,6 @@ def step_test_planning(session: PipelineSession) -> str:
                 f"Spec: {session.spec_path}"
             )
 
-        plan = result["content"]
         usage = result.get("usage", {})
         log.info(
             "LLM returned %d tokens (prompt=%s, completion=%s)",
