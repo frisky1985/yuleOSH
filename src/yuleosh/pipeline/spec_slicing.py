@@ -1,0 +1,389 @@
+"""把长 spec 拆成"最小单元"子 spec（2026-12-29）。
+
+动机：单份 spec 需求越多，单次 LLM 任务的输入与输出越容易触顶。把 spec
+按**可独立交付的功能切片**拆开，每次只完成一份子 spec，可以把单次任务量
+压到恒定大小；同时每份子 spec 都是可追溯凭证（父需求 ID + 绑定场景）。
+
+两个容易被忽略的前提，本模块显式处理：
+
+1. **横切关注点必须先切出来**：CAN 命令/状态、电源状态、诊断与 DEM 上报、
+   平台初始化是所有功能共用的。若把它们和功能混在一起切，每个功能切片
+   都会重复实现一份，集成时互相冲突。因此含 ``PLAT/CAN/PWR/DIAG/COMM``
+   中段的需求先归入 ``00-contracts`` 切片。
+2. **依赖必须拓扑排序**：功能切片默认依赖契约切片；记忆功能额外依赖位置
+   切片（记忆的是位置坐标）。乱序执行会让后一个切片反复回改前一个。
+
+拆分完全确定性（无 LLM），因此可审计、可复现；只把"实现"交给 LLM。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable, Sequence
+
+log = logging.getLogger("pipeline.spec_slicing")
+
+# 横切关注点：这些中段的需求归入契约切片
+CONTRACT_SEGMENTS = {"PLAT", "CAN", "PWR", "DIAG", "COMM", "SYS", "DEM", "MCU"}
+# 功能切片之间的额外依赖（中段 → 依赖的中段）
+FEATURE_DEPS = {"MEM": ["POS"]}
+# 切片标题（未列出的中段回退为「功能 <SEG>」）
+SEGMENT_TITLES = {
+    "POS": "位置调节",
+    "CMF": "舒适功能",
+    "MEM": "记忆功能",
+    "SAF": "安全与防夹",
+    "CAN": "通信契约",
+    "PWR": "电源管理",
+    "PLAT": "平台契约",
+    "DIAG": "诊断契约",
+}
+CONTRACTS_SLICE_ID = "00-contracts"
+
+_REQ_HEADING_RE = re.compile(
+    r"^#{2,4}\s+(?P<id>[A-Za-z]{2,8}(?:-[A-Za-z]{2,8})?-\d+(?:\.\d+)?)\b"
+)
+_SCENARIO_HEADING_RE = re.compile(r"^#{2,4}\s+Scenario\s*[:：]\s*(?P<title>.+)$",
+                                  re.IGNORECASE)
+
+
+@dataclass
+class SubSpec:
+    """One independently deliverable slice of the parent spec."""
+
+    slice_id: str
+    title: str
+    kind: str  # contracts | feature
+    requirement_ids: list[str] = field(default_factory=list)
+    scenarios: list[str] = field(default_factory=list)
+    depends_on: list[str] = field(default_factory=list)
+    needs_interfaces: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "slice_id": self.slice_id,
+            "title": self.title,
+            "kind": self.kind,
+            "requirement_ids": self.requirement_ids,
+            "scenarios": self.scenarios,
+            "depends_on": self.depends_on,
+            "needs_interfaces": self.needs_interfaces,
+        }
+
+
+def _segment_of(req_id: str) -> str:
+    """``SCM-POS-001`` → ``POS``；``SR-001`` → ``""``."""
+    parts = [p for p in req_id.split("-") if p]
+    if len(parts) >= 3:
+        return parts[-2].upper()
+    return ""
+
+
+def _is_contract(segment: str, text: str) -> bool:
+    if segment in CONTRACT_SEGMENTS:
+        return True
+    if segment:
+        return False
+    # 无中段（SR-001）：用关键词兜底，避免整类需求被误判成功能
+    keywords = ("CAN", "诊断", "UDS", "DTC", "DEM", "电源", "power", "看门狗",
+                "watchdog", "初始化", "通信")
+    return any(k in text for k in keywords)
+
+
+def extract_blocks(spec_content: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Return ``({req_id: block_text}, {scenario_title: block_text})``."""
+    requirements: dict[str, str] = {}
+    scenarios: dict[str, str] = {}
+    lines = spec_content.splitlines()
+    mode: str | None = None
+    key = ""
+    buffer: list[str] = []
+
+    def _flush() -> None:
+        if mode == "req" and key:
+            requirements[key.upper()] = "\n".join(buffer).strip()
+        elif mode == "scenario" and key:
+            scenarios[key] = "\n".join(buffer).strip()
+
+    for line in lines:
+        req_match = _REQ_HEADING_RE.match(line.strip())
+        scen_match = _SCENARIO_HEADING_RE.match(line.strip())
+        if req_match:
+            _flush()
+            mode, key, buffer = "req", req_match.group("id"), [line]
+        elif scen_match:
+            _flush()
+            mode, key, buffer = "scenario", scen_match.group("title").strip(), [line]
+        elif line.startswith("## ") or line.startswith("# "):
+            _flush()
+            mode, key, buffer = None, "", []
+        elif mode:
+            buffer.append(line)
+    _flush()
+    return requirements, scenarios
+
+
+def classify_requirements(
+    requirements: Sequence[dict], spec_content: str
+) -> dict[str, str]:
+    """Map ``req_id → "contracts" | "feature:<SEG>"`` (deterministic)."""
+    blocks, _ = extract_blocks(spec_content)
+    mapping: dict[str, str] = {}
+    for req in requirements or ():
+        rid = str((req or {}).get("name", "")).strip().upper()
+        if not rid:
+            continue
+        text = blocks.get(rid, "") + " " + " ".join(
+            (req or {}).get("shall_statements", []) or []
+        )
+        segment = _segment_of(rid)
+        if _is_contract(segment, text):
+            mapping[rid] = "contracts"
+        else:
+            mapping[rid] = f"feature:{segment or 'GEN'}"
+    return mapping
+
+
+def build_slices(
+    requirements: Sequence[dict], spec_content: str
+) -> list[SubSpec]:
+    """Build topologically ordered slices from parsed requirements."""
+    mapping = classify_requirements(requirements, spec_content)
+    order = [str(r.get("name", "")).strip().upper() for r in requirements or ()]
+    order = [rid for rid in order if rid in mapping]
+
+    by_group: dict[str, list[str]] = {}
+    for rid in order:
+        by_group.setdefault(mapping[rid], []).append(rid)
+
+    slices: list[SubSpec] = []
+    if "contracts" in by_group:
+        slices.append(
+            SubSpec(
+                slice_id=CONTRACTS_SLICE_ID,
+                title="横切契约（通信/电源/诊断/平台）",
+                kind="contracts",
+                requirement_ids=by_group.pop("contracts"),
+            )
+        )
+
+    index = 1
+    feature_slices: dict[str, SubSpec] = {}
+    for group, ids in by_group.items():
+        segment = group.split(":", 1)[1]
+        title = SEGMENT_TITLES.get(segment, f"功能 {segment}")
+        spec = SubSpec(
+            slice_id=f"{index:02d}-{segment.lower()}",
+            title=title,
+            kind="feature",
+            requirement_ids=ids,
+            depends_on=[CONTRACTS_SLICE_ID] if slices and slices[0].kind == "contracts" else [],
+        )
+        feature_slices[segment] = spec
+        slices.append(spec)
+        index += 1
+
+    # 功能切片之间的额外依赖（拓扑排序：只支持一层，足够覆盖当前需求）
+    for segment, deps in FEATURE_DEPS.items():
+        target = feature_slices.get(segment)
+        if not target:
+            continue
+        for dep in deps:
+            dep_slice = feature_slices.get(dep)
+            if dep_slice and dep_slice.slice_id not in target.depends_on:
+                target.depends_on.append(dep_slice.slice_id)
+        target.needs_interfaces = [d for d in target.depends_on if d != CONTRACTS_SLICE_ID]
+
+    return _topological_order(slices)
+
+
+def _topological_order(slices: list[SubSpec]) -> list[SubSpec]:
+    """Stable topological sort by ``depends_on`` (cycles are broken by order)."""
+    remaining = {s.slice_id: s for s in slices}
+    ordered: list[SubSpec] = []
+    while remaining:
+        progressed = False
+        for slice_id in list(remaining):
+            spec = remaining[slice_id]
+            if all(dep not in remaining for dep in spec.depends_on):
+                ordered.append(spec)
+                remaining.pop(slice_id)
+                progressed = True
+        if not progressed:  # 环：按声明顺序兜底，避免死循环
+            ordered.extend(remaining.values())
+            break
+    return ordered
+
+
+def attach_scenarios(
+    slices: Sequence[SubSpec], scenarios: dict[str, str]
+) -> list[str]:
+    """Attach each scenario to the first slice mentioning its requirement IDs.
+
+    Returns the list of scenarios that could not be attributed — they are
+    reported in the index instead of being silently dropped.
+    """
+    unattributed: list[str] = []
+    for title, block in scenarios.items():
+        assigned = False
+        for spec in slices:
+            if any(rid.upper() in block.upper() for rid in spec.requirement_ids):
+                spec.scenarios.append(title)
+                assigned = True
+                break
+        if not assigned:
+            unattributed.append(title)
+    return unattributed
+
+
+def render_subspec(
+    spec: SubSpec,
+    *,
+    parent_spec_name: str,
+    requirements: dict[str, str],
+    scenarios: dict[str, str],
+    all_ids: Sequence[str],
+) -> str:
+    """Render one sub-spec as a self-contained task sheet."""
+    dep_line = ", ".join(spec.depends_on) or "（无）"
+    others = [rid for rid in all_ids if rid not in spec.requirement_ids]
+
+    lines = [
+        f"# 子 Spec：{spec.title}",
+        "",
+        f"> 父 Spec: {parent_spec_name} | 切片: {spec.slice_id} | 类型: {spec.kind}",
+        f"> 依赖切片: {dep_line}",
+        f"> 本切片需求: {', '.join(spec.requirement_ids) or '（无）'}",
+        "",
+        "## 1. 本切片需求（逐条实现，不得删减）",
+        "",
+    ]
+    for rid in spec.requirement_ids:
+        block = requirements.get(rid, "")
+        if block.lstrip().startswith("#"):
+            lines.append(block)  # 原段落自带标题，避免重复
+        else:
+            lines.append(f"### {rid}: {spec.title}")
+            lines.append(block)
+        lines.append("")
+
+    lines.extend(["## 2. 绑定的验收场景", ""])
+    if spec.scenarios:
+        for title in spec.scenarios:
+            lines.append(scenarios.get(title, f"### Scenario: {title}"))
+            lines.append("")
+    else:
+        lines.extend(["（本切片没有直接绑定的场景）", ""])
+
+    lines.extend([
+        "## 3. 依赖的接口契约（只能引用，禁止重定义）",
+        "",
+        f"依赖切片: {dep_line}。这些切片导出的函数/类型/宏只可**引用**，"
+        "不得在本切片重复定义；若缺少必要接口，请在实现中显式标注 "
+        "`/* NEEDS: <interface> */`，不要自行新增同名符号。",
+        "",
+    ])
+    for dep in spec.needs_interfaces:
+        lines.append(f"- {dep}：见该切片已生成的头文件声明")
+    if not spec.needs_interfaces:
+        lines.append("- （本切片无功能间接口依赖）")
+
+    lines.extend([
+        "",
+        "## 4. 不实现范围（本切片禁止实现）",
+        "",
+        "以下需求属于其它切片，禁止在本切片实现或修改其代码：",
+        "",
+        *(f"- {rid}" for rid in others[:60]),
+        "",
+    ])
+    if len(others) > 60:
+        lines.append(f"- ……其余 {len(others) - 60} 条见 subspecs/index.json")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def slice_spec(spec_path: str) -> tuple[list[SubSpec], dict[str, str], dict[str, str]]:
+    """Parse a spec file and return ``(slices, requirement_blocks, scenario_blocks)``."""
+    from yuleosh.pipeline.stages import _parse_spec
+
+    content = Path(spec_path).read_text(encoding="utf-8")
+    parsed = _parse_spec(spec_path)
+    requirements = parsed.get("requirements", [])
+    req_blocks, scen_blocks = extract_blocks(content)
+    slices = build_slices(requirements, content)
+    attach_scenarios(slices, scen_blocks)
+    _assert_full_coverage(slices, [r.get("name", "") for r in requirements])
+    return slices, req_blocks, scen_blocks
+
+
+def _assert_full_coverage(slices: Sequence[SubSpec], requirement_ids: Iterable[str]) -> None:
+    """Every parent requirement must land in exactly one slice."""
+    seen: dict[str, str] = {}
+    for spec in slices:
+        for rid in spec.requirement_ids:
+            key = rid.upper()
+            if key in seen:
+                raise ValueError(
+                    f"需求 {rid} 同时出现在切片 {seen[key]} 与 {spec.slice_id} —— "
+                    "切片必须互斥"
+                )
+            seen[key] = spec.slice_id
+    missing = [
+        rid for rid in requirement_ids
+        if rid and rid.upper() not in seen
+    ]
+    if missing:
+        raise ValueError(f"以下需求没有被分配到任何切片: {', '.join(missing)}")
+
+
+def write_subspecs(
+    project_dir: str | Path,
+    spec_path: str,
+    *,
+    out_dir: str = "subspecs",
+) -> dict:
+    """Write ``<out_dir>/NN-xxx/spec.md`` plus an auditable ``index.json``."""
+    root = Path(project_dir) / out_dir
+    slices, req_blocks, scen_blocks = slice_spec(spec_path)
+    all_ids = [rid for spec in slices for rid in spec.requirement_ids]
+
+    root.mkdir(parents=True, exist_ok=True)
+    for spec in slices:
+        target = root / spec.slice_id
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "spec.md").write_text(
+            render_subspec(
+                spec,
+                parent_spec_name=Path(spec_path).name,
+                requirements=req_blocks,
+                scenarios=scen_blocks,
+                all_ids=all_ids,
+            ),
+            encoding="utf-8",
+        )
+
+    unattributed = [
+        title for title, _ in scen_blocks.items()
+        if not any(title in s.scenarios for s in slices)
+    ]
+    index = {
+        "parent_spec": str(spec_path),
+        "slice_count": len(slices),
+        "requirement_count": len(all_ids),
+        "slices": [spec.to_dict() for spec in slices],
+        "unattributed_scenarios": unattributed,
+        "order": [spec.slice_id for spec in slices],
+    }
+    (root / "index.json").write_text(
+        json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    log.info(
+        "spec slicing: %d 个切片，覆盖 %d 条需求（未归属场景 %d 个）",
+        len(slices), len(all_ids), len(unattributed),
+    )
+    return index

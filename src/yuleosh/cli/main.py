@@ -109,6 +109,8 @@ from yuleosh.cli.commands.misc import (  # noqa: E402
     cmd_init_autosar,
     cmd_init,
     cmd_spec_merge,
+    cmd_spec_slice,
+    cmd_spec_run_slices,
     cmd_spec_validate,
     cmd_spec_diff,
     cmd_spec_generate,
@@ -222,6 +224,24 @@ def _build_parser() -> argparse.ArgumentParser:
     p_spec_merge.add_argument("delta_file", help="Spec-delta markdown file path")
     p_spec_merge.add_argument("--dry-run", action="store_true", help="Validate without writing")
     p_spec_merge.add_argument("--project-dir", default=OSH_HOME, help="Project root directory")
+    # 子 spec 切片（2026-12-29）：长 spec → 最小可交付单元，逐份执行
+    p_spec_slice = ssub.add_parser(
+        "slice",
+        help="Split a long spec into minimal sub-specs (deterministic, auditable)",
+    )
+    p_spec_slice.add_argument("file", nargs="?", default=None,
+                              help="Parent spec (default: <project-dir>/spec.md)")
+    p_spec_slice.add_argument("--project-dir", default=OSH_HOME, help="Project root directory")
+    p_spec_slice.add_argument("--out", default="subspecs", help="Output directory")
+    p_spec_slice.add_argument("--json", action="store_true", help="Print the slice index as JSON")
+    p_spec_run_slices = ssub.add_parser(
+        "run-slices",
+        help="Execute sub-specs one by one (single-slice codegen per run)",
+    )
+    p_spec_run_slices.add_argument("--project-dir", default=OSH_HOME, help="Project root directory")
+    p_spec_run_slices.add_argument("--slices-dir", default="subspecs", help="Sub-spec directory")
+    p_spec_run_slices.add_argument("--max", type=int, default=None,
+                                   help="Only execute the first N slices")
     # Change Proposal (OpenSpec evolution) — RULES §13
     p_spec_cp = ssub.add_parser("cp", help="Change Proposal (OpenSpec spec evolution)")
     cpsub = p_spec_cp.add_subparsers(dest="cp_sub")
@@ -808,6 +828,10 @@ def main():
             )
         elif args.spec_sub == "cp":
             cmd_spec_cp(args)
+        elif args.spec_sub == "slice":
+            cmd_spec_slice(args)
+        elif args.spec_sub == "run-slices":
+            cmd_spec_run_slices(args)
         else:
             parser.print_help()
             sys.exit(1)

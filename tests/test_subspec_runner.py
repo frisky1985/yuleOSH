@@ -1,0 +1,138 @@
+"""子 spec 逐份执行（subspec runner）单元测试。"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from yuleosh.pipeline import subspec_runner
+
+
+HEADER = """#ifndef SEAT_H
+#define SEAT_H
+void Seat_Init(void);
+int Seat_GetPosition(void);
+#endif
+"""
+
+
+def _prepare(tmp_path):
+    """Create subspecs/index.json + two slice specs."""
+    root = tmp_path / "subspecs"
+    for slice_id in ("00-contracts", "01-pos"):
+        (root / slice_id).mkdir(parents=True)
+        (root / slice_id / "spec.md").write_text(
+            f"# 子 Spec：{slice_id}\n\n## 1. 本切片需求\n\n### SCM-X-001: x\n- SHALL do\n",
+            encoding="utf-8",
+        )
+    (root / "index.json").write_text(
+        json.dumps({"order": ["00-contracts", "01-pos"], "slices": []}),
+        encoding="utf-8",
+    )
+    return root
+
+
+class _FakeEngine:
+    def __init__(self, code_root, prompts, calls, slice_name, fail=False):
+        self.code_root = code_root
+        self.prompts = prompts
+        self.calls = calls
+        self.slice_name = slice_name
+        self.fail = fail
+
+    def generate(self, session, system_prompt, user_prompt):
+        self.calls.append(session.name)
+        self.prompts.append(user_prompt)
+        if self.fail:
+            raise RuntimeError("boom")
+        out = self.code_root / "src" / "app"
+        out.mkdir(parents=True, exist_ok=True)
+        header = out / f"{session.name}.h"
+        header.write_text(HEADER, encoding="utf-8")
+        (out / f"{session.name}.c").write_text(
+            "int x(void) { return 0; }\n", encoding="utf-8"
+        )
+        return SimpleNamespace(files=[SimpleNamespace(path=str(header))])
+
+
+def test_interface_digest_collects_declarations(tmp_path):
+    app = tmp_path / "src" / "app"
+    app.mkdir(parents=True)
+    (app / "Seat.h").write_text(HEADER, encoding="utf-8")
+
+    digest = subspec_runner.interface_digest(tmp_path)
+
+    assert "Seat.h" in digest
+    assert "Seat_Init" in digest
+
+
+def test_run_subspecs_injects_prior_interfaces(tmp_path):
+    _prepare(tmp_path)
+    prompts: list[str] = []
+    calls: list[str] = []
+
+    def factory(code_root):
+        return _FakeEngine(code_root, prompts, calls,
+                           slice_name=calls[-1] if calls else "x")
+
+    summary = subspec_runner.run_subspecs(
+        tmp_path,
+        engine_factory=factory,
+        syntax_check=False,
+    )
+
+    assert summary["overall"] == "verified"
+    assert calls == ["00-contracts", "01-pos"]
+    assert "尚无已生成接口" in prompts[0]
+    assert "Seat_Init" in prompts[1], "第二份必须看到前序切片导出的接口"
+    on_disk = json.loads(
+        (tmp_path / "artifacts" / "generated-code" / "subspec-run.json").read_text("utf-8")
+    )
+    assert on_disk["overall"] == "verified"
+
+
+def test_failure_aborts_remaining_slices(tmp_path):
+    _prepare(tmp_path)
+    prompts: list[str] = []
+    calls: list[str] = []
+
+    def factory(code_root):
+        fail = bool(calls)  # 第一份成功，第二份失败
+        return _FakeEngine(code_root, prompts, calls, slice_name="x", fail=fail)
+
+    summary = subspec_runner.run_subspecs(
+        tmp_path, engine_factory=factory, syntax_check=False
+    )
+
+    assert summary["overall"] == "failed"
+    assert [s["status"] for s in summary["slices"]] == ["verified", "failed"]
+
+
+def test_skipped_slices_recorded_when_aborted(tmp_path):
+    root = _prepare(tmp_path)
+    index = json.loads((root / "index.json").read_text("utf-8"))
+    index["order"] = ["00-contracts", "01-pos", "02-mem"]
+    (root / "02-mem").mkdir()
+    (root / "02-mem" / "spec.md").write_text("# 子 Spec：mem\n", encoding="utf-8")
+    (root / "index.json").write_text(json.dumps(index), encoding="utf-8")
+
+    prompts: list[str] = []
+    calls: list[str] = []
+
+    def factory(code_root):
+        return _FakeEngine(code_root, prompts, calls, slice_name="x", fail=True)
+
+    summary = subspec_runner.run_subspecs(
+        tmp_path, engine_factory=factory, syntax_check=False
+    )
+
+    statuses = [s["status"] for s in summary["slices"]]
+    assert statuses == ["failed", "skipped", "skipped"]
+    assert "依赖已失效" in summary["slices"][1]["errors"][0]
+
+
+def test_missing_index_raises(tmp_path):
+    with pytest.raises(FileNotFoundError, match="spec slice"):
+        subspec_runner.run_subspecs(tmp_path, syntax_check=False)
