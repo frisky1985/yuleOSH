@@ -127,7 +127,11 @@ def _parse_table_under(text: str, heading_keyword: str) -> tuple[list[str], list
         return [], []
 
     def _norm(col: str) -> str:
-        return re.sub(r"[\s\-]+", "_", col.strip().lower())
+        # 2026-12-28: 表头常带括号说明（如 "Level (Unit/Integration/E2E)"），
+        # 旧实现按字面归一为 level_(unit/integration/e2e)，导致列名校验与
+        # 行取值双双失配。这里先剥离括号附注再归一，既保留校验也保留行 key。
+        bare = re.sub(r"[（(][^）)]*[）)]", "", col)
+        return re.sub(r"[\s\-]+", "_", bare.strip().lower())
 
     columns = [_norm(c) for c in table_lines[0].strip("|").split("|")]
     rows: list[dict[str, str]] = []
