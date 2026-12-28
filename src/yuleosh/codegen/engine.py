@@ -429,6 +429,19 @@ class CodegenEngine:
                 error_count=self._error_count(result.last_errors) if round_idx else 0,
             )
             llm_output = self._call_llm(session, system_prompt, user_prompt, repair_context)
+            # 2026-12-28 诊断: 保存原始响应，定位 no-files 根因（模型未按
+            # '### FILE:' 输出 / 响应为空 / 被截断）。诊断后按需保留或移除。
+            try:
+                from pathlib import Path as _P
+                _dbg = _P(result.output_dir) / f"codegen-raw-round{round_idx + 1}.txt"
+                _dbg.parent.mkdir(parents=True, exist_ok=True)
+                _dbg.write_text(llm_output or "", encoding="utf-8")
+                log.warning(
+                    "codegen raw response saved: %s (%d chars, head=%r)",
+                    _dbg, len(llm_output or ""), (llm_output or "")[:120],
+                )
+            except Exception as _e:  # noqa: BLE001
+                log.warning("codegen raw dump failed: %s", _e)
             files = parse_generated_files(llm_output)
             if not files:
                 result.status = "no-files"

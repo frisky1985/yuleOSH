@@ -131,9 +131,10 @@ def step_claude_arch(session: PipelineSession) -> str:
         )
 
         try:
-            # max_tokens=8192 (2026-09-14): 6144 仍会在 §5.x 处截断 architecture.md
-            # （claude-review 实测指出表格未闭合），8192 为 DeepSeek 安全输出上限。
-            result = _call_llm(session, system_prompt, user_prompt, max_tokens=8192)
+            # max_tokens=20000 (2026-12-28): doubao-seed-2-2 实测在 8192 处截断
+            # （architecture.md 缺 Design Units / Key Design Considerations，
+            # architecture.verify 判红）；按长文档步骤统一放宽到 20000。
+            result = _call_llm(session, system_prompt, user_prompt, max_tokens=20000)
         except Exception as e:  # noqa: BLE001
             log.error(f"LLM call failed during architecture analysis: {e}")
             raise PipelineStepError(
@@ -378,7 +379,10 @@ def _step_claude_dev_codegen(session: PipelineSession) -> str:
             output_dir=cfg.get("output_dir"),
             max_retries=int(cfg.get("max_retries", 3)),
             llm_client=getattr(session, "llm_client", None),
-            max_tokens=int(cfg.get("max_tokens", 16000)),
+            # max_tokens 默认 40000 (2026-12-28): doubao-seed-2-2 是推理模型，
+            # 实测 16000 全部消耗在 reasoning_tokens，content 为空 → codegen
+            # no-files。提高上限让思维链与代码输出都留出预算。
+            max_tokens=int(cfg.get("max_tokens", 40000)),
             seed_dir=project_dir if seed_sources else None,
             seed_contract=_collect_seed_contract(project_dir),
             behavior_verify=_make_behavior_verify(project_dir),
@@ -544,11 +548,9 @@ def _step_claude_dev_planning(session: PipelineSession) -> str:
         )
 
         try:
-            # max_tokens=14000 (2026-09-14): 实测 DeepSeek(deepseek-flash) 可输出 >8192
-            #（探针请求 12000 返回 12000 token），原 8192 上限会把 development-plan.md 在
-            # 附录 A 覆盖矩阵中途截断（claude-review §4d.6 blocker）。提至 14000 留足收口余量；
-            # 同时 prompts.py 已禁止 LLM 抄写纪律 boilerplate 以压缩篇幅。
-            result = _call_llm(session, system_prompt, user_prompt, max_tokens=14000)
+            # max_tokens=20000 (2026-12-28): doubao-seed-2-2 输出更长，原 14000
+            # 已接近触顶（12932），统一放宽到 20000 避免覆盖矩阵被截断。
+            result = _call_llm(session, system_prompt, user_prompt, max_tokens=20000)
         except Exception as e:
             log.error(f"LLM call failed during development planning: {e}")
             raise PipelineStepError(
@@ -986,11 +988,10 @@ def step_test_planning(session: PipelineSession) -> str:
 
         # --- Call LLM ---
         try:
-            # max_tokens=8192 (2026-08-17 r21b): 6144 仍截断 — r21b test-plan
-            # completion 恰好 6144 (上限), SW-006 位置坐标系条目被切断,
-            # claude-review 报"测试计划中途截断"。spec 增长 (16 guardrails +
-            # 多 SW 追溯矩阵) 需要更大输出预算。对齐 TASK_BUDGETS.
-            result = _call_llm(session, system_prompt, user_prompt, max_tokens=8192)
+            # max_tokens=20000 (2026-12-28): doubao-seed-2-2 实测在 8192 处截断
+            # （test-plan.md 缺 Coverage Targets / Test Environment 章节与追溯行），
+            # 与架构步骤同一策略放宽到 20000。
+            result = _call_llm(session, system_prompt, user_prompt, max_tokens=20000)
         except Exception as e:  # noqa: BLE001
             log.error(f"LLM call failed during test planning: {e}")
             raise PipelineStepError(

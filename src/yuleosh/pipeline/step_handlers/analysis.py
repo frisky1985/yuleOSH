@@ -307,10 +307,11 @@ def step_hermes_prd(session: PipelineSession) -> str:
         timeout_s = int(os.environ.get("YULEOSH_CODEGEN_LLM_TIMEOUT", "120"))
         for attempt in range(max_retries + 1):
             try:
-                # max_tokens=16000: PRD 是长文档 (51 SHALL + FR 表 + AC 表),
-                # 4096 默认会截断 (2026-08-16 实证: 尾部断在 NFR-002)。
+                # max_tokens=24000 (2026-12-28): doubao-seed-2-2 实测 16000 仍截断
+                # （prd.md 尾部缺 Acceptance Criteria / Out of Scope，prd.verify 判红），
+                # 与 architecture/test-planning 同步放宽长文档预算。
                 result = _call_llm(session, system_prompt, user_prompt,
-                                   max_tokens=16000, timeout=timeout_s)
+                                   max_tokens=24000, timeout=timeout_s)
             except Exception as e:
                 log.error(f"LLM call failed during PRD generation: {e}")
                 # Graceful degradation (2026-09-16): when the LLM provider is

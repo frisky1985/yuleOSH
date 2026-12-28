@@ -1142,6 +1142,17 @@ def chat_completion(
                 content = choice.get("message", {}).get("content", "")
                 if content is None:
                     content = f"[LLM refused, finish_reason={choice.get('finish_reason', 'unknown')}]"
+                # 2026-12-28 诊断: 空响应必须可观测（codegen no-files 的根因候选：
+                # 上下文超限 / 内容过滤 / 端点返回空）。保留该告警成本极低。
+                if not content:
+                    log.warning(
+                        "LLM returned empty content: finish_reason=%s usage=%s "
+                        "model=%s prompt_chars=%d",
+                        choice.get("finish_reason"),
+                        data.get("usage"),
+                        data.get("model"),
+                        len(system_prompt or "") + len(user_prompt or ""),
+                    )
 
                 if emitter is not None and content and not emitter.is_closed:
                     # 流式降级场景（端点不支持 SSE）：把整段结果一次性补发，

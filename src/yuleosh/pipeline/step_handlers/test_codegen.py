@@ -526,7 +526,9 @@ def step_test_codegen(session: PipelineSession) -> str:
         system_prompt, user_prompt = _build_prompt(
             session, requirements, scenarios, headers, harness, sources,
             repair_note, scenario_only=bool(existing))
-        result = _call_llm(session, system_prompt, user_prompt, max_tokens=12000)
+        # max_tokens=20000 (2026-12-28): doubao-seed-2-2 的 C 测试输出更长，
+        # 与 architecture / test-planning 同步放宽，避免测试文件被截断。
+        result = _call_llm(session, system_prompt, user_prompt, max_tokens=20000)
         content = (result or {}).get("content", "") if isinstance(result, dict) \
             else str(result or "")
         written = _write_test_files(project_dir, content)
