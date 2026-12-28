@@ -12,6 +12,8 @@
 
 #include "Power_SWC.h"
 #include "Rte_Power_SWC.h"
+#include "EcuM.h"
+#include "Dem.h"
 
 /* ── Local Constants ───────────────────────────────────────────────── */
 
@@ -28,6 +30,10 @@ static uint16_t  kl15Voltage_mV;
 static uint16_t  kl30Voltage_mV;
 static uint16_t  kl15OffTimer;
 static uint8_t   wakeupSource;
+
+/* ── Forward Declarations ──────────────────────────────────────────── */
+
+static inline uint16_t Power_AdcToMillivolt(uint16_t raw);
 
 /* ── Runnable Functions ────────────────────────────────────────────── */
 
