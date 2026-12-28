@@ -313,6 +313,7 @@ class CodegenEngine:
         autosar_rules: Optional[dict] = None,
         platform: Optional[str] = None,
         event_handler: Optional[Callable[[str, dict], None]] = None,
+        file_by_file: bool = False,
     ):
         self.output_dir = Path(output_dir) if output_dir else None
         self.max_retries = max(0, int(max_retries))
@@ -361,6 +362,27 @@ class CodegenEngine:
         # 供头脑风暴强制恢复 — 不依赖 seed_dir 磁盘 (测试里 seed_dir 可能
         # 指向 out_dir, 磁盘已被 LLM 污染)。
         self._seed_baseline: dict[str, str] = {}
+
+        # 逐文件生成 (2026-12-28, 方案 B): 推理模型会把 max_tokens 全部消耗
+        # 在 reasoning_tokens 上，单次"输出全部文件"经常得到空 content 或半截
+        # 文件。开启后先要一份文件清单，再对每个文件单独调用一次，把长输出
+        # 拆成多个短输出。默认关闭以保持既有单次生成行为；可用
+        # YULEOSH_CODEGEN_FILE_BY_FILE=1 或 codegen.file_by_file 开启。
+        env_fbf = os.environ.get("YULEOSH_CODEGEN_FILE_BY_FILE", "").strip().lower()
+        self.file_by_file = bool(file_by_file) or env_fbf in ("1", "true", "yes")
+        # 单次运行最多生成的文件数（拆分后文件更多，默认 12）。
+        self.file_by_file_max_files = int(
+            os.environ.get("YULEOSH_CODEGEN_MAX_FILES", "12") or "12"
+        )
+        # 单文件提示保留的原始上下文前缀字符数（超出截断，避免 reasoning
+        # 预算再次被长上下文吃掉）。
+        self.file_by_file_context_chars = int(
+            os.environ.get("YULEOSH_CODEGEN_CONTEXT_CHARS", "12000") or "12000"
+        )
+        # 单文件行数上限（清单约束 + 截断重试提示共用）。
+        self.file_by_file_max_lines = int(
+            os.environ.get("YULEOSH_CODEGEN_MAX_LINES", "300") or "300"
+        )
 
     def _emit(self, event: str, **data) -> None:
         """Publish progress without allowing observers to break code generation."""
@@ -428,8 +450,31 @@ class CodegenEngine:
                 attempt=round_idx + 1,
                 error_count=self._error_count(result.last_errors) if round_idx else 0,
             )
-            llm_output = self._call_llm(session, system_prompt, user_prompt, repair_context)
-            files = parse_generated_files(llm_output)
+            if self.file_by_file and round_idx == 0:
+                # 逐文件生成 (2026-12-28, 方案 B): 先取文件清单，再对每个
+                # 文件单独调用一次。推理模型"一次输出全部文件"时会把
+                # max_tokens 全部消耗在 reasoning 上，返回空或半截内容。
+                files = self._generate_file_by_file(
+                    session, system_prompt, user_prompt
+                )
+                if files:
+                    log.info(
+                        "Codegen file-by-file: %d file(s) generated", len(files)
+                    )
+                else:
+                    log.warning(
+                        "Codegen file-by-file produced no files — "
+                        "falling back to single-shot generation"
+                    )
+                    llm_output = self._call_llm(
+                        session, system_prompt, user_prompt, repair_context
+                    )
+                    files = parse_generated_files(llm_output)
+            else:
+                llm_output = self._call_llm(
+                    session, system_prompt, user_prompt, repair_context
+                )
+                files = parse_generated_files(llm_output)
             if not files:
                 result.status = "no-files"
                 result.last_errors = (
@@ -661,6 +706,188 @@ class CodegenEngine:
         return result
 
     # ---- Steps ---------------------------------------------------------
+
+    # ---- File-by-file generation (2026-12-28, 方案 B+A) ----------------
+    # 推理模型（doubao-seed-2-2 等）的 completion 预算会被 reasoning_tokens
+    # 吃掉：实测 max_tokens=16000 时 content 为空，40000 时只产出 2 个文件。
+    # 逐文件生成把"一次长输出"拆成"清单 + N 次短输出"；清单阶段强制按功能
+    # 拆分并限制单文件行数，单文件被截断时带约束重试一次（方案 A）。
+
+    _PLAN_LINE_RE = re.compile(
+        r"^###\s*FILE:\s*(?P<path>[^\s—\-]+)\s*(?:[—-]\s*(?P<purpose>.*))?$",
+        re.MULTILINE,
+    )
+
+    def _truncate_context(self, user_prompt: str) -> str:
+        """Keep the single-file prompt short so reasoning has room to answer."""
+        limit = self.file_by_file_context_chars
+        text = user_prompt or ""
+        if len(text) <= limit:
+            return text
+        return text[:limit] + "\n\n[... 上下文已截断以满足单文件输出预算 ...]"
+
+    def _plan_generation_files(
+        self,
+        session: PipelineSession,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> list[tuple[str, str]]:
+        """Ask the LLM for a file list only (no code) — short, safe output."""
+        prompt = (
+            f"{self._truncate_context(user_prompt)}\n\n"
+            "## 本次任务：只输出文件清单（严禁输出任何代码）\n"
+            "为满足上述需求，列出需要新增或修改的源文件，每行一个：\n"
+            "### FILE: <相对路径> — <该文件职责，一句话>\n"
+            "拆分约束（必须遵守）：\n"
+            "1. 每个 .c 文件只承担一个功能职责（例如位置调节、舒适性控制、"
+            "记忆功能、通信、诊断、电源管理分别独立），禁止把多个功能"
+            "塞进同一个 .c；\n"
+            f"2. 每个 .c 文件控制在 {self.file_by_file_max_lines} 行以内，"
+            "超出则继续按子功能拆分；\n"
+            "3. 头文件只放声明与类型，实现放在对应的 .c；\n"
+            f"4. 最多 {self.file_by_file_max_files} 个文件，优先覆盖核心功能。\n"
+        )
+        try:
+            out = self._call_llm(session, system_prompt, prompt)
+        except Exception as e:  # transport failure → 上层回退单次生成
+            log.warning("Codegen file-by-file planning failed: %s", e)
+            return []
+        plan: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for m in self._PLAN_LINE_RE.finditer(out or ""):
+            path = m.group("path").strip().strip("`")
+            if not path or path in seen:
+                continue
+            seen.add(path)
+            plan.append((path, (m.group("purpose") or "").strip()))
+        return plan
+
+    @staticmethod
+    def _pick_target_file(
+        files: list[GeneratedFile], path: str
+    ) -> Optional[GeneratedFile]:
+        """Select the generated file matching ``path`` (fallback: first)."""
+        if not files:
+            return None
+        target = path.lstrip("./")
+        for f in files:
+            if f.path == path or f.path.lstrip("./").endswith(target):
+                f.path = path
+                return f
+        first = files[0]
+        first.path = path
+        return first
+
+    def _generate_single_file(
+        self,
+        session: PipelineSession,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        path: str,
+        purpose: str,
+        plan_paths: list[str],
+        generated_paths: list[str],
+    ) -> Optional[GeneratedFile]:
+        """Generate exactly one file; returns None when the response is empty.
+
+        单文件被截断（花括号不平衡 / 末行不完整）或超过行数上限时，带
+        "拆小 + 精简"约束重试一次，避免把半截代码写盘。
+        """
+        prompt = (
+            f"{self._truncate_context(user_prompt)}\n\n"
+            "## 本次任务：只生成一个文件\n"
+            f"目标文件：{path}\n"
+            f"该文件职责：{purpose or '（见上方需求）'}\n"
+            f"本项目文件清单：{', '.join(plan_paths)}\n"
+            f"已生成文件：{', '.join(generated_paths) or '（无）'}\n"
+            "要求：\n"
+            "1. 只输出目标文件，不要输出其它文件；\n"
+            "2. 必须输出完整实现，不得省略函数体或使用省略号；\n"
+            f"3. 该文件控制在 {self.file_by_file_max_lines} 行以内，"
+            "只实现本文件职责范围内的功能；\n"
+            "4. 严格使用以下格式（路径必须完全一致）：\n"
+            f"### FILE: {path}\n```c\n<完整代码>\n```\n"
+        )
+        try:
+            out = self._call_llm(session, system_prompt, prompt)
+        except Exception as e:
+            log.warning("Codegen file-by-file: LLM failed for '%s': %s", path, e)
+            return None
+        one = self._pick_target_file(parse_generated_files(out), path)
+        if one is None:
+            log.warning("Codegen file-by-file: no parseable code for '%s'", path)
+            return None
+
+        truncated = bool(self._detect_truncated_files([one]))
+        lines = one.content.count("\n") + 1
+        too_long = lines > self.file_by_file_max_lines
+        if not truncated and not too_long:
+            return one
+
+        log.warning(
+            "Codegen file-by-file: '%s' %s (%d lines, %d chars) — retrying "
+            "with tighter budget",
+            path,
+            "truncated" if truncated else "too long",
+            lines,
+            len(one.content),
+        )
+        retry_prompt = prompt + (
+            "\n\n## 修正要求（上一次输出不可用）\n"
+            f"上一次输出{'在文件末尾被截断' if truncated else '超出长度上限'}。"
+            f"请重新生成，把该文件压缩到 {self.file_by_file_max_lines} 行以内：\n"
+            "- 只保留满足需求必需的逻辑，删除重复校验与冗长注释；\n"
+            "- 每个函数必须有完整函数体，禁止省略号、TODO 或占位实现；\n"
+            "- 仍使用 ### FILE: 代码块格式，路径保持一致。\n"
+        )
+        try:
+            out2 = self._call_llm(session, system_prompt, retry_prompt)
+        except Exception as e:
+            log.warning(
+                "Codegen file-by-file: retry failed for '%s': %s — keeping "
+                "first attempt",
+                path,
+                e,
+            )
+            return one
+        two = self._pick_target_file(parse_generated_files(out2), path)
+        if two is None:
+            return one
+        if self._detect_truncated_files([two]):
+            log.warning(
+                "Codegen file-by-file: '%s' still truncated after retry", path
+            )
+        return two
+
+    def _generate_file_by_file(
+        self,
+        session: PipelineSession,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> list[GeneratedFile]:
+        """Plan a file list, then generate each file in its own LLM call."""
+        plan = self._plan_generation_files(session, system_prompt, user_prompt)
+        if not plan:
+            return []
+        plan = plan[: self.file_by_file_max_files]
+        plan_paths = [p for p, _ in plan]
+        results: list[GeneratedFile] = []
+        for path, purpose in plan:
+            one = self._generate_single_file(
+                session,
+                system_prompt,
+                user_prompt,
+                path=path,
+                purpose=purpose,
+                plan_paths=plan_paths,
+                generated_paths=[f.path for f in results],
+            )
+            if one is None:
+                continue
+            results.append(one)
+            self._emit("file_generated", path=one.path, index=len(results))
+        return results
 
     def _call_llm(
         self,

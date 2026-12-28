@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""逐文件生成（codegen file-by-file）单元测试。
+
+覆盖 2026-12-28 方案 B + A：
+- 开启后先取文件清单，再逐文件各调用一次；
+- 清单阶段必须带拆分约束（单 .c 单职责、行数上限）；
+- 单文件被截断时带"压缩到 N 行"约束重试一次；
+- 单文件过长（超过行数上限）同样触发重试；
+- 清单为空时回退单次生成（保持旧行为）；
+- 环境变量与构造参数两种开启方式；
+- 单文件输出为空时跳过该文件而不整体失败。
+"""
+
+from types import SimpleNamespace
+
+from yuleosh.codegen.engine import CodegenEngine
+
+
+def _resp(text: str) -> dict:
+    return {"content": text}
+
+
+def _fake_verifier(*args, **kwargs) -> dict:
+    return {"ok": True, "command": "fake", "returncode": 0}
+
+
+def _session(tmp_path) -> SimpleNamespace:
+    spec = tmp_path / "spec.md"
+    spec.write_text("# spec\n", encoding="utf-8")
+    return SimpleNamespace(
+        project_dir=str(tmp_path), name="t", spec_path=str(spec)
+    )
+
+
+def test_file_by_file_generates_each_file(tmp_path):
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp(
+                "### FILE: src/seat.h — 座椅控制接口\n"
+                "### FILE: src/seat.c — 座椅控制实现\n"
+            )
+        if "目标文件：src/seat.h" in user_prompt:
+            return _resp(
+                "### FILE: src/seat.h\n```c\n"
+                "#ifndef SEAT_H\n#define SEAT_H\n#endif\n```\n"
+            )
+        return _resp(
+            "### FILE: src/seat.c\n```c\n"
+            "int seat_init(void) { return 0; }\n```\n"
+        )
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert result.status == "verified"
+    assert len(calls) == 3, "清单 1 次 + 每文件 1 次"
+    assert "目标文件：src/seat.h" in calls[1]
+    assert "目标文件：src/seat.c" in calls[2]
+    assert (tmp_path / "out" / "src" / "seat.h").exists()
+    assert (tmp_path / "out" / "src" / "seat.c").exists()
+    assert len(result.files) == 2
+
+
+def test_plan_prompt_requires_single_responsibility_split(tmp_path):
+    seen: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        seen.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp("### FILE: src/a.c — 甲\n")
+        return _resp("### FILE: src/a.c\n```c\nint a(void) { return 0; }\n```\n")
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    plan_prompt = seen[0]
+    assert "一个功能职责" in plan_prompt
+    assert "300 行以内" in plan_prompt, "清单阶段必须限制单文件行数"
+
+
+def test_truncated_single_file_retries_with_tighter_budget(tmp_path):
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp("### FILE: src/big.c — 大文件\n")
+        if "修正要求" in user_prompt:
+            # 重试后返回完整文件
+            return _resp(
+                "### FILE: src/big.c\n```c\nint big(void) { return 1; }\n```\n"
+            )
+        # 首次返回花括号不平衡的截断内容
+        return _resp("### FILE: src/big.c\n```c\nint big(void) {\n  if (x) {\n")
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert result.status == "verified"
+    assert len(calls) == 3, "清单 + 首次 + 截断重试"
+    assert "压缩到 300 行以内" in calls[2]
+    written = (tmp_path / "out" / "src" / "big.c").read_text(encoding="utf-8")
+    assert "return 1" in written, "必须写盘重试后的完整内容"
+
+
+def test_too_long_single_file_retries(tmp_path, monkeypatch):
+    monkeypatch.setenv("YULEOSH_CODEGEN_MAX_LINES", "5")
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp("### FILE: src/long.c — 长文件\n")
+        if "修正要求" in user_prompt:
+            return _resp("### FILE: src/long.c\n```c\nint f(void){return 0;}\n```\n")
+        body = "\n".join(f"int v{i} = {i};" for i in range(10))
+        return _resp(f"### FILE: src/long.c\n```c\n{body}\nint f(void){{return 0;}}\n```\n")
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert len(calls) == 3, "清单 + 首次超长 + 重试"
+    assert "超出长度上限" in calls[2]
+
+
+def test_falls_back_to_single_shot_when_plan_empty(tmp_path):
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp("")
+        return _resp(
+            "### FILE: src/only.c\n```c\nint only(void) { return 1; }\n```\n"
+        )
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert result.status == "verified"
+    assert len(calls) == 2, "清单为空后回退单次生成"
+    assert (tmp_path / "out" / "src" / "only.c").exists()
+
+
+def test_skips_file_with_empty_single_output(tmp_path):
+    def client(system_prompt, user_prompt, **kwargs):
+        if "只输出文件清单" in user_prompt:
+            return _resp(
+                "### FILE: src/a.c — 甲\n### FILE: src/b.c — 乙\n"
+            )
+        if "目标文件：src/a.c" in user_prompt:
+            return _resp("")
+        return _resp("### FILE: src/b.c\n```c\nint b(void) { return 2; }\n```\n")
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert result.status == "verified"
+    assert (tmp_path / "out" / "src" / "b.c").exists()
+    assert not (tmp_path / "out" / "src" / "a.c").exists()
+
+
+def test_env_var_enables_file_by_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("YULEOSH_CODEGEN_FILE_BY_FILE", "1")
+    engine = CodegenEngine(output_dir=tmp_path / "out")
+    assert engine.file_by_file is True
+
+
+def test_disabled_by_default(tmp_path, monkeypatch):
+    monkeypatch.delenv("YULEOSH_CODEGEN_FILE_BY_FILE", raising=False)
+    engine = CodegenEngine(output_dir=tmp_path / "out")
+    assert engine.file_by_file is False
+
+
+def test_max_files_limit_respected(tmp_path, monkeypatch):
+    monkeypatch.setenv("YULEOSH_CODEGEN_MAX_FILES", "1")
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp(
+                "### FILE: src/a.c — 甲\n### FILE: src/b.c — 乙\n"
+            )
+        return _resp("### FILE: src/a.c\n```c\nint a(void) { return 0; }\n```\n")
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert result.status == "verified"
+    assert len(calls) == 2, "清单 1 次 + 仅 1 个文件"
+    assert (tmp_path / "out" / "src" / "a.c").exists()
+    assert not (tmp_path / "out" / "src" / "b.c").exists()
