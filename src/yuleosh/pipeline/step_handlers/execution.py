@@ -378,7 +378,13 @@ def _step_claude_dev_codegen(session: PipelineSession) -> str:
             output_dir=cfg.get("output_dir"),
             max_retries=int(cfg.get("max_retries", 3)),
             llm_client=getattr(session, "llm_client", None),
-            max_tokens=int(cfg.get("max_tokens", 16000)),
+            # max_tokens 默认 40000 (2026-12-28): doubao-seed-2-2 是推理模型，
+            # 16000 时 completion 全部消耗在 reasoning_tokens、content 为空。
+            max_tokens=int(cfg.get("max_tokens", 40000)),
+            # 逐文件生成 (2026-12-28): codegen.file_by_file 或
+            # YULEOSH_CODEGEN_FILE_BY_FILE=1 开启；把单次长输出拆成
+            # "文件清单 + 每文件一次调用"，规避 reasoning 吃光预算。
+            file_by_file=bool(cfg.get("file_by_file", False)),
             seed_dir=project_dir if seed_sources else None,
             seed_contract=_collect_seed_contract(project_dir),
             behavior_verify=_make_behavior_verify(project_dir),
