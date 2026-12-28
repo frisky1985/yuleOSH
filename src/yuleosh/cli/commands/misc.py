@@ -563,6 +563,59 @@ def cmd_spec_merge(delta_file: str, project_dir: str | None = None, dry_run: boo
         sys.exit(1)
 
 
+def cmd_spec_slice(args) -> None:
+    """Split a long spec into minimal sub-specs (deterministic, auditable)."""
+    from yuleosh.pipeline.spec_slicing import write_subspecs
+
+    project_dir = args.project_dir or os.environ.get("OSH_HOME", os.getcwd())
+    spec_path = args.file or str(Path(project_dir) / "spec.md")
+    try:
+        index = write_subspecs(project_dir, spec_path, out_dir=args.out)
+    except Exception as e:  # noqa: BLE001 — CLI 边界统一汇报
+        print(f"❌ Spec slicing failed: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    if getattr(args, "json", False):
+        print(json.dumps(index, indent=2, ensure_ascii=False))
+        return
+    print(f"✅ 已拆分为 {index['slice_count']} 个切片，覆盖 "
+          f"{index['requirement_count']} 条需求")
+    for spec in index["slices"]:
+        deps = ", ".join(spec["depends_on"]) or "-"
+        print(f"  - {spec['slice_id']:<16} {spec['title']:<24} "
+              f"需求 {len(spec['requirement_ids']):>2} 条  依赖 {deps}")
+    if index["unattributed_scenarios"]:
+        print(f"  ⚠️  {len(index['unattributed_scenarios'])} 个场景未绑定到切片: "
+              + ", ".join(index["unattributed_scenarios"][:5]))
+
+
+def cmd_spec_run_slices(args) -> None:
+    """Execute sub-specs one by one (single-slice codegen per run)."""
+    from yuleosh.pipeline.subspec_runner import run_subspecs
+
+    project_dir = args.project_dir or os.environ.get("OSH_HOME", os.getcwd())
+    try:
+        summary = run_subspecs(
+            project_dir,
+            slices_dir=args.slices_dir,
+            max_slices=args.max,
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"❌ Sub-spec execution failed: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    for entry in summary["slices"]:
+        mark = "✅" if entry["status"] == "verified" else (
+            "⏭️ " if entry["status"] == "skipped" else "❌")
+        print(f"  {mark} {entry['slice_id']:<16} {len(entry['files'])} 文件")
+        for err in entry["errors"][:3]:
+            print(f"      {err}")
+    print(f"总体: {summary['overall']} "
+          f"({summary['verified']}/{summary['slice_count']} 切片 verified)")
+    if summary["overall"] != "verified":
+        sys.exit(1)
+
+
 def cmd_spec_validate(filepath: str):
     from yuleosh.spec.validate import parse_spec, validate_spec
 
