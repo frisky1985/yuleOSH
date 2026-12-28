@@ -28,7 +28,8 @@ from typing import Optional
 from yuleosh.pipeline.session import PipelineSession, PipelineStepError
 from yuleosh.pipeline.stages import timed_step, _call_llm, _parse_spec
 from yuleosh.llm.budget import resolve_max_tokens
-from yuleosh.pipeline.longdoc import call_document_llm
+from yuleosh.pipeline.longdoc import generate_document
+from yuleosh.pipeline.sectioned import requirement_ids
 
 # C++ 泛化 (2026-08-21 A1 dogfood): 语言检测/seed 收集需识别 C++ 扩展名
 _CPP_EXTENSIONS = {".cpp", ".cc", ".cxx", ".c++"}
@@ -137,11 +138,15 @@ def step_claude_arch(session: PipelineSession) -> str:
             # doubao-seed-2-2 实测在 8192 处截断（architecture.md 缺 Design Units /
             # Key Design Considerations，architecture.verify 判红）。截断即重试一次，
             # 仍截断则 fail-closed，不写半截文档。
-            analysis, result = call_document_llm(
+            analysis, result = generate_document(
                 session,
                 "architecture",
                 system_prompt,
                 user_prompt,
+                title=f"{session.name} — Architecture Design",
+                required_ids=requirement_ids(
+                    _parse_spec(session.spec_path).get("requirements", [])
+                ),
                 max_tokens=resolve_max_tokens("architecture", 20000),
                 extra_rules=(
                     "architecture.md 必须包含 Design Units 与 "
@@ -567,11 +572,15 @@ def _step_claude_dev_planning(session: PipelineSession) -> str:
             # max_tokens 默认 20000（可用 YULEOSH_LLM_MAX_TOKENS_DEVELOPMENT 覆盖）：
             # doubao-seed-2-2 输出更长，原 14000 已接近触顶（12932）。截断即重试
             # 一次，仍截断则 fail-closed，不写半截计划文档。
-            plan, result = call_document_llm(
+            plan, result = generate_document(
                 session,
                 "development",
                 system_prompt,
                 user_prompt,
+                title=f"{session.name} — Development Plan",
+                required_ids=requirement_ids(
+                    _parse_spec(session.spec_path).get("requirements", [])
+                ),
                 max_tokens=resolve_max_tokens("development", 20000),
                 extra_rules=(
                     "development-plan.md 的覆盖矩阵必须包含全部需求条目",
@@ -1016,11 +1025,13 @@ def step_test_planning(session: PipelineSession) -> str:
             # max_tokens 默认 20000（可用 YULEOSH_LLM_MAX_TOKENS_TEST_PLANNING
             # 覆盖）：doubao-seed-2-2 实测在 8192 处截断（test-plan.md 缺章节与
             # 追溯行）。截断即重试一次，仍截断则 fail-closed。
-            plan, result = call_document_llm(
+            plan, result = generate_document(
                 session,
                 "test-planning",
                 system_prompt,
                 user_prompt,
+                title=f"{session.name} — Test Plan",
+                required_ids=requirement_ids(requirements),
                 max_tokens=resolve_max_tokens("test-planning", 20000),
                 extra_rules=(
                     "test-plan.md 必须保留完整的用例表与需求追溯矩阵",

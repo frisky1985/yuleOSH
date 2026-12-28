@@ -100,7 +100,9 @@ class TestStepClaudeArch:
         assert "Layer 1" in content
 
         # Verify _call_llm was called with proper prompt
-        mock_call_llm.assert_called_once()
+        # 分阶段生成（方案 C）先调章节规划（失败会做一次格式纠正重试），
+        # 规划不可用时回退一次性生成，因此这里是 1~3 次调用。
+        assert 1 <= mock_call_llm.call_count <= 3
         call_args = mock_call_llm.call_args
         assert len(call_args[0]) == 3  # session, system_prompt, user_prompt
 
@@ -139,7 +141,9 @@ class TestStepClaudeArch:
         assert out_path.exists()
 
         # LLM prompt should still have been built
-        mock_call_llm.assert_called_once()
+        # 分阶段生成（方案 C）先调章节规划（失败会做一次格式纠正重试），
+        # 规划不可用时回退一次性生成，因此这里是 1~3 次调用。
+        assert 1 <= mock_call_llm.call_count <= 3
 
     # ── Spec file not found ─────────────────────────────────────────────────
 
@@ -158,7 +162,9 @@ class TestStepClaudeArch:
 
         result = step_claude_arch(mock_session)
         assert Path(result).exists()
-        mock_call_llm.assert_called_once()
+        # 分阶段生成（方案 C）先调章节规划（失败会做一次格式纠正重试），
+        # 规划不可用时回退一次性生成，因此这里是 1~3 次调用。
+        assert 1 <= mock_call_llm.call_count <= 3
 
     # ── Source files detected ───────────────────────────────────────────────
 
