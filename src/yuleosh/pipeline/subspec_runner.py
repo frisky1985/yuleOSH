@@ -166,7 +166,15 @@ def run_subspecs(
             result = engine.generate(sub_session, SYSTEM_PROMPT, user_prompt)
             # engine 在不同分支会把 files 记为 GeneratedFile 或纯路径字符串
             raw_files = getattr(result, "files", []) or []
-            files = [str(getattr(f, "path", f)) for f in raw_files]
+            generated = [str(getattr(f, "path", f)) for f in raw_files]
+            # 记录**累积**产物（最小修复轮只回写少量文件，若只看本轮会
+            # 把"切片共产出 8 个文件"误报成 2 个）。
+            cumulative = sorted(
+                p.relative_to(code_root).as_posix()
+                for p in code_root.rglob("*")
+                if p.suffix in (".c", ".h")
+            )
+            files = cumulative or generated
             errors: list[str] = []
             if syntax_check:
                 errors = _syntax_check(code_root, project)
