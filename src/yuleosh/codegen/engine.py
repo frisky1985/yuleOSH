@@ -471,10 +471,38 @@ class CodegenEngine:
                     )
                     files = parse_generated_files(llm_output)
             else:
-                llm_output = self._call_llm(
-                    session, system_prompt, user_prompt, repair_context
-                )
-                files = parse_generated_files(llm_output)
+                # 最小改动修复（2026-12-29）：只重写验证错误点名的文件，
+                # 其余文件保持磁盘现状。无法解析出报错文件时回退整轮生成。
+                repair_targets: list[str] = []
+                if self.file_by_file and os.environ.get(
+                    "YULEOSH_CODEGEN_MINIMAL_REPAIR", "1"
+                ).strip() != "0":
+                    repair_targets = self._repair_targets(
+                        result.last_errors, out_dir
+                    )
+                if repair_targets:
+                    log.info(
+                        "Codegen round %d: minimal repair on %s",
+                        round_idx + 1, repair_targets,
+                    )
+                    files = self._repair_files(
+                        session, system_prompt, user_prompt,
+                        repair_context, repair_targets, out_dir,
+                    )
+                    if not files:
+                        log.warning(
+                            "Minimal repair produced no files — "
+                            "falling back to full-round generation"
+                        )
+                        llm_output = self._call_llm(
+                            session, system_prompt, user_prompt, repair_context
+                        )
+                        files = parse_generated_files(llm_output)
+                else:
+                    llm_output = self._call_llm(
+                        session, system_prompt, user_prompt, repair_context
+                    )
+                    files = parse_generated_files(llm_output)
             if not files:
                 result.status = "no-files"
                 result.last_errors = (
@@ -999,6 +1027,75 @@ class CodegenEngine:
             (p, d) for p, d in plan
             if not p.endswith(".h") or (p[:-2] + ".c") in kept
         ]
+
+    # ── 最小改动修复（2026-12-29）─────────────────────────────────────
+    # repair 轮若整轮重生成，LLM 会把没报错的文件也重写（实测 6 个文件
+    # 反复漂移、越修越坏）。这里从验证错误里解析出**报错文件**，只对这些
+    # 文件逐个修复，其余文件在磁盘上保持冻结。
+    _ERROR_PATH_RE = re.compile(
+        r"([A-Za-z0-9_./\\-]+\.(?:c|h))(?::\d+)?"
+    )
+
+    def _repair_targets(self, errors: str, out_dir: Path, limit: int = 5) -> list[str]:
+        """Return out-dir-relative paths mentioned in verification errors."""
+        if not errors or not out_dir.exists():
+            return []
+        all_files = sorted(
+            p.relative_to(out_dir).as_posix()
+            for p in out_dir.rglob("*")
+            if p.suffix in (".c", ".h")
+        )
+        targets: list[str] = []
+        for match in self._ERROR_PATH_RE.finditer(errors):
+            raw = match.group(1).replace("\\", "/").lstrip("./")
+            hit = next((rel for rel in all_files if rel.endswith(raw)), None)
+            if hit and hit not in targets:
+                targets.append(hit)
+            if len(targets) >= limit:
+                break
+        return targets
+
+    def _repair_files(
+        self,
+        session: PipelineSession,
+        system_prompt: str,
+        user_prompt: str,
+        repair_context: str,
+        targets: list[str],
+        out_dir: Path,
+    ) -> list[GeneratedFile]:
+        """Repair only the files named in the verification errors."""
+        repaired: list[GeneratedFile] = []
+        for rel in targets:
+            path = out_dir / rel
+            try:
+                current = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            prompt = (
+                f"{self._truncate_context(user_prompt, focus=rel)}\n\n"
+                f"{repair_context}\n\n"
+                "## 本次任务：只修复这一个文件\n"
+                f"文件：{rel}\n"
+                "当前内容（完整）：\n"
+                f"```c\n{current}\n```\n\n"
+                "要求：\n"
+                "1. 只做能消除上述验证错误的最小改动，禁止重写无关函数；\n"
+                "2. 保留文件里已有的全部接口、宏与 include，签名不得改动；\n"
+                "3. 输出**完整文件**，不要只给 diff，不要省略号/TODO；\n"
+                "4. 严格使用以下格式：\n"
+                f"### FILE: {rel}\n```c\n<完整文件>\n```\n"
+            )
+            output = self._call_llm(session, system_prompt, prompt, "")
+            parsed = parse_generated_files(output)
+            if not parsed:
+                log.warning("Minimal repair: 文件 %s 未返回可解析内容", rel)
+                continue
+            one = parsed[0]
+            repaired.append(
+                GeneratedFile(path=rel, content=getattr(one, "content", str(one)))
+            )
+        return repaired
 
     @staticmethod
     def _header_contract_for(path: str, results: list[GeneratedFile]) -> str:
