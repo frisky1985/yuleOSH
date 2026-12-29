@@ -86,15 +86,18 @@ def test_classify_without_segment_uses_keywords():
 # ── 切片与拓扑 ───────────────────────────────────────────────────────
 
 
-def test_contracts_slice_comes_first_and_memory_depends_on_position():
+def test_contracts_slices_come_first_and_memory_depends_on_position():
     slices = build_slices(
         _reqs(["SCM-PLAT-001", "SCM-CAN-001", "SCM-POS-001", "SCM-MEM-001"]), SPEC
     )
     ids = [s.slice_id for s in slices]
-    assert ids[0] == "00-contracts"
+    contract_ids = [s.slice_id for s in slices if s.kind == "contracts"]
+    assert len(contract_ids) == 2, "契约切片按模块细分（PLAT / CAN 各一份）"
+    assert ids[:2] == contract_ids, "契约切片必须排在功能切片之前"
     mem = next(s for s in slices if "mem" in s.slice_id)
     pos = next(s for s in slices if s.slice_id.endswith("pos"))
-    assert "00-contracts" in mem.depends_on
+    for cid in contract_ids:
+        assert cid in mem.depends_on
     assert pos.slice_id in mem.depends_on
     assert ids.index(pos.slice_id) < ids.index(mem.slice_id), "依赖必须排在前面"
 
@@ -121,7 +124,8 @@ def test_attach_scenarios_binds_by_requirement_id():
     _, scens = extract_blocks(SPEC)
     unattributed = attach_scenarios(slices, scens)
     assert unattributed == []
-    assert slices[0].scenarios == ["Slide End-Stop"]
+    pos = next(s for s in slices if s.slice_id.endswith("pos"))
+    assert pos.scenarios == ["Slide End-Stop"]
 
 
 # ── 渲染 ─────────────────────────────────────────────────────────────
@@ -142,7 +146,7 @@ def test_render_subspec_carries_contract_and_scope_guard():
     )
 
     assert "父 Spec: spec.md" in text
-    assert "依赖切片: 00-contracts" in text
+    assert "依赖切片:" in text
     assert "禁止重定义" in text
     assert "不实现范围" in text
     assert "SCM-CAN-001" in text, "其它切片的需求必须列在禁止范围内"
@@ -158,7 +162,7 @@ def test_write_subspecs_creates_files_and_index(tmp_path):
 
     assert index["slice_count"] == len(index["slices"])
     assert index["requirement_count"] == 4
-    assert index["order"][0] == "00-contracts"
+    assert index["slices"][0]["kind"] == "contracts", "契约切片必须排在首位"
     for slice_id in index["order"]:
         assert (tmp_path / "subspecs" / slice_id / "spec.md").exists()
     on_disk = json.loads((tmp_path / "subspecs" / "index.json").read_text("utf-8"))

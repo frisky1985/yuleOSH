@@ -154,6 +154,10 @@ def verify_c(
             parent / "include",
             parent.parent / "include",
             parent,
+            # 生成目录常把公共类型头放在更高层（如 <gen>/Std_Types.h），
+            # 只加 parent 会导致 "Std_Types.h: No such file"。
+            parent.parent,
+            parent.parent.parent,
         ]
         for cand in candidates:
             if cand.is_dir() and any(
@@ -187,6 +191,17 @@ def verify_c(
     # without this, generated app code always fails verification.
     if project_root is not None:
         proot = Path(project_root)
+        # 工程模板的 BSW 头（Std_Types.h / Can.h ...）是生成代码的公共依赖，
+        # 单靠 <project>/src/**/include 扫描（模板无 include 子目录）会漏掉。
+        for extra in ("src/bsw", "src/app"):
+            inc = proot / extra
+            if inc.is_dir() and any(
+                p.suffix.lower() in c_exts for p in inc.iterdir()
+            ):
+                key = str(inc)
+                if key not in seen:
+                    seen.add(key)
+                    inc_dirs.append(key)
         if (proot / "src").is_dir():
             for inc in sorted((proot / "src").rglob("include")):
                 if inc.is_dir() and any(

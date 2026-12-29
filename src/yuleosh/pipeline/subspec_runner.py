@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -66,23 +67,37 @@ def interface_digest(code_root: Path, *, max_lines: int = 200) -> str:
     return "\n".join(lines[:max_lines]) if lines else "（尚无已生成接口）"
 
 
-def _syntax_check(code_root: Path) -> list[str]:
+def _syntax_check(code_root: Path, project_dir: Path | None = None) -> list[str]:
     """``gcc -fsyntax-only`` over every generated .c file; return errors."""
     if shutil.which("gcc") is None:
         return []
     sources = sorted(code_root.rglob("*.c"))
     if not sources:
         return []
+    # 生成代码可能位于任意子目录（Application/SCM/Src 等），把所有含头文件的
+    # 目录都加入 include path，并补上工程模板的 BSW 头目录。
+    include_dirs = {p.parent for p in code_root.rglob("*.h")}
+    if project_dir is not None:
+        for rel in ("src/bsw", "src/app"):
+            extra = project_dir / rel
+            if extra.exists():
+                include_dirs.add(extra)
     cmd = [
         "gcc", "-fsyntax-only", "-std=c11",
-        "-I", str(code_root / "src" / "app"),
-        "-I", str(code_root / "src" / "bsw"),
+        *[f"-I{d}" for d in sorted(include_dirs)],
         *[str(p) for p in sources],
     ]
     proc = safe_subprocess_run(cmd, capture_output=True, text=True, timeout=300)
     if proc.returncode == 0:
         return []
     return [ln for ln in (proc.stderr or "").splitlines() if ln.strip()][:20]
+
+
+def _bsw_header_list(project_dir: Path) -> str:
+    """Available BSW headers — models must not invent includes like ``CanIf.h``."""
+    bsw = project_dir / "src" / "bsw"
+    names = sorted(p.name for p in bsw.glob("*.h")) if bsw.exists() else []
+    return ", ".join(names) if names else "（未检测到 BSW 头目录）"
 
 
 def run_subspecs(
@@ -129,6 +144,10 @@ def run_subspecs(
         subspec_text = subspec_path.read_text(encoding="utf-8")
         user_prompt = (
             f"{subspec_text}\n\n"
+            "## 可用的 BSW 头文件（只能 include 这些，或本切片自己生成的头）\n"
+            f"{_bsw_header_list(project)}\n"
+            "禁止 include 未列出的头文件（例如 CanIf.h）；缺少接口时用 "
+            "`/* NEEDS: <interface> */` 标注，不要臆造 include。\n\n"
             "## 已生成的接口（只可引用，禁止重定义）\n"
             f"{interface_digest(code_root)}\n"
         )
@@ -145,11 +164,17 @@ def run_subspecs(
                 else _default_engine(code_root)
             )
             result = engine.generate(sub_session, SYSTEM_PROMPT, user_prompt)
-            files = [str(f.path) for f in getattr(result, "files", [])]
+            # engine 在不同分支会把 files 记为 GeneratedFile 或纯路径字符串
+            raw_files = getattr(result, "files", []) or []
+            files = [str(getattr(f, "path", f)) for f in raw_files]
             errors: list[str] = []
             if syntax_check:
-                errors = _syntax_check(code_root)
-            status = "verified" if (not errors and files) else "failed"
+                errors = _syntax_check(code_root, project)
+            engine_status = str(getattr(result, "status", "") or "")
+            ok = not errors and (
+                engine_status == "verified" if engine_status else bool(files)
+            )
+            status = "verified" if ok else "failed"
             entry = SliceResult(slice_id, status, files=files, errors=errors)
         except Exception as exc:  # noqa: BLE001 — 单片失败要如实记录
             entry = SliceResult(slice_id, "failed", errors=[str(exc)[:500]])
@@ -178,8 +203,16 @@ def run_subspecs(
 def _default_engine(code_root: Path):
     """Build the real codegen engine (file-by-file, 与主流水线一致)."""
     from yuleosh.codegen.engine import CodegenEngine
+    from yuleosh.llm.budget import resolve_max_tokens
+
+    # 子 spec 的意义是"单次任务量恒定"：每份切片最多 8 个文件（4 组
+    # .h/.c），超出说明切片仍然过大，应在切片阶段继续拆细。
+    os.environ.setdefault("YULEOSH_CODEGEN_MAX_FILES", "8")
 
     return CodegenEngine(
         output_dir=code_root,
         file_by_file=True,
+        # 推理模型的 reasoning 会吃掉 completion 预算：沿用主流水线的
+        # codegen 预算（默认 40000），否则 content 为空 → no-files。
+        max_tokens=resolve_max_tokens("codegen", 40000),
     )
