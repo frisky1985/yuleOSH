@@ -242,6 +242,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_spec_run_slices.add_argument("--slices-dir", default="subspecs", help="Sub-spec directory")
     p_spec_run_slices.add_argument("--max", type=int, default=None,
                                    help="Only execute the first N slices")
+    p_spec_run_slices.add_argument("--resume", action="store_true",
+                                   help="Skip slices already verified in subspec-run.json")
     # Change Proposal (OpenSpec evolution) — RULES §13
     p_spec_cp = ssub.add_parser("cp", help="Change Proposal (OpenSpec spec evolution)")
     cpsub = p_spec_cp.add_subparsers(dest="cp_sub")

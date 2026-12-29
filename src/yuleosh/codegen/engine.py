@@ -1053,7 +1053,19 @@ class CodegenEngine:
                 targets.append(hit)
             if len(targets) >= limit:
                 break
-        return targets
+
+        # 同模块头文件一并纳入（2026-12-29）：错误常说 "unknown type name X"，
+        # 根因是 .h 缺类型定义，只改 .c 只能绕开、修不好。先修 .h 再修 .c。
+        expanded: list[str] = []
+        for rel in targets:
+            if rel.endswith(".c"):
+                header = rel[:-2] + ".h"
+                if header in all_files and header not in expanded:
+                    expanded.append(header)
+        for rel in targets:
+            if rel not in expanded:
+                expanded.append(rel)
+        return expanded[:limit]
 
     def _repair_files(
         self,
@@ -1072,18 +1084,37 @@ class CodegenEngine:
                 current = path.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
+            # 最小修复也必须看到同名头文件契约，否则 LLM 会把 .c 写成与
+            # .h 声明不同的签名（实测 conflicting types for 'X_Enter'）。
+            header_contract = ""
+            if rel.endswith(".c"):
+                sibling = out_dir / (rel[:-2] + ".h")
+                if sibling.exists():
+                    header_contract = sibling.read_text(
+                        encoding="utf-8", errors="ignore"
+                    )
+            contract_block = ""
+            if header_contract.strip():
+                contract_block = (
+                    "\n## 头文件契约（冻结，禁止改动签名）\n"
+                    f"```c\n{header_contract.strip()}\n```\n"
+                    "实现必须与头文件声明逐字一致；若头文件本身有误，"
+                    "不要改实现去迁就，改为在实现中不要重复声明该函数。\n"
+                )
             prompt = (
                 f"{self._truncate_context(user_prompt, focus=rel)}\n\n"
                 f"{repair_context}\n\n"
                 "## 本次任务：只修复这一个文件\n"
                 f"文件：{rel}\n"
                 "当前内容（完整）：\n"
-                f"```c\n{current}\n```\n\n"
+                f"```c\n{current}\n```\n"
+                f"{contract_block}\n"
                 "要求：\n"
                 "1. 只做能消除上述验证错误的最小改动，禁止重写无关函数；\n"
                 "2. 保留文件里已有的全部接口、宏与 include，签名不得改动；\n"
-                "3. 输出**完整文件**，不要只给 diff，不要省略号/TODO；\n"
-                "4. 严格使用以下格式：\n"
+                "3. 与头文件声明保持一致（参数、返回类型、FUNC 宏）；\n"
+                "4. 输出**完整文件**，不要只给 diff，不要省略号/TODO；\n"
+                "5. 严格使用以下格式：\n"
                 f"### FILE: {rel}\n```c\n<完整文件>\n```\n"
             )
             output = self._call_llm(session, system_prompt, prompt, "")

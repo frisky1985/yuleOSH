@@ -160,7 +160,12 @@ def verify_c(
             parent.parent.parent,
         ]
         for cand in candidates:
-            if cand.is_dir() and any(
+            if not cand.is_dir():
+                continue
+            # 模块根目录无条件加入：生成代码常用相对工程根的写法
+            # `#include "Memory/Scm_SeatMemory.h"`，而根目录本身可能不含
+            # 头文件，按"目录里必须有 .h"过滤会漏掉它。
+            if cand == parent.parent or any(
                 p.suffix.lower() in c_exts for p in cand.iterdir()
             ):
                 key = str(cand)

@@ -599,6 +599,7 @@ def cmd_spec_run_slices(args) -> None:
             project_dir,
             slices_dir=args.slices_dir,
             max_slices=args.max,
+            resume=getattr(args, "resume", False),
         )
     except Exception as e:  # noqa: BLE001
         print(f"❌ Sub-spec execution failed: {e}", file=sys.stderr)

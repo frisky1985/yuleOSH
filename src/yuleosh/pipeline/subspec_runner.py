@@ -76,7 +76,8 @@ def _syntax_check(code_root: Path, project_dir: Path | None = None) -> list[str]
         return []
     # 生成代码可能位于任意子目录（Application/SCM/Src 等），把所有含头文件的
     # 目录都加入 include path，并补上工程模板的 BSW 头目录。
-    include_dirs = {p.parent for p in code_root.rglob("*.h")}
+    # 根目录也必须加入：生成代码常用 `#include "Memory/x.h"` 相对根写法。
+    include_dirs = {code_root} | {p.parent for p in code_root.rglob("*.h")}
     if project_dir is not None:
         for rel in ("src/bsw", "src/app"):
             extra = project_dir / rel
@@ -127,6 +128,7 @@ def run_subspecs(
     engine_factory=None,
     max_slices: int | None = None,
     syntax_check: bool = True,
+    resume: bool = False,
 ) -> dict:
     """Execute sub-specs in dependency order, one codegen run per slice."""
     project = Path(project_dir)
@@ -145,8 +147,28 @@ def run_subspecs(
     code_root.mkdir(parents=True, exist_ok=True)
 
     results: list[SliceResult] = []
+    # --resume：跳过上次已 verified 的切片，只跑剩余（累积目录保持不变，
+    # 后续切片仍能引用已生成的接口）。
+    done: set[str] = set()
+    summary_path = code_root.parent / "subspec-run.json"
+    if resume and summary_path.exists():
+        try:
+            previous = json.loads(summary_path.read_text(encoding="utf-8"))
+            done = {
+                s["slice_id"] for s in previous.get("slices", [])
+                if s.get("status") == "verified"
+            }
+            log.info("Resume: 跳过已完成切片 %s", sorted(done))
+        except (OSError, ValueError) as exc:
+            log.warning("Resume: 读取既有执行记录失败（%s），从头开始", exc)
+            done = set()
+
     aborted = False
     for slice_id in order:
+        if slice_id in done:
+            results.append(SliceResult(slice_id, "verified",
+                                       errors=["skip: 前次已 verified"]))
+            continue
         if max_slices is not None and len(results) >= max_slices:
             break
         subspec_path = slices_root / slice_id / "spec.md"
@@ -166,7 +188,9 @@ def run_subspecs(
             "## 可用的 BSW 符号（只能 include / 使用这些，或本切片自己生成的头）\n"
             f"{_bsw_api_digest(project)}\n\n"
             "禁止使用清单外的类型、函数或头文件（例如 CanIf.h、EcuM_UserType）；"
-            "缺少接口时用 `/* NEEDS: <interface> */` 标注，不要臆造。\n\n"
+            "缺少接口时，在代码区**独立一行**写 `// NEEDS: <interface>`"
+            "（用 // 行注释，不要写成 /* */，否则嵌在文件头注释块里会触发 "
+            "-Wcomment），不要臆造接口。\n\n"
             "## 已生成的接口（只可引用，禁止重定义）\n"
             f"{interface_digest(code_root)}\n"
         )
@@ -232,9 +256,9 @@ def _default_engine(code_root: Path):
     from yuleosh.codegen.engine import CodegenEngine
     from yuleosh.llm.budget import resolve_max_tokens
 
-    # 子 spec 的意义是"单次任务量恒定"：每份切片最多 8 个文件（4 组
-    # .h/.c），超出说明切片仍然过大，应在切片阶段继续拆细。
-    os.environ.setdefault("YULEOSH_CODEGEN_MAX_FILES", "8")
+    # 子 spec 的意义是"单次任务量恒定"：每份切片最多 4 个文件（2 组
+    # .h/.c）。实测 8 个文件时 4 轮 repair 仍收敛不了——切片仍偏大。
+    os.environ.setdefault("YULEOSH_CODEGEN_MAX_FILES", "4")
 
     return CodegenEngine(
         output_dir=code_root,

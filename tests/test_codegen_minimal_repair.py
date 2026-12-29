@@ -75,9 +75,11 @@ def test_repair_only_touches_error_file(tmp_path):
     result = engine.generate(_session(tmp_path), "sys", "需求上下文")
 
     repair_calls = [c for c in calls if "只修复这一个文件" in c]
-    assert len(repair_calls) == 1, "只对报错文件做一次修复"
-    assert "文件：src/a.c" in repair_calls[0]
-    assert repair_calls[0].count("只修复这一个文件") == 1, "一次只修一个文件"
+    assert len(repair_calls) == 2, "同模块 .h 与 .c 各修一次（先 .h 后 .c）"
+    assert any("文件：src/a.h" in c for c in repair_calls)
+    assert any("文件：src/a.c" in c for c in repair_calls)
+    assert "### FILE: src/a.h" in repair_calls[0], "先修头文件"
+    assert "### FILE: src/a.c" in repair_calls[1], "再修实现"
 
     fixed = (tmp_path / "out" / "src" / "a.c").read_text(encoding="utf-8")
     untouched = (tmp_path / "out" / "src" / "b.c").read_text(encoding="utf-8")
