@@ -162,16 +162,41 @@ def build_slices(
 
     slices: list[SubSpec] = []
     if "contracts" in by_group:
-        slices.append(
-            SubSpec(
-                slice_id=CONTRACTS_SLICE_ID,
-                title="横切契约（通信/电源/诊断/平台）",
-                kind="contracts",
-                requirement_ids=by_group.pop("contracts"),
+        contract_ids = by_group.pop("contracts")
+        # 契约切片再按中段细分（PLAT / CAN / PWR / DIAG 各自一份）：
+        # 5 条横切需求混在一个切片里会膨胀到 10+ 文件，单次 codegen 任务
+        # 仍然过大（实测 repair 轮反复漂移）。按模块拆开后每份 2~4 文件。
+        seg_groups: dict[str, list[str]] = {}
+        for rid in contract_ids:
+            seg_groups.setdefault(_segment_of(rid) or "GEN", []).append(rid)
+        if len(seg_groups) == 1:
+            seg, ids = next(iter(seg_groups.items()))
+            slices.append(
+                SubSpec(
+                    slice_id=CONTRACTS_SLICE_ID,
+                    title=f"{SEGMENT_TITLES.get(seg, seg)}契约（横切）",
+                    kind="contracts",
+                    requirement_ids=ids,
+                )
             )
-        )
+        else:
+            base_id: str | None = None
+            for i, (seg, ids) in enumerate(seg_groups.items()):
+                slice_id = f"{i:02d}-{seg.lower()}-contract"
+                slices.append(
+                    SubSpec(
+                        slice_id=slice_id,
+                        title=SEGMENT_TITLES.get(seg, seg),
+                        kind="contracts",
+                        requirement_ids=ids,
+                        depends_on=[base_id] if base_id else [],
+                    )
+                )
+                base_id = base_id or slice_id
 
-    index = 1
+    contract_slice_ids = [s.slice_id for s in slices if s.kind == "contracts"]
+
+    index = len(slices) + 1
     feature_slices: dict[str, SubSpec] = {}
     for group, ids in by_group.items():
         segment = group.split(":", 1)[1]
@@ -181,7 +206,7 @@ def build_slices(
             title=title,
             kind="feature",
             requirement_ids=ids,
-            depends_on=[CONTRACTS_SLICE_ID] if slices and slices[0].kind == "contracts" else [],
+            depends_on=list(contract_slice_ids),
         )
         feature_slices[segment] = spec
         slices.append(spec)
@@ -196,7 +221,9 @@ def build_slices(
             dep_slice = feature_slices.get(dep)
             if dep_slice and dep_slice.slice_id not in target.depends_on:
                 target.depends_on.append(dep_slice.slice_id)
-        target.needs_interfaces = [d for d in target.depends_on if d != CONTRACTS_SLICE_ID]
+        target.needs_interfaces = [
+            d for d in target.depends_on if d not in set(contract_slice_ids)
+        ]
 
     return _topological_order(slices)
 

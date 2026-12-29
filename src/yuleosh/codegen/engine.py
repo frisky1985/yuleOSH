@@ -485,7 +485,14 @@ class CodegenEngine:
 
             # ── 框住 LLM: repair 轮白名单硬过滤 (2026-08-16) ─────────
             if allowlist is not None:
-                kept, dropped = self._filter_out_of_scope(files, allowlist)
+                # 头文件豁免（2026-12-29）：公共类型头常由修复轮新建
+                # （如 Scm_Contract_Types.h）。若按白名单丢弃它，
+                # 调用方 #include 立即 fatal error，反而逼模型反复改写。
+                # 头文件不含实现，保留风险远小于丢弃。
+                effective_allowlist = set(allowlist) | {
+                    f.path for f in files if f.path.endswith(".h")
+                }
+                kept, dropped = self._filter_out_of_scope(files, effective_allowlist)
                 if dropped:
                     result.dropped_files.extend(dropped)
                     log.warning(
@@ -860,12 +867,25 @@ class CodegenEngine:
         purpose: str,
         plan_paths: list[str],
         generated_paths: list[str],
+        header_contract: str = "",
     ) -> Optional[GeneratedFile]:
         """Generate exactly one file; returns None when the response is empty.
 
         单文件被截断（花括号不平衡 / 末行不完整）或超过行数上限时，带
         "拆小 + 精简"约束重试一次，避免把半截代码写盘。
+
+        ``header_contract``：同名头文件的完整内容。逐文件生成时头文件先于
+        .c 产出，若不把声明作为冻结契约注入，.c 的签名极易与头文件漂移
+        （实测 ``conflicting types for 'X_Init'``），进而整轮验证失败。
         """
+        contract_block = ""
+        if header_contract.strip():
+            contract_block = (
+                "\n## 本文件的头文件契约（必须逐字一致，禁止改动）\n"
+                "以下头文件已经生成并冻结：其中的函数签名、类型、宏都不得修改；"
+                "本实现文件必须与之完全一致（含参数、返回类型、static/FUNC 宏）。\n"
+                f"```c\n{header_contract.strip()}\n```\n"
+            )
         prompt = (
             f"{self._truncate_context(user_prompt, focus=f'{path} {purpose}')}\n\n"
             "## 本次任务：只生成一个文件\n"
@@ -878,7 +898,10 @@ class CodegenEngine:
             "2. 必须输出完整实现，不得省略函数体或使用省略号；\n"
             f"3. 该文件控制在 {self.file_by_file_max_lines} 行以内，"
             "只实现本文件职责范围内的功能；\n"
-            "4. 严格使用以下格式（路径必须完全一致）：\n"
+            "4. 若本文件是 .c 且存在同名头文件，函数签名必须与头文件声明"
+            "完全一致，不得新增或改动声明；\n"
+            "5. 严格使用以下格式（路径必须完全一致）：\n"
+            f"{contract_block}"
             f"### FILE: {path}\n```c\n<完整代码>\n```\n"
         )
         try:
@@ -932,6 +955,62 @@ class CodegenEngine:
             )
         return two
 
+    @staticmethod
+    def _ensure_headers_first(
+        plan: list[tuple[str, str]]
+    ) -> list[tuple[str, str]]:
+        """Guarantee a sibling header exists for every .c and is generated first.
+
+        逐文件生成时若清单只给了 .c 没给 .h，.c 会 ``#include`` 一个并不存在
+        的头（实测 ``fatal error: scm_can_command.h: No such file``）。这里
+        确定性补齐同名 .h，并把所有 .h 排到 .c 之前——头文件即冻结契约。
+        """
+        seen: set[str] = set()
+        unique: list[tuple[str, str]] = []
+        for path, purpose in plan:
+            if path in seen:
+                continue
+            seen.add(path)
+            unique.append((path, purpose))
+
+        by_path = {p: d for p, d in unique}
+        ordered: list[tuple[str, str]] = [(p, d) for p, d in unique
+                                          if p.endswith(".h")]
+        for path, purpose in unique:
+            if not path.endswith(".c"):
+                continue
+            header = path[:-2] + ".h"
+            if header not in by_path:
+                ordered.append((header, f"{purpose or path} 的接口声明"))
+                by_path[header] = ""
+            ordered.append((path, purpose))
+        for path, purpose in unique:
+            if not path.endswith((".c", ".h")):
+                ordered.append((path, purpose))
+        return ordered
+
+    @staticmethod
+    def _drop_orphan_headers(
+        plan: list[tuple[str, str]]
+    ) -> list[tuple[str, str]]:
+        """Drop headers whose .c was cut by the file-count budget (keep pairs)."""
+        kept = {p for p, _ in plan}
+        return [
+            (p, d) for p, d in plan
+            if not p.endswith(".h") or (p[:-2] + ".c") in kept
+        ]
+
+    @staticmethod
+    def _header_contract_for(path: str, results: list[GeneratedFile]) -> str:
+        """Return the already-generated sibling header content for a .c file."""
+        if not path.endswith(".c"):
+            return ""
+        wanted = (path[:-2] + ".h").lstrip("./")
+        for generated in results:
+            if generated.path.lstrip("./").endswith(wanted):
+                return generated.content
+        return ""
+
     def _generate_file_by_file(
         self,
         session: PipelineSession,
@@ -942,7 +1021,9 @@ class CodegenEngine:
         plan = self._plan_generation_files(session, system_prompt, user_prompt)
         if not plan:
             return []
+        plan = self._ensure_headers_first(plan)
         plan = plan[: self.file_by_file_max_files]
+        plan = self._drop_orphan_headers(plan)
         plan_paths = [p for p, _ in plan]
         results: list[GeneratedFile] = []
         for path, purpose in plan:
@@ -954,6 +1035,7 @@ class CodegenEngine:
                 purpose=purpose,
                 plan_paths=plan_paths,
                 generated_paths=[f.path for f in results],
+                header_contract=self._header_contract_for(path, results),
             )
             if one is None:
                 continue

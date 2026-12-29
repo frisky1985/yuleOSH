@@ -115,8 +115,8 @@ def test_truncated_single_file_retries_with_tighter_budget(tmp_path):
     result = engine.generate(_session(tmp_path), "sys", "需求上下文")
 
     assert result.status == "verified"
-    assert len(calls) == 3, "清单 + 首次 + 截断重试"
-    assert "压缩到 300 行以内" in calls[2]
+    assert len(calls) >= 3, "清单 + 首次 + 截断重试"
+    assert any("压缩到 300 行以内" in c for c in calls), "截断重试必须带压缩约束"
     written = (tmp_path / "out" / "src" / "big.c").read_text(encoding="utf-8")
     assert "return 1" in written, "必须写盘重试后的完整内容"
 
@@ -142,8 +142,8 @@ def test_too_long_single_file_retries(tmp_path, monkeypatch):
     )
     engine.generate(_session(tmp_path), "sys", "需求上下文")
 
-    assert len(calls) == 3, "清单 + 首次超长 + 重试"
-    assert "超出长度上限" in calls[2]
+    assert len(calls) >= 3, "清单 + 首次超长 + 重试"
+    assert any("超出长度上限" in c for c in calls)
 
 
 def test_falls_back_to_single_shot_when_plan_empty(tmp_path):
@@ -203,6 +203,66 @@ def test_disabled_by_default(tmp_path, monkeypatch):
     monkeypatch.delenv("YULEOSH_CODEGEN_FILE_BY_FILE", raising=False)
     engine = CodegenEngine(output_dir=tmp_path / "out")
     assert engine.file_by_file is False
+
+
+def test_c_file_gets_sibling_header_contract(tmp_path):
+    """生成 .c 时必须注入已生成同名 .h 的内容，避免签名漂移。"""
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp(
+                "### FILE: src/seat.h — 接口\n### FILE: src/seat.c — 实现\n"
+            )
+        if "目标文件：src/seat.h" in user_prompt:
+            return _resp(
+                "### FILE: src/seat.h\n```c\n"
+                "#ifndef SEAT_H\n#define SEAT_H\n"
+                "void Seat_Init(void);\nint Seat_GetPosition(void);\n#endif\n```\n"
+            )
+        return _resp(
+            "### FILE: src/seat.c\n```c\n"
+            "void Seat_Init(void) { }\nint Seat_GetPosition(void) { return 0; }\n```\n"
+        )
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    c_prompt = calls[2]
+    assert "头文件契约" in c_prompt
+    assert "void Seat_Init(void);" in c_prompt, "头文件声明必须注入 .c 的 prompt"
+    assert "禁止改动" in c_prompt
+
+
+def test_missing_header_is_created_before_c(tmp_path):
+    """清单只给 .c 时，自动补齐同名 .h 并先生成（否则 #include 找不到头）。"""
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp("### FILE: src/a.c — 实现\n")
+        if "目标文件：src/a.h" in user_prompt:
+            return _resp("### FILE: src/a.h\n```c\nvoid A_Init(void);\n```\n")
+        return _resp("### FILE: src/a.c\n```c\nvoid A_Init(void) { }\n```\n")
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert "目标文件：src/a.h" in calls[1], "头文件必须先于 .c 生成"
+    assert "目标文件：src/a.c" in calls[2]
+    assert (tmp_path / "out" / "src" / "a.h").exists()
 
 
 def test_max_files_limit_respected(tmp_path, monkeypatch):

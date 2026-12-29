@@ -20,6 +20,14 @@ typedef int16_t   sint16;
 typedef int32_t   sint32;
 typedef uint8_t   boolean;
 
+/* AUTOSAR boolean literals: generated code uses TRUE/FALSE. */
+#ifndef TRUE
+#define TRUE        ((boolean)1U)
+#endif
+#ifndef FALSE
+#define FALSE       ((boolean)0U)
+#endif
+
 typedef uint8_t Std_ReturnType;
 
 #ifndef E_OK
