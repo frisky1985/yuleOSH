@@ -93,11 +93,30 @@ def _syntax_check(code_root: Path, project_dir: Path | None = None) -> list[str]
     return [ln for ln in (proc.stderr or "").splitlines() if ln.strip()][:20]
 
 
-def _bsw_header_list(project_dir: Path) -> str:
-    """Available BSW headers — models must not invent includes like ``CanIf.h``."""
+def _bsw_api_digest(project_dir: Path, *, max_headers: int = 40) -> str:
+    """Available BSW symbols (types + functions), not just header names.
+
+    只给头文件名不够：模型会按 AUTOSAR 习惯使用 ``EcuM_UserType``、
+    ``Dem_Init(NULL_PTR)`` 这类清单外符号，逐个补模板头是补不完的。
+    这里把每个头的可用类型与函数名列出，模型据此判断"能调什么"。
+    """
     bsw = project_dir / "src" / "bsw"
-    names = sorted(p.name for p in bsw.glob("*.h")) if bsw.exists() else []
-    return ", ".join(names) if names else "（未检测到 BSW 头目录）"
+    if not bsw.exists():
+        return "（未检测到 BSW 头目录）"
+    lines: list[str] = []
+    for header in sorted(bsw.glob("*.h"))[:max_headers]:
+        body = header.read_text(encoding="utf-8", errors="ignore")
+        types = re.findall(r"\}\s*(\w+)\s*;", body)
+        types += re.findall(r"typedef\s+[^;{}]+?\b(\w+)\s*;", body)
+        funcs = re.findall(r"\b([A-Z][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*;", body)
+        parts: list[str] = []
+        if types:
+            parts.append("类型 " + ", ".join(sorted(set(types))[:8]))
+        if funcs:
+            parts.append("函数 " + ", ".join(sorted(set(funcs))[:14]))
+        if parts:
+            lines.append(f"- {header.name}: " + "; ".join(parts))
+    return "\n".join(lines) if lines else "（无可用符号）"
 
 
 def run_subspecs(
@@ -144,10 +163,10 @@ def run_subspecs(
         subspec_text = subspec_path.read_text(encoding="utf-8")
         user_prompt = (
             f"{subspec_text}\n\n"
-            "## 可用的 BSW 头文件（只能 include 这些，或本切片自己生成的头）\n"
-            f"{_bsw_header_list(project)}\n"
-            "禁止 include 未列出的头文件（例如 CanIf.h）；缺少接口时用 "
-            "`/* NEEDS: <interface> */` 标注，不要臆造 include。\n\n"
+            "## 可用的 BSW 符号（只能 include / 使用这些，或本切片自己生成的头）\n"
+            f"{_bsw_api_digest(project)}\n\n"
+            "禁止使用清单外的类型、函数或头文件（例如 CanIf.h、EcuM_UserType）；"
+            "缺少接口时用 `/* NEEDS: <interface> */` 标注，不要臆造。\n\n"
             "## 已生成的接口（只可引用，禁止重定义）\n"
             f"{interface_digest(code_root)}\n"
         )

@@ -19,7 +19,7 @@ typedef struct
 /* Host-build stub: 配置对象由集成层提供（无 Adc.c 实现）。 */
 extern const Adc_ConfigType Adc_Config;
 
-void Adc_Init(const Adc_ConfigType *ConfigPtr);
+void Adc_Init(const void *ConfigPtr);
 Std_ReturnType Adc_StartGroupConversion(Adc_GroupType Group);
 Std_ReturnType Adc_ReadGroup(Adc_GroupType Group, Adc_ValueGroupType *DataBufferPtr);
 

@@ -29,5 +29,8 @@ typedef enum
 void Can_Init(const void *ConfigPtr);
 Std_ReturnType Can_SetControllerMode(Can_ControllerType Controller, Can_ControllerStateType Transition);
 Std_ReturnType Can_Write(Can_ControllerType Controller, const Can_PduType *PduInfo);
+/* AUTOSAR 主函数：生成代码在循环里调用，缺声明触发 -Wimplicit-function-declaration。 */
+void Can_MainFunction_Write(void);
+void Can_MainFunction_Read(void);
 
 #endif /* CAN_H */
