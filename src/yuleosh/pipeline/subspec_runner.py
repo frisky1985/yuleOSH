@@ -150,24 +150,33 @@ def run_subspecs(
     # --resume：跳过上次已 verified 的切片，只跑剩余（累积目录保持不变，
     # 后续切片仍能引用已生成的接口）。
     done: set[str] = set()
+    # 跳过切片的产物清单继承（2026-12-30）：跳过分支原本把 files 记成 []，
+    # 只有真正执行的那一轮才写累积清单 → 下游读 JSON 统计文件数会被误导
+    # （实测 --resume 后 6 个切片显示 0 个文件）。
+    previous_files: dict[str, list[str]] = {}
     summary_path = code_root.parent / "subspec-run.json"
     if resume and summary_path.exists():
         try:
             previous = json.loads(summary_path.read_text(encoding="utf-8"))
-            done = {
-                s["slice_id"] for s in previous.get("slices", [])
-                if s.get("status") == "verified"
-            }
+            for s in previous.get("slices", []):
+                if s.get("status") != "verified":
+                    continue
+                done.add(s["slice_id"])
+                previous_files[s["slice_id"]] = list(s.get("files") or [])
             log.info("Resume: 跳过已完成切片 %s", sorted(done))
         except (OSError, ValueError) as exc:
             log.warning("Resume: 读取既有执行记录失败（%s），从头开始", exc)
             done = set()
+            previous_files = {}
 
     aborted = False
     for slice_id in order:
         if slice_id in done:
-            results.append(SliceResult(slice_id, "verified",
-                                       errors=["skip: 前次已 verified"]))
+            results.append(SliceResult(
+                slice_id, "verified",
+                files=list(previous_files.get(slice_id, [])),
+                errors=["skip: 前次已 verified"],
+            ))
             continue
         if max_slices is not None and len(results) >= max_slices:
             break
@@ -234,6 +243,17 @@ def run_subspecs(
         if entry.status != "verified":
             aborted = True
 
+    # 兜底（2026-12-30）：旧版本记录里跳过切片的 files 是空列表，用当前
+    # 累积产物补齐，保证下游按 JSON 统计时与磁盘一致。
+    cumulative_now = sorted(
+        p.relative_to(code_root).as_posix()
+        for p in code_root.rglob("*")
+        if p.suffix in (".c", ".h")
+    )
+    for r in results:
+        if r.status == "verified" and not r.files:
+            r.files = list(cumulative_now)
+
     overall = "verified" if all(r.status == "verified" for r in results) else "failed"
     summary = {
         "overall": overall,
@@ -256,9 +276,11 @@ def _default_engine(code_root: Path):
     from yuleosh.codegen.engine import CodegenEngine
     from yuleosh.llm.budget import resolve_max_tokens
 
-    # 子 spec 的意义是"单次任务量恒定"：每份切片最多 4 个文件（2 组
-    # .h/.c）。实测 8 个文件时 4 轮 repair 仍收敛不了——切片仍偏大。
-    os.environ.setdefault("YULEOSH_CODEGEN_MAX_FILES", "4")
+    # 子 spec 的意义是"单次任务量恒定"：每份切片最多规划 2 个 .c（各配一个
+    # 同名 .h），即一次切片 = 最多 2 个实现单元。清单超出上限时引擎全量
+    # 生成并告警（2026-12-30 起不再静默丢弃），因此调小上限只收紧原子性，
+    # 不会把切片实现生成一半却报 verified。
+    os.environ.setdefault("YULEOSH_CODEGEN_MAX_FILES", "2")
 
     return CodegenEngine(
         output_dir=code_root,

@@ -136,3 +136,32 @@ def test_skipped_slices_recorded_when_aborted(tmp_path):
 def test_missing_index_raises(tmp_path):
     with pytest.raises(FileNotFoundError, match="spec slice"):
         subspec_runner.run_subspecs(tmp_path, syntax_check=False)
+
+
+def test_resume_keeps_files_of_skipped_slices(tmp_path):
+    """--resume 跳过的切片必须继承上次记录的累积产物（不得记成 []）。"""
+    _prepare(tmp_path)
+    prompts: list[str] = []
+    calls: list[str] = []
+
+    def factory(code_root):
+        return _FakeEngine(code_root, prompts, calls, slice_name="x")
+
+    first = subspec_runner.run_subspecs(
+        tmp_path, engine_factory=factory, syntax_check=False
+    )
+    assert first["overall"] == "verified"
+
+    calls.clear()
+    second = subspec_runner.run_subspecs(
+        tmp_path, engine_factory=factory, syntax_check=False, resume=True
+    )
+
+    assert calls == [], "全部已 verified，不应再调用引擎"
+    for entry in second["slices"]:
+        assert entry["files"], f"{entry['slice_id']} 的产物清单不得为空"
+        assert any(f.endswith(".c") for f in entry["files"])
+    on_disk = json.loads(
+        (tmp_path / "artifacts" / "generated-code" / "subspec-run.json").read_text("utf-8")
+    )
+    assert all(s["files"] for s in on_disk["slices"]), "落盘记录同样不得为空"

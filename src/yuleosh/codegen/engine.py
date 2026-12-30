@@ -852,7 +852,9 @@ class CodegenEngine:
             f"2. 每个 .c 文件控制在 {self.file_by_file_max_lines} 行以内，"
             "超出则继续按子功能拆分；\n"
             "3. 头文件只放声明与类型，实现放在对应的 .c；\n"
-            f"4. 最多 {self.file_by_file_max_files} 个文件，优先覆盖核心功能。\n"
+            f"4. 最多 {self.file_by_file_max_files} 个 .c 实现文件"
+            "（每个 .c 配一个同名 .h，头文件不占用该上限），"
+            "超出说明切片过大，优先覆盖本切片的核心功能。\n"
         )
         try:
             out = self._call_llm(session, system_prompt, prompt)
@@ -945,20 +947,28 @@ class CodegenEngine:
         truncated = bool(self._detect_truncated_files([one]))
         lines = one.content.count("\n") + 1
         too_long = lines > self.file_by_file_max_lines
-        if not truncated and not too_long:
+        if not truncated:
+            if too_long:
+                # 2026-12-30: 完整但超行数上限时保留，不再整文件重生成。
+                # 行数上限只是拆分指导；实测"压缩重试"会把本来完整的实现
+                # 压成半截（再次截断）或丢功能，白花一次调用且更容易失败。
+                log.warning(
+                    "Codegen file-by-file: '%s' 完整但 %d 行，超过建议上限 "
+                    "%d 行，保留（未截断不重生成）",
+                    path, lines, self.file_by_file_max_lines,
+                )
             return one
 
         log.warning(
-            "Codegen file-by-file: '%s' %s (%d lines, %d chars) — retrying "
-            "with tighter budget",
+            "Codegen file-by-file: '%s' truncated (%d lines, %d chars) — "
+            "retrying with tighter budget",
             path,
-            "truncated" if truncated else "too long",
             lines,
             len(one.content),
         )
         retry_prompt = prompt + (
             "\n\n## 修正要求（上一次输出不可用）\n"
-            f"上一次输出{'在文件末尾被截断' if truncated else '超出长度上限'}。"
+            "上一次输出在文件末尾被截断。"
             f"请重新生成，把该文件压缩到 {self.file_by_file_max_lines} 行以内：\n"
             "- 只保留满足需求必需的逻辑，删除重复校验与冗长注释；\n"
             "- 每个函数必须有完整函数体，禁止省略号、TODO 或占位实现；\n"
@@ -1016,17 +1026,6 @@ class CodegenEngine:
             if not path.endswith((".c", ".h")):
                 ordered.append((path, purpose))
         return ordered
-
-    @staticmethod
-    def _drop_orphan_headers(
-        plan: list[tuple[str, str]]
-    ) -> list[tuple[str, str]]:
-        """Drop headers whose .c was cut by the file-count budget (keep pairs)."""
-        kept = {p for p, _ in plan}
-        return [
-            (p, d) for p, d in plan
-            if not p.endswith(".h") or (p[:-2] + ".c") in kept
-        ]
 
     # ── 最小改动修复（2026-12-29）─────────────────────────────────────
     # repair 轮若整轮重生成，LLM 会把没报错的文件也重写（实测 6 个文件
@@ -1150,8 +1149,19 @@ class CodegenEngine:
         if not plan:
             return []
         plan = self._ensure_headers_first(plan)
-        plan = plan[: self.file_by_file_max_files]
-        plan = self._drop_orphan_headers(plan)
+        # 2026-12-30: 不再按文件数静默截断清单。旧逻辑 `plan[:max_files]`
+        # 配合"头文件全部前置"的排序会把成对文件剪散（只留下实现的一半），
+        # 语法检查仍然全绿 → 切片可能被误记成 verified。
+        # 单文件本来就是独立一次 LLM 调用，全量生成不会放大单次输出体积；
+        # 超出上限只在日志里暴露，由上层判断是否需要把切片再拆小。
+        units = [p for p, _ in plan if p.endswith(".c")]
+        overflow = len(units) - self.file_by_file_max_files
+        if overflow > 0:
+            log.warning(
+                "Codegen file-by-file: 清单含 %d 个 .c，超过单次上限 %d —— "
+                "仍全量生成（不丢弃），超出 %d 个实现单元，建议把切片拆小",
+                len(units), self.file_by_file_max_files, overflow,
+            )
         plan_paths = [p for p, _ in plan]
         results: list[GeneratedFile] = []
         for path, purpose in plan:

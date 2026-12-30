@@ -5,7 +5,8 @@
 - 开启后先取文件清单，再逐文件各调用一次；
 - 清单阶段必须带拆分约束（单 .c 单职责、行数上限）；
 - 单文件被截断时带"压缩到 N 行"约束重试一次；
-- 单文件过长（超过行数上限）同样触发重试；
+- 单文件完整但超出行数上限时保留首个结果，不整文件重生成；
+- 清单超出文件上限时全量生成，不静默截断；
 - 清单为空时回退单次生成（保持旧行为）；
 - 环境变量与构造参数两种开启方式；
 - 单文件输出为空时跳过该文件而不整体失败。
@@ -121,7 +122,12 @@ def test_truncated_single_file_retries_with_tighter_budget(tmp_path):
     assert "return 1" in written, "必须写盘重试后的完整内容"
 
 
-def test_too_long_single_file_retries(tmp_path, monkeypatch):
+def test_too_long_but_complete_file_is_kept_without_retry(tmp_path, monkeypatch):
+    """完整但超行数上限时保留首个结果，不再整文件重生成（2026-12-30）。
+
+    行数上限只是拆分指导；"压缩重试"会把本来完整的实现压成半截，
+    既白花一次调用又更容易失败。
+    """
     monkeypatch.setenv("YULEOSH_CODEGEN_MAX_LINES", "5")
     calls: list[str] = []
 
@@ -142,8 +148,10 @@ def test_too_long_single_file_retries(tmp_path, monkeypatch):
     )
     engine.generate(_session(tmp_path), "sys", "需求上下文")
 
-    assert len(calls) >= 3, "清单 + 首次超长 + 重试"
-    assert any("超出长度上限" in c for c in calls)
+    assert len(calls) == 3, "清单 + 自动补齐的同名 .h + 单文件，超长但完整不重试"
+    assert not any("修正要求" in c for c in calls), "完整内容不得触发压缩重试"
+    written = (tmp_path / "out" / "src" / "long.c").read_text(encoding="utf-8")
+    assert "int v9 = 9;" in written, "必须保留完整的首次输出"
 
 
 def test_falls_back_to_single_shot_when_plan_empty(tmp_path):
@@ -265,7 +273,12 @@ def test_missing_header_is_created_before_c(tmp_path):
     assert (tmp_path / "out" / "src" / "a.h").exists()
 
 
-def test_max_files_limit_respected(tmp_path, monkeypatch):
+def test_plan_beyond_max_files_is_not_silently_dropped(tmp_path, monkeypatch):
+    """清单超出上限时全量生成，不再静默截断（2026-12-30）。
+
+    旧逻辑按文件数截断，配合"头文件前置"会把清单剪成只剩一组实现，
+    却仍语法全绿 → 切片被误判 verified。
+    """
     monkeypatch.setenv("YULEOSH_CODEGEN_MAX_FILES", "1")
     calls: list[str] = []
 
@@ -275,7 +288,13 @@ def test_max_files_limit_respected(tmp_path, monkeypatch):
             return _resp(
                 "### FILE: src/a.c — 甲\n### FILE: src/b.c — 乙\n"
             )
-        return _resp("### FILE: src/a.c\n```c\nint a(void) { return 0; }\n```\n")
+        if "目标文件：src/a.h" in user_prompt:
+            return _resp("### FILE: src/a.h\n```c\nint a(void);\n```\n")
+        if "目标文件：src/b.h" in user_prompt:
+            return _resp("### FILE: src/b.h\n```c\nint b(void);\n```\n")
+        if "目标文件：src/a.c" in user_prompt:
+            return _resp("### FILE: src/a.c\n```c\nint a(void) { return 0; }\n```\n")
+        return _resp("### FILE: src/b.c\n```c\nint b(void) { return 2; }\n```\n")
 
     engine = CodegenEngine(
         output_dir=tmp_path / "out",
@@ -286,9 +305,43 @@ def test_max_files_limit_respected(tmp_path, monkeypatch):
     result = engine.generate(_session(tmp_path), "sys", "需求上下文")
 
     assert result.status == "verified"
-    assert len(calls) == 2, "清单 1 次 + 仅 1 个文件"
     assert (tmp_path / "out" / "src" / "a.c").exists()
-    assert not (tmp_path / "out" / "src" / "b.c").exists()
+    assert (tmp_path / "out" / "src" / "b.c").exists(), "超出上限的文件也必须生成"
+    assert (tmp_path / "out" / "src" / "a.h").exists()
+    assert (tmp_path / "out" / "src" / "b.h").exists()
+    assert len(calls) == 5, "清单 1 次 + 每个文件 1 次（共 4 个文件）"
+
+
+def test_pure_type_header_is_generated(tmp_path):
+    """纯类型头（没有同名 .c）必须生成，不得当成孤立头丢掉。
+
+    这类头（如 Scm_Contract_Types.h）常被其它文件 #include，丢掉会让
+    实现文件 `fatal error: ... No such file`，只能靠 repair 轮兜回来。
+    """
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp(
+                "### FILE: src/types.h — 公共类型\n### FILE: src/a.c — 实现\n"
+            )
+        if "目标文件：src/types.h" in user_prompt:
+            return _resp("### FILE: src/types.h\n```c\ntypedef int A_Type;\n```\n")
+        if "目标文件：src/a.h" in user_prompt:
+            return _resp("### FILE: src/a.h\n```c\nvoid A_Init(void);\n```\n")
+        return _resp("### FILE: src/a.c\n```c\nvoid A_Init(void) { }\n```\n")
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert result.status == "verified"
+    assert (tmp_path / "out" / "src" / "types.h").exists(), "纯类型头必须落盘"
 
 
 # ── 上下文分片（2026-12-29 方案 B）────────────────────────────────────
