@@ -52,7 +52,7 @@ class _FakeEngine:
         header = out / f"{session.name}.h"
         header.write_text(HEADER, encoding="utf-8")
         (out / f"{session.name}.c").write_text(
-            "int x(void) { return 0; }\n", encoding="utf-8"
+            "// @req SCM-X-001\nint x(void) { return 0; }\n", encoding="utf-8"
         )
         return SimpleNamespace(files=[SimpleNamespace(path=str(header))])
 
@@ -165,3 +165,53 @@ def test_resume_keeps_files_of_skipped_slices(tmp_path):
         (tmp_path / "artifacts" / "generated-code" / "subspec-run.json").read_text("utf-8")
     )
     assert all(s["files"] for s in on_disk["slices"]), "落盘记录同样不得为空"
+
+
+def test_slice_requirement_ids_parsed_from_headings():
+    text = "# 子 Spec\n\n### SCM-POS-001: 位置调节\n- SHALL foo\n\n" \
+           "#### SCM-MEM-002.1: 记忆\n- SHALL bar\n\n### 1. 非需求标题\n"
+    assert subspec_runner.slice_requirement_ids(text) == [
+        "SCM-POS-001", "SCM-MEM-002.1",
+    ]
+
+
+def test_uncovered_requirement_fails_slice(tmp_path):
+    """切片声明的需求没有 @req 落地时必须判失败，不得假装 verified。"""
+    _prepare(tmp_path)
+    (tmp_path / "subspecs" / "01-pos" / "spec.md").write_text(
+        "# 子 Spec：01-pos\n\n### SCM-XX-002: 代码里从未注解的需求\n- SHALL foo\n",
+        encoding="utf-8",
+    )
+    prompts: list[str] = []
+    calls: list[str] = []
+
+    def factory(code_root):
+        return _FakeEngine(code_root, prompts, calls, slice_name="x")
+
+    summary = subspec_runner.run_subspecs(
+        tmp_path, engine_factory=factory, syntax_check=False
+    )
+
+    assert [s["status"] for s in summary["slices"]] == ["verified", "failed"]
+    err = summary["slices"][1]["errors"][0]
+    assert "SCM-XX-002" in err and "未覆盖" in err
+
+
+def test_requirement_audit_can_be_disabled(tmp_path):
+    _prepare(tmp_path)
+    (tmp_path / "subspecs" / "01-pos" / "spec.md").write_text(
+        "# 子 Spec：01-pos\n\n### SCM-XX-002: 未注解的需求\n- SHALL foo\n",
+        encoding="utf-8",
+    )
+    prompts: list[str] = []
+    calls: list[str] = []
+
+    def factory(code_root):
+        return _FakeEngine(code_root, prompts, calls, slice_name="x")
+
+    summary = subspec_runner.run_subspecs(
+        tmp_path, engine_factory=factory, syntax_check=False,
+        audit_requirements=False,
+    )
+
+    assert summary["overall"] == "verified"

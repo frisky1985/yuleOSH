@@ -5,6 +5,9 @@
 
 * 前序切片已生成的**头文件声明**作为冻结接口注入后续切片，只可引用；
 * 每份切片生成后立即做语法检查（全量累积目录），接口漂移当场暴露；
+* 每份切片还要通过**需求覆盖校验**：切片 spec 里的需求 ID 必须在生成
+  代码的 `@req` 注解中出现，缺一条即判失败（否则"规划了 2 个模块、
+  少实现一个"这种空洞会被语法全绿掩盖）；
 * 某份失败即中止后续（依赖已失效），失败原因如实记录，不假装完成。
 """
 
@@ -27,11 +30,19 @@ SYSTEM_PROMPT = (
     "你是资深嵌入式 C 工程师。你只实现当前子 spec 中列出的需求，"
     "不得实现或修改『不实现范围』中的需求。"
     "引用依赖切片已导出的接口，禁止重定义同名符号。"
+    "可追溯性是硬要求：每个实现需求的函数上方必须单独一行写 "
+    "`// @req <需求ID>`（ID 取自子 spec 的需求标题，多条用逗号分隔）；"
+    "缺少注解会被判为需求未覆盖，整个切片作废。"
     "输出使用 `### FILE: <相对路径>` + 代码块格式。"
 )
 
 _DECL_RE = re.compile(
     r"^\s*(?:extern\s+)?[A-Za-z_][\w\s\*]*?\b\w+\s*\([^;{]*\)\s*;\s*$"
+)
+# 子 spec 的需求标题：``### SCM-POS-001: 滑轨位置调节``
+_SLICE_REQ_RE = re.compile(
+    r"^#{2,4}\s+(?P<id>[A-Za-z]{2,8}(?:-[A-Za-z]{2,8})?-\d+(?:\.\d+)?)\b",
+    re.MULTILINE,
 )
 
 
@@ -120,6 +131,41 @@ def _bsw_api_digest(project_dir: Path, *, max_headers: int = 40) -> str:
     return "\n".join(lines) if lines else "（无可用符号）"
 
 
+def slice_requirement_ids(spec_text: str) -> list[str]:
+    """抽取子 spec 的需求 ID（``### SCM-POS-001: ...``），保持出现顺序。"""
+    ids: list[str] = []
+    for match in _SLICE_REQ_RE.finditer(spec_text or ""):
+        rid = match.group("id").upper()
+        if rid not in ids:
+            ids.append(rid)
+    return ids
+
+
+def uncovered_requirements(spec_text: str, code_root: Path) -> list[str]:
+    """切片需求里没有任何 ``@req`` 注解落地的 ID（空洞检测）。
+
+    为什么需要它：规划阶段有"最多 N 个 .c"的上限，模型可能只规划 2 个
+    模块就收工，文件都在、语法也过，切片却被记成 verified —— 需求实际
+    没实现。这里把"切片声明的需求"与"代码里 `@req` 注解的需求"对齐，
+    缺一条就如实判失败，而不是假装完成。
+    """
+    from yuleosh.codegen.engine import extract_requirement_ids
+
+    wanted = slice_requirement_ids(spec_text)
+    if not wanted:
+        return []
+    annotated: set[str] = set()
+    for path in code_root.rglob("*"):
+        if path.suffix not in (".c", ".h"):
+            continue
+        annotated.update(
+            extract_requirement_ids(
+                path.read_text(encoding="utf-8", errors="ignore")
+            )
+        )
+    return [rid for rid in wanted if rid not in annotated]
+
+
 def run_subspecs(
     project_dir: str | Path,
     *,
@@ -129,6 +175,7 @@ def run_subspecs(
     max_slices: int | None = None,
     syntax_check: bool = True,
     resume: bool = False,
+    audit_requirements: bool = True,
 ) -> dict:
     """Execute sub-specs in dependency order, one codegen run per slice."""
     project = Path(project_dir)
@@ -230,6 +277,14 @@ def run_subspecs(
             errors: list[str] = []
             if syntax_check:
                 errors = _syntax_check(code_root, project)
+            if audit_requirements:
+                missing = uncovered_requirements(subspec_text, code_root)
+                if missing:
+                    errors.append(
+                        "切片需求未覆盖: " + ", ".join(missing)
+                        + "（生成代码里找不到对应的 `// @req <ID>` 注解，"
+                        "该切片尚未实现这些需求，不得判为 verified）"
+                    )
             engine_status = str(getattr(result, "status", "") or "")
             ok = not errors and (
                 engine_status == "verified" if engine_status else bool(files)
