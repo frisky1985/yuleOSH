@@ -1568,13 +1568,14 @@ export default function DashboardPage() {
                   </>
                 )}
 
-                {/* 门禁通过率：数据源是 swe-status 的 gates[]（全局最近一次运行），
-                    与上面五维指标不同源，故单独一行；gates 缺失时走空态而非 0%/100%。 */}
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
+                {/* 门禁通过率：数据源是 swe-status 的 gates[]（全局最近可读的运行快照），
+                    与上面五维指标不同源，故单独一行；栅格与同排 4 小卡一致，
+                    gates 缺失时走空态而非 0%/100%。 */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
                   <GatePassRateCard
                     gates={sweData?.gates}
                     loading={sweLoading && Boolean(selectedProject)}
-                    error={sweError}
+                    error={selectedProject ? sweError : null}
                     onRetry={() => loadSWE(selectedProject)}
                   />
                 </div>

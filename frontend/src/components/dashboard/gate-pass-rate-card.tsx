@@ -6,19 +6,25 @@ import { Loader2, RefreshCw, ShieldCheck } from "lucide-react";
 //
 // 口径：passed 的硬门数 / 硬门总数。advisory 门（当前仅 G4 claude-review）不计入
 // 分子与分母，分母由 gates[].advisory 动态计算 —— 禁止硬编码 25/24，否则后端
-// GATES 增删门禁后此处会静默错口径。
+// GATES 增删门禁后此处会静默错口径。本指标是**全局**口径：不按项目、不按时间窗口。
 //
-// 数据源：GET /api/v1/dashboard/swe-status 的 gates[]（_load_gates_summary 读
-// <OSH_HOME>/.osh/sessions/*/gate-summary.json 的最后一份），即「最近一次 pipeline
-// run 的全局快照」。卡片复用页面已加载的 swe-status 数据，不新增请求。
+// 数据源：GET /api/v1/dashboard/swe-status 的 gates[]。后端
+// _load_gates_summary 读 <OSH_HOME>/.osh/sessions/*/gate-summary.json 后取
+// sorted()[-1]，而 session 目录名是随机 hex、**不是时间序**，所以这里只能称
+// 「最近可读的运行快照」，不能说「最近一次运行」。卡片复用页面已加载的
+// swe-status 数据，不新增请求，也不改后端排序。
 //
-// 已知限制（与验收要点第 13/14 条一致）：
+// 已知限制：
 //   1. _load_gates_summary 直接读 <OSH_HOME>/.osh/sessions，未按 org 过滤 ——
-//      本指标当前未做租户隔离，口径是「全局最近一次运行」而非「当前组织」。
+//      本指标当前未做租户隔离，口径是「全局最近可读的运行快照」。
 //   2. 同上，该接口未遵循 OSH_SESSIONS_DIR 覆盖；运维改数据目录后 gates 会为空，
 //      卡片按空态处理，不会伪造成 0% 或 100%。
-//   3. swe-status 命中 audit-manifest 的 swe_status 分支时会不带 gates 字段，
-//      缺少 gates 是正常状态，必须走空态。
+//   3. gates 缺失是正常状态：swe-status 命中 audit-manifest 的 swe_status 分支时
+//      曾不带 gates；该分支已补 gates/sys_status（只加字段），但历史数据或读取
+//      失败仍可能为空，必须走空态。
+//   4. 同屏「门禁状态 (Gates)」徽标渲染的是全部 25 门（含 G4），本卡片分母是 24
+//      硬门，两者数量天然不同；用「不含咨询性门禁 G4」明示差异（本轮产品折中，
+//      不改 SysLayerSection）。
 
 /** gates[] 单项（swe-status 实际返回的最小字段集） */
 export interface GateLike {
@@ -39,8 +45,6 @@ export interface GatePassRate {
   notRun: number;
   /** 硬门中证据过期（stale）的数量 */
   stale: number;
-  /** advisory 门总数 */
-  advisoryCount: number;
   /** advisory 门编号，如 ["G4"] */
   advisoryGates: string[];
   /** gates 是否为非空数组 */
@@ -52,7 +56,7 @@ function normalizeStatus(status?: string): string {
   return (status ?? "").trim().toLowerCase().replace(/_/g, "-");
 }
 
-/** 是否咨询性门禁（advisory 门不参与分子/分母计算） */
+/** 是否咨询性门禁（advisory 门不参与分子/分母计算；字段缺失视为硬门） */
 export function isAdvisoryGate(gate: GateLike): boolean {
   return gate?.advisory === true;
 }
@@ -89,7 +93,6 @@ export function computeGatePassRate(gates?: GateLike[] | null): GatePassRate {
     percent: total === 0 ? null : Math.round((passed / total) * 1000) / 10,
     notRun,
     stale,
-    advisoryCount: advisoryGates.length,
     advisoryGates,
     hasData: list.length > 0,
   };
@@ -125,16 +128,19 @@ export function GatePassRateCard({
         <ShieldCheck className="w-3 h-3" /> 门禁通过率
       </div>
 
+      {/* 四态优先级：loading > error > 有硬门(数值) > 空态 */}
       {loading ? (
         <div
           className="flex items-center gap-1.5 text-xs text-[#94a3b8] mt-2"
           data-testid="gate-pass-rate-loading"
+          role="status"
+          aria-live="polite"
         >
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
           加载门禁数据...
         </div>
       ) : error ? (
-        <div data-testid="gate-pass-rate-error">
+        <div data-testid="gate-pass-rate-error" role="status" aria-live="polite">
           <div className="text-xs text-[#ff4d4f] mt-2">门禁数据加载失败</div>
           <div className="text-[10px] text-[#64748b] mt-0.5 line-clamp-2" title={error}>
             {error}
@@ -155,11 +161,16 @@ export function GatePassRateCard({
             className="text-xl font-black mt-1"
             style={{ color: gateRateColor(rate.percent as number) }}
             data-testid="gate-pass-rate-value"
+            role="status"
+            aria-live="polite"
+            aria-label={`全局门禁通过率 ${(rate.percent as number).toFixed(1)}%，硬门禁通过 ${
+              rate.passed
+            } / ${rate.total}`}
           >
             {(rate.percent as number).toFixed(1)}%
           </div>
           <div className="text-[10px] text-[#64748b] mt-0.5" data-testid="gate-pass-rate-scope">
-            最近一次运行 · 硬门禁 {rate.total} 门
+            全局 · 最近可读的运行快照 · 硬门禁 {rate.total} 门
           </div>
           <div className="text-[11px] text-[#94a3b8] mt-1" data-testid="gate-pass-rate-detail">
             通过 {rate.passed} / {rate.total}
@@ -172,8 +183,10 @@ export function GatePassRateCard({
             data-testid="gate-pass-rate-advisory"
             title={
               rate.advisoryGates.length > 0
-                ? `${rate.advisoryGates.join("、")} 为咨询性门禁，不计入分子与分母`
-                : "本次运行无咨询性门禁"
+                ? `${rate.advisoryGates.join("、")} 为咨询性门禁，不计入本卡片的分子与分母；同屏「门禁状态 (Gates)」徽标含全部 ${
+                    rate.total + rate.advisoryGates.length
+                  } 门（含 ${rate.advisoryGates.join("、")}），两处数量不同属预期`
+                : "本次快照无咨询性门禁；同屏「门禁状态 (Gates)」徽标与本卡片口径一致"
             }
           >
             {rate.advisoryGates.length > 0
@@ -182,18 +195,19 @@ export function GatePassRateCard({
           </div>
         </>
       ) : (
-        <div data-testid="gate-pass-rate-empty">
+        <div data-testid="gate-pass-rate-empty" role="status" aria-live="polite">
           <div className="text-xl font-black mt-1 text-[#64748b]">—</div>
           <div className="text-[10px] text-[#64748b] mt-0.5">
-            暂无门禁证据（未运行流水线或接口未返回门禁数据）
+            {rate.hasData
+              ? "仅咨询性门禁，无硬门可统计"
+              : "暂无门禁证据（未运行流水线或接口未返回门禁数据）"}
           </div>
           <details className="mt-1">
-            <summary className="cursor-pointer text-[10px] text-[#1677ff]">
-              说明
-            </summary>
+            <summary className="cursor-pointer text-[10px] text-[#1677ff]">说明</summary>
             <p className="text-[10px] text-[#64748b] mt-1 leading-relaxed">
-              门禁数据来自最近一次 pipeline 运行的 gate-summary.json；未运行流水线、
-              或 swe-status 命中 audit-manifest 分支时接口不带 gates 字段，都会显示为空。
+              门禁数据来自全局最近可读的 gate-summary.json 快照；未运行流水线、快照读取失败
+              或接口未返回 gates 字段时都会显示为空。口径为全局，不按项目、不按时间窗口；
+              咨询性门禁（G4）不计入分子与分母。
             </p>
           </details>
         </div>

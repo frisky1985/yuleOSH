@@ -283,6 +283,62 @@ class TestSweStatus:
         payload, _ = _handle("GET", "swe-status", {}, {}, handler=None)
         assert payload["data"]["overall_pct"] == 50.0
 
+    def test_manifest_branch_includes_gates_and_sys_status(self, _isolate):
+        """GIVEN audit-manifest + gate-summary WHEN swe-status THEN 带 gates。
+
+        P2 回归：manifest 分支此前提前 return、响应无 gates / sys_status 字段，
+        导致前端「门禁通过率」卡片在存在 audit-manifest 的项目上长期空态。
+        只允许新增字段：swe / overall_pct / note 语义不变。
+        """
+        tmp_path = _isolate
+        _write(None, tmp_path, ".osh/evidence/audit-manifest.json", {
+            "swe_status": {"SWE1": {"status": "pass", "name": "SWE.1"}},
+        })
+        _write(None, tmp_path, ".osh/sessions/abc123/gate-summary.json", {
+            "schema": "gate-summary-v1",
+            "gates": [
+                {"gate": "G0", "name": "系统层", "status": "passed", "advisory": False},
+                {"gate": "G4", "name": "claude-review", "status": "skipped",
+                 "advisory": True},
+            ],
+        })
+
+        payload, status = _handle("GET", "swe-status", {}, {}, handler=None)
+
+        assert status == 200
+        data = payload["data"]
+        # 既有字段语义不变
+        assert data["overall_pct"] == 100.0
+        assert data["note"] is None
+        # 只加字段
+        assert "sys_status" in data
+        assert [g["gate"] for g in data["gates"]] == ["G0", "G4"]
+        assert data["gates"][1]["advisory"] is True
+
+    def test_mock_fallback_includes_gates(self, _isolate):
+        """GIVEN 无 manifest 且有 gate-summary WHEN swe-status THEN 也带 gates。"""
+        tmp_path = _isolate
+        _write(None, tmp_path, ".osh/sessions/def456/gate-summary.json", {
+            "schema": "gate-summary-v1",
+            "gates": [{"gate": "G1", "name": "需求", "status": "failed"}],
+        })
+
+        payload, status = _handle("GET", "swe-status", {}, {}, handler=None)
+
+        assert status == 200
+        data = payload["data"]
+        assert data["total_count"] == 6          # mock 分支既有字段不变
+        assert [g["gate"] for g in data["gates"]] == ["G1"]
+        assert "sys_status" in data
+
+    def test_no_gate_summary_yields_empty_gates(self, _isolate):
+        """GIVEN 无任何 gate-summary WHEN swe-status THEN gates 为 [] 而非缺键。"""
+        payload, status = _handle("GET", "swe-status", {}, {}, handler=None)
+
+        assert status == 200
+        assert payload["data"]["gates"] == []
+        assert "sys_status" in payload["data"]
+
 
 # ── gap-analysis ───────────────────────────────────────────────────────
 
