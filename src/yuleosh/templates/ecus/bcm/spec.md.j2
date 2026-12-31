@@ -173,3 +173,53 @@
 - THEN the system SHALL transition to SLEEP mode within 500 ms
 - WHEN a CAN message is received
 - THEN the system SHALL wake and return to RUN mode within 50 ms
+
+---
+
+## 8. Interface Contracts (接口契约)
+
+> 由工具**确定性**渲染成 `&lt;Module&gt;/&lt;Module&gt;.h`，模型只实现同名 `.c`，
+> 不得修改或另写头文件。原型只允许使用 `Std_Types.h` / `<stdint.h>` 里的类型，
+> 否则无法保证头文件可独立编译。
+
+### INTERFACE: BcmDoorLock
+```c
+// @req BCM-DOOR-001
+Std_ReturnType Bcm_DoorLock_Init(const void *config);
+Std_ReturnType Bcm_DoorLock_Request(uint8_t lock_mask, uint8_t unlock_mask);
+uint8_t Bcm_DoorLock_GetStatus(void);
+void Bcm_DoorLock_MainFunction(void);
+```
+
+### INTERFACE: BcmLightControl
+```c
+// @req BCM-LIGHT-001
+Std_ReturnType Bcm_Light_Init(const void *config);
+Std_ReturnType Bcm_Light_SetBeam(uint8_t beam_mode);
+uint16_t Bcm_Light_GetDuty(void);
+void Bcm_Light_MainFunction(void);
+```
+
+### INTERFACE: BcmPowerMode
+```c
+// @req BCM-PWR-001
+Std_ReturnType Bcm_Power_Init(const void *config);
+Std_ReturnType Bcm_Power_RequestMode(uint8_t mode);
+uint8_t Bcm_Power_GetMode(void);
+void Bcm_Power_MainFunction(void);
+```
+
+---
+
+## 9. State Ownership (状态所有权)
+
+> 同一状态只允许所有者模块持有并修改；跨模块各存一份会导致集成时状态不一致，
+> 工具会据此审计（出现第二个持有者即判失败）。
+
+| 状态 | 类型 | 所有者 | 初值 | 需求 |
+| --- | --- | --- | --- | --- |
+| door_lock_state | uint8 | BcmDoorLock | 0 | BCM-DOOR-001 |
+| door_target_mask | uint8 | BcmDoorLock | 0 | BCM-DOOR-001 |
+| headlight_duty | uint16 | BcmLightControl | 0 | BCM-LIGHT-001 |
+| beam_mode | uint8 | BcmLightControl | 0 | BCM-LIGHT-001 |
+| power_mode | uint8 | BcmPowerMode | 0 | BCM-PWR-001 |

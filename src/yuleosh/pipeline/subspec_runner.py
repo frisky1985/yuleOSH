@@ -8,6 +8,10 @@
 * 每份切片还要通过**需求覆盖校验**：切片 spec 里的需求 ID 必须在生成
   代码的 `@req` 注解中出现，缺一条即判失败（否则"规划了 2 个模块、
   少实现一个"这种空洞会被语法全绿掩盖）；
+* **接口契约由工具确定性生成并冻结**（2026-12-31）：spec 里
+  `### INTERFACE:` 声明的原型先渲染成 `<Module>/<Module>.h` 落盘，模型只
+  实现同名 `.c`；生成后校验头文件未被改写、模块目录下有实现、状态只被
+  所有者模块持有 —— 签名漂移与布局漂移在此当场暴露；
 * 某份失败即中止后续（依赖已失效），失败原因如实记录，不假装完成。
 """
 
@@ -24,6 +28,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from yuleosh.pipeline.safe_run import safe_subprocess_run
+from yuleosh.pipeline.spec_contract import (
+    Interface,
+    OwnedState,
+    audit_headers,
+    audit_layout,
+    audit_ownership,
+    select_contracts,
+    write_headers,
+)
 
 log = logging.getLogger("pipeline.subspec_runner")
 
@@ -34,6 +47,8 @@ SYSTEM_PROMPT = (
     "可追溯性是硬要求：每个实现需求的函数上方必须单独一行写 "
     "`// @req <需求ID>`（ID 取自子 spec 的需求标题，多条用逗号分隔）；"
     "缺少注解会被判为需求未覆盖，整个切片作废。"
+    "你在本切片头文件里声明的每个函数，都必须在同名 .c 里给出定义"
+    "（链接级校验会逐符号核对：声明了却没有实现即判失败）。"
     "输出使用 `### FILE: <相对路径>` + 代码块格式。"
 )
 
@@ -171,14 +186,37 @@ _DECL_NAME_RE = re.compile(
 
 
 def _declared_functions(code_root: Path) -> set[str]:
-    """生成的头文件里声明的函数名（排除 static inline，它定义在头内）。"""
+    """生成的头文件里声明的函数名（排除 static inline，它定义在头内）。
+
+    按"语句"而不是"行"解析（2026-12-31）：真实模型会把原型拆成多行——
+
+        Std_ReturnType ScmCan_ParseCommand(Can_IdType frameId,
+                                           uint8 dlc);
+
+    逐行正则匹配不到这种原型，于是"声明了却没实现"的缺口会被漏报
+    （实测 01-can 切片声明 3 个、漏报 1 个）。
+    """
     names: set[str] = set()
     for header in code_root.rglob("*.h"):
         body = header.read_text(encoding="utf-8", errors="ignore")
-        for line in body.splitlines():
-            if "static inline" in line or line.lstrip().startswith("#"):
+        body = re.sub(r"/\*.*?\*/", " ", body, flags=re.DOTALL)
+        body = re.sub(r"//[^\n]*", " ", body)
+        # static inline 的函数体里没有 ';'，若不清掉，会把紧随其后的真实
+        # 原型并进同一条语句，导致整条被跳过（漏报）。
+        body = re.sub(r"static\s+inline[^;{]*\{[^{}]*\}", " ", body)
+        body = "\n".join(
+            ln for ln in body.splitlines() if not ln.lstrip().startswith("#")
+        )
+        for statement in body.split(";"):
+            flat = re.sub(r"\s+", " ", statement).strip()
+            if "(" not in flat or "static inline" in flat:
                 continue
-            match = _DECL_NAME_RE.match(line)
+            if flat.startswith(("typedef", "struct", "union", "enum")):
+                continue
+            match = re.match(
+                r"(?:extern\s+)?[A-Za-z_][\w\s\*]*?\b(?P<name>[A-Za-z_]\w*)\s*\(",
+                flat,
+            )
             if match:
                 names.add(match.group("name"))
     return names
@@ -223,6 +261,29 @@ def _bsw_api_digest(project_dir: Path, *, max_headers: int = 40) -> str:
         types += re.findall(r"typedef\s+[^;{}]+?\b(\w+)\s*;", body)
         funcs = re.findall(r"\b([A-Z][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*;", body)
         parts: list[str] = []
+        # 结构体字段名必须给出（2026-12-31）：只给类型名时，模型会按自己的
+        # 习惯猜字段（实测 Can_PduType 写成 `id` / `swPduHandle`，而模板是
+        # AUTOSAR 的 `Id/Length/Data`），每次猜错都要烧掉一轮 repair。
+        for match in re.finditer(
+            r"typedef\s+struct\s*\{(?P<body>[^}]*)\}\s*(?P<name>\w+)\s*;",
+            body, re.DOTALL,
+        ):
+            fields = re.findall(
+                r"\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*;", match.group("body")
+            )
+            if fields:
+                parts.append(
+                    f"结构 {match.group('name')}{{{', '.join(fields[:8])}}}"
+                )
+        for match in re.finditer(
+            r"typedef\s+enum\s*\{(?P<body>[^}]*)\}\s*(?P<name>\w+)\s*;",
+            body, re.DOTALL,
+        ):
+            values = re.findall(r"\b([A-Z][A-Z0-9_]{2,})\b", match.group("body"))
+            if values:
+                parts.append(
+                    f"枚举 {match.group('name')}{{{', '.join(values[:8])}}}"
+                )
         if types:
             parts.append("类型 " + ", ".join(sorted(set(types))[:8]))
         if funcs:
@@ -267,6 +328,60 @@ def uncovered_requirements(spec_text: str, code_root: Path) -> list[str]:
     return [rid for rid in wanted if rid not in annotated]
 
 
+def _slice_contracts(index: dict) -> dict[str, tuple[list[Interface], list[OwnedState]]]:
+    """``slice_id → (接口, 状态所有权)``，完全按需求 ID 归属（确定性）。"""
+    interfaces = [Interface.from_dict(d) for d in index.get("interfaces") or []]
+    states = [OwnedState.from_dict(d) for d in index.get("ownership") or []]
+    contracts: dict[str, tuple[list[Interface], list[OwnedState]]] = {}
+    for entry in index.get("slices") or []:
+        slice_id = str(entry.get("slice_id", ""))
+        contracts[slice_id] = select_contracts(
+            interfaces, states, entry.get("requirement_ids") or []
+        )
+    return contracts
+
+
+def _has_std_types(project: Path) -> bool:
+    return (project / "src" / "bsw" / "Std_Types.h").exists()
+
+
+def _freeze_contract_headers(
+    interfaces: list[Interface],
+    frozen: dict[str, str],
+    code_root: Path,
+) -> list[str]:
+    """生成后校验并**恢复**冻结头，返回错误。
+
+    模型若无视"禁止输出 .h"重写头文件：
+    * 原型与契约不一致 → 判失败（这就是签名漂移）；
+    * 仅注释/格式不同 → 恢复工具版本并告警，不算失败。
+    无论哪种，磁盘上最终都必须是契约版本，后续编译才有意义。
+    """
+    errors: list[str] = []
+    by_path = {i.header_path(): i for i in interfaces}
+    for rel, expected in frozen.items():
+        path = Path(code_root) / rel
+        if not path.exists():
+            errors.append(f"接口契约头文件被删除: {rel}（已恢复）")
+        else:
+            current = path.read_text(encoding="utf-8", errors="ignore")
+            if current != expected:
+                drift, _ = audit_headers(
+                    [by_path[rel]] if rel in by_path else [], code_root
+                )
+                if drift:
+                    errors.extend(drift)
+                else:
+                    log.warning(
+                        "头文件被模型重写但原型一致，已恢复工具版本: %s", rel
+                    )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(expected, encoding="utf-8")
+    errors.extend(audit_headers(interfaces, code_root)[0])
+    errors.extend(audit_layout(interfaces, code_root))
+    return errors
+
+
 def run_subspecs(
     project_dir: str | Path,
     *,
@@ -288,6 +403,7 @@ def run_subspecs(
         )
     index = json.loads(index_path.read_text(encoding="utf-8"))
     order = index.get("order") or [s["slice_id"] for s in index.get("slices", [])]
+    contracts = _slice_contracts(index)
 
     code_root = Path(output_dir) if output_dir else (
         project / "artifacts" / "generated-code" / "subspecs"
@@ -340,8 +456,26 @@ def run_subspecs(
             continue
 
         subspec_text = subspec_path.read_text(encoding="utf-8")
+        slice_ifaces, slice_states = contracts.get(slice_id, ([], []))
+        # 确定性头文件必须先落盘并冻结：签名与目录由 spec 契约决定，
+        # 模型只实现 .c（2026-12-31，治"签名漂移 + 布局漂移"）。
+        frozen: dict[str, str] = {}
+        if slice_ifaces:
+            frozen = write_headers(
+                slice_ifaces, code_root,
+                include_std_types=_has_std_types(project),
+            )
+        contract_note = ""
+        if frozen:
+            contract_note = (
+                "## 冻结头文件（已由工具生成，位于磁盘）\n"
+                + "\n".join(f"- {rel}" for rel in frozen)
+                + "\n禁止输出或修改这些 .h；只实现与之匹配的 .c，"
+                "实现文件放在同名模块目录下。\n\n"
+            )
         user_prompt = (
             f"{subspec_text}\n\n"
+            f"{contract_note}"
             "## 可用的 BSW 符号（只能 include / 使用这些，或本切片自己生成的头）\n"
             f"{_bsw_api_digest(project)}\n\n"
             "禁止使用清单外的类型、函数或头文件（例如 CanIf.h、EcuM_UserType）；"
@@ -376,6 +510,12 @@ def run_subspecs(
             )
             files = cumulative or generated
             errors: list[str] = []
+            if frozen:
+                errors.extend(
+                    _freeze_contract_headers(slice_ifaces, frozen, code_root)
+                )
+            if slice_states:
+                errors.extend(audit_ownership(slice_states, code_root))
             if syntax_check:
                 errors = _verify_generated(code_root, project)
             if audit_requirements:

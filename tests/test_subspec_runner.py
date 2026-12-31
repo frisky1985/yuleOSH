@@ -272,3 +272,52 @@ def test_link_check_passes_when_interface_is_implemented(tmp_path):
     )
 
     assert subspec_runner._verify_generated(code) == []
+
+
+def test_declared_functions_handles_multiline_prototypes(tmp_path):
+    """多行原型也必须算"已声明"，否则漏报"声明了没实现"。"""
+    (tmp_path / "X.h").write_text(
+        "#ifndef X_H\n#define X_H\n"
+        "Std_ReturnType X_Parse(uint8_t frame,\n"
+        "                       uint8_t dlc);\n"
+        "void X_MainFunction(void);\n"
+        "#endif\n",
+        encoding="utf-8",
+    )
+
+    assert subspec_runner._declared_functions(tmp_path) == {
+        "X_Parse", "X_MainFunction",
+    }
+
+
+def test_declared_functions_ignores_typedefs_and_comments(tmp_path):
+    (tmp_path / "X.h").write_text(
+        "/* void X_Ghost(void); */\n"
+        "typedef void (*X_CallbackType)(uint8_t);\n"
+        "static inline void X_Inline(void) { }\n"
+        "void X_Real(void);\n",
+        encoding="utf-8",
+    )
+
+    assert subspec_runner._declared_functions(tmp_path) == {"X_Real"}
+
+
+def test_bsw_api_digest_includes_struct_fields(tmp_path):
+    """只给类型名不够：模型会猜字段名（Can_PduType 的 id vs Id）。"""
+    bsw = tmp_path / "src" / "bsw"
+    bsw.mkdir(parents=True)
+    (bsw / "Can.h").write_text(
+        "typedef uint8 Can_ControllerType;\n"
+        "typedef struct\n{\n    uint32 Id;\n    uint8  Length;\n    uint8  Data[8];\n"
+        "} Can_PduType;\n"
+        "typedef enum\n{\n    CAN_CS_UNINIT = 0,\n    CAN_CS_STARTED = 1\n"
+        "} Can_ControllerStateType;\n"
+        "Std_ReturnType Can_Write(Can_ControllerType Controller, const Can_PduType *PduInfo);\n",
+        encoding="utf-8",
+    )
+
+    digest = subspec_runner._bsw_api_digest(tmp_path)
+
+    assert "Can_PduType{Id, Length, Data}" in digest
+    assert "Can_ControllerStateType{CAN_CS_UNINIT, CAN_CS_STARTED}" in digest
+    assert "Can_Write" in digest

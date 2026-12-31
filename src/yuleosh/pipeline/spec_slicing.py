@@ -62,6 +62,9 @@ class SubSpec:
     scenarios: list[str] = field(default_factory=list)
     depends_on: list[str] = field(default_factory=list)
     needs_interfaces: list[str] = field(default_factory=list)
+    # 契约归属（2026-12-31）：本切片负责冻结哪些模块头、持有哪些状态
+    interfaces: list[str] = field(default_factory=list)
+    owned_states: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -72,6 +75,8 @@ class SubSpec:
             "scenarios": self.scenarios,
             "depends_on": self.depends_on,
             "needs_interfaces": self.needs_interfaces,
+            "interfaces": self.interfaces,
+            "owned_states": self.owned_states,
         }
 
 
@@ -274,6 +279,9 @@ def render_subspec(
     requirements: dict[str, str],
     scenarios: dict[str, str],
     all_ids: Sequence[str],
+    interfaces: Sequence = (),
+    states: Sequence = (),
+    include_std_types: bool = True,
 ) -> str:
     """Render one sub-spec as a self-contained task sheet."""
     dep_line = ", ".join(spec.depends_on) or "（无）"
@@ -331,6 +339,15 @@ def render_subspec(
     if len(others) > 60:
         lines.append(f"- ……其余 {len(others) - 60} 条见 subspecs/index.json")
         lines.append("")
+
+    # 冻结契约段（2026-12-31）：头文件由工具按 spec 的 INTERFACE 段落生成，
+    # 模型只实现 .c —— 签名与目录布局不再由模型即兴决定。
+    if interfaces or states:
+        from yuleosh.pipeline.spec_contract import render_contract_section
+
+        lines.append(render_contract_section(
+            interfaces, states, include_std_types=include_std_types
+        ))
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -373,16 +390,37 @@ def write_subspecs(
     spec_path: str,
     *,
     out_dir: str = "subspecs",
+    include_std_types: bool | None = None,
 ) -> dict:
     """Write ``<out_dir>/NN-xxx/spec.md`` plus an auditable ``index.json``."""
+    if include_std_types is None:
+        # 与 runner 落盘时的判断保持一致：工程里有 BSW 的 Std_Types.h 才 include，
+        # 否则子 spec 里贴的头文件与磁盘版本会不一致。
+        include_std_types = (
+            Path(project_dir) / "src" / "bsw" / "Std_Types.h"
+        ).exists()
+    from yuleosh.pipeline.spec_contract import (
+        parse_interfaces,
+        parse_ownership,
+        select_contracts,
+    )
+
     root = Path(project_dir) / out_dir
     slices, req_blocks, scen_blocks = slice_spec(spec_path)
     all_ids = [rid for spec in slices for rid in spec.requirement_ids]
+    raw_spec = Path(spec_path).read_text(encoding="utf-8")
+    interfaces = parse_interfaces(raw_spec)
+    owned_states = parse_ownership(raw_spec)
 
     root.mkdir(parents=True, exist_ok=True)
     for spec in slices:
         target = root / spec.slice_id
         target.mkdir(parents=True, exist_ok=True)
+        sliced_ifaces, sliced_states = select_contracts(
+            interfaces, owned_states, spec.requirement_ids
+        )
+        spec.interfaces = [i.module for i in sliced_ifaces]
+        spec.owned_states = [s.state for s in sliced_states]
         (target / "spec.md").write_text(
             render_subspec(
                 spec,
@@ -390,6 +428,9 @@ def write_subspecs(
                 requirements=req_blocks,
                 scenarios=scen_blocks,
                 all_ids=all_ids,
+                interfaces=sliced_ifaces,
+                states=sliced_states,
+                include_std_types=include_std_types,
             ),
             encoding="utf-8",
         )
@@ -405,6 +446,9 @@ def write_subspecs(
         "slices": [spec.to_dict() for spec in slices],
         "unattributed_scenarios": unattributed,
         "order": [spec.slice_id for spec in slices],
+        # 接口契约与状态所有权：供 subspec_runner 确定性落头文件、做审计
+        "interfaces": [i.to_dict() for i in interfaces],
+        "ownership": [s.to_dict() for s in owned_states],
     }
     (root / "index.json").write_text(
         json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8"
