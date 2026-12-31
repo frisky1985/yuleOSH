@@ -335,3 +335,29 @@ def test_runner_fails_when_contract_module_has_no_impl(tmp_path):
 def test_contract_apis_exported():
     for name in ("render_header", "parse_interfaces", "parse_ownership"):
         assert callable(getattr(spec_contract, name))
+
+
+def test_audit_slice_scope_flags_foreign_module():
+    """平台切片里顺手实现 CAN 模块必须判越界（实测会把后续切片全带崩）。"""
+    from yuleosh.pipeline.subspec_runner import audit_slice_scope
+
+    errors = audit_slice_scope(
+        ["ScmCan/ScmCan.c", "ScmPlatform/ScmPlatform.c"],
+        current_modules={"ScmPlatform"},
+        owner_by_module={"ScmPlatform": "00-plat", "ScmCan": "01-can"},
+        slice_id="00-plat",
+    )
+
+    assert len(errors) == 1
+    assert "ScmCan/ScmCan.c" in errors[0] and "01-can" in errors[0]
+
+
+def test_audit_slice_scope_allows_own_and_unowned_modules():
+    from yuleosh.pipeline.subspec_runner import audit_slice_scope
+
+    assert audit_slice_scope(
+        ["ScmPlatform/x.c", "Misc/Utils.c"],
+        current_modules={"ScmPlatform"},
+        owner_by_module={"ScmPlatform": "00-plat", "ScmCan": "01-can"},
+        slice_id="00-plat",
+    ) == []

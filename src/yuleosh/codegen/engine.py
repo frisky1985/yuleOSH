@@ -31,7 +31,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 from yuleosh.codegen import compilers
 from yuleosh.pipeline.session import PipelineSession, PipelineStepError
@@ -314,8 +314,20 @@ class CodegenEngine:
         platform: Optional[str] = None,
         event_handler: Optional[Callable[[str, dict], None]] = None,
         file_by_file: bool = False,
+        frozen_paths: Optional[Iterable[str]] = None,
+        scope_dirs: Optional[Iterable[str]] = None,
     ):
         self.output_dir = Path(output_dir) if output_dir else None
+        # 冻结文件 (2026-12-31): 由 spec 契约确定性生成的头文件，模型不得生成/
+        # 改写。实测模型会把自己的头重写成 `#include "自己"`（无限自包含），
+        # 只在生成结束后恢复不够 —— 生成期间就必须把它排除在清单之外。
+        self.frozen_paths = {
+            CodegenEngine._norm_path(str(p)) for p in (frozen_paths or ())
+        }
+        # 本切片的实现范围（顶层目录名）。模型会无视 prompt 里的"不实现范围"
+        # 顺手把别的模块实现一遍（实测平台切片写了 CAN 模块，因缺头文件直接
+        # 把整个切片带崩）——范围外的写入在这里硬丢弃。
+        self.scope_dirs = {str(d).strip("/") for d in (scope_dirs or ())}
         self.max_retries = max(0, int(max_retries))
         self.llm_client = llm_client
         self.verifier = verifier or compilers.compile_verify
@@ -540,6 +552,26 @@ class CodegenEngine:
                         "Stop touching unrelated files."
                     )
                     break
+
+            if self.frozen_paths or self.scope_dirs:
+                kept = [
+                    f for f in files
+                    if self._norm_path(f.path) not in self.frozen_paths
+                    and self._in_scope(f.path)
+                ]
+                dropped = [f.path for f in files if f not in kept]
+                if dropped:
+                    log.warning(
+                        "Codegen: 丢弃冻结/越界写入 %s", sorted(set(dropped))
+                    )
+                    files = kept
+                    if not files:
+                        result.status = "failed"
+                        result.last_errors = (
+                            "LLM 只输出了冻结契约头或其它切片的文件，"
+                            "未产生本切片的实现文件"
+                        )
+                        break
 
             written = self.write_files(files, out_dir)
             result.files = [str(p) for p in written]
@@ -1173,6 +1205,20 @@ class CodegenEngine:
         if not plan:
             return []
         plan = self._ensure_headers_first(plan)
+        if self.frozen_paths or self.scope_dirs:
+            # 冻结头不参与生成（也不能被"补同名 .h"补出来），否则模型会把它
+            # 重写成自包含/错误原型，再被冻结恢复覆盖 → 每轮都在打架。
+            before = len(plan)
+            plan = [
+                (p, d) for p, d in plan
+                if self._norm_path(p) not in self.frozen_paths
+                and self._in_scope(p)
+            ]
+            if len(plan) != before:
+                log.info(
+                    "Codegen file-by-file: 跳过 %d 个冻结/越界文件（契约已生成"
+                    "或不属于本切片）", before - len(plan),
+                )
         # 2026-12-30: 不再按文件数静默截断清单。旧逻辑 `plan[:max_files]`
         # 配合"头文件全部前置"的排序会把成对文件剪散（只留下实现的一半），
         # 语法检查仍然全绿 → 切片可能被误记成 verified。
@@ -1204,6 +1250,27 @@ class CodegenEngine:
             results.append(one)
             self._emit("file_generated", path=one.path, index=len(results))
         return results
+
+    def _in_scope(self, path: str) -> bool:
+        """路径是否落在本切片允许的模块目录内（未设置范围时一律允许）。
+
+        不能用 ``_norm_path``：它把不含 src/tests/include 的路径压成 basename
+        （``ScmPlatform/ScmPlatform.c`` → ``ScmPlatform.c``），模块名就丢了，
+        本切片自己的文件会被误判成越界。
+        """
+        if not self.scope_dirs:
+            return True
+        p = Path(str(path).replace("\\", "/"))
+        if p.is_absolute():
+            try:
+                base = (self.output_dir or Path.cwd()).resolve()
+                p = p.resolve().relative_to(base)
+            except (ValueError, OSError):
+                return True
+        parts = p.parts
+        if len(parts) < 2:  # 单层文件名判不出归属，放行
+            return True
+        return parts[0] in self.scope_dirs
 
     def _call_llm(
         self,

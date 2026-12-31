@@ -260,6 +260,21 @@ def _bsw_api_digest(project_dir: Path, *, max_headers: int = 40) -> str:
         types = re.findall(r"\}\s*(\w+)\s*;", body)
         types += re.findall(r"typedef\s+[^;{}]+?\b(\w+)\s*;", body)
         funcs = re.findall(r"\b([A-Z][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*;", body)
+        # 函数签名（2026-12-31）：只给函数名时模型会猜参数个数/类型
+        # （实测 Port_Init() 少传参数直接编译失败，白烧一轮 repair）。
+        signatures: list[str] = []
+        plain = re.sub(r"/\*.*?\*/", " ", body, flags=re.DOTALL)
+        plain = re.sub(r"//[^\n]*", " ", plain)
+        for statement in plain.split(";"):
+            flat = " ".join(statement.split())
+            if not flat or flat.startswith("#") or "typedef" in flat:
+                continue
+            match = re.match(
+                r"^(?:extern\s+)?[A-Za-z_][\w\s\*]*?\b([A-Z][A-Za-z0-9_]*)\s*\(",
+                flat,
+            )
+            if match:
+                signatures.append(flat[:110])
         parts: list[str] = []
         # 结构体字段名必须给出（2026-12-31）：只给类型名时，模型会按自己的
         # 习惯猜字段（实测 Can_PduType 写成 `id` / `swPduHandle`，而模板是
@@ -269,12 +284,15 @@ def _bsw_api_digest(project_dir: Path, *, max_headers: int = 40) -> str:
             body, re.DOTALL,
         ):
             fields = re.findall(
-                r"\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*;", match.group("body")
+                r"\b([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*;", match.group("body")
             )
             if fields:
-                parts.append(
-                    f"结构 {match.group('name')}{{{', '.join(fields[:8])}}}"
+                # 数组维度必须保留：`uint8 Data[8]` 若只写 `Data`，模型会当成
+                # 指针直接赋值（实测 `status_pdu.Data = ptr` 编译失败）。
+                rendered = ", ".join(
+                    f"{name}{dim or ''}" for name, dim in fields[:8]
                 )
+                parts.append(f"结构 {match.group('name')}{{{rendered}}}")
         for match in re.finditer(
             r"typedef\s+enum\s*\{(?P<body>[^}]*)\}\s*(?P<name>\w+)\s*;",
             body, re.DOTALL,
@@ -286,7 +304,9 @@ def _bsw_api_digest(project_dir: Path, *, max_headers: int = 40) -> str:
                 )
         if types:
             parts.append("类型 " + ", ".join(sorted(set(types))[:8]))
-        if funcs:
+        if signatures:
+            parts.append("函数 " + " | ".join(signatures[:10]))
+        elif funcs:
             parts.append("函数 " + ", ".join(sorted(set(funcs))[:14]))
         if parts:
             lines.append(f"- {header.name}: " + "; ".join(parts))
@@ -343,6 +363,36 @@ def _slice_contracts(index: dict) -> dict[str, tuple[list[Interface], list[Owned
 
 def _has_std_types(project: Path) -> bool:
     return (project / "src" / "bsw" / "Std_Types.h").exists()
+
+
+def _module_of(rel: str) -> str:
+    parts = rel.split("/")
+    return parts[0] if len(parts) > 1 else ""
+
+
+def audit_slice_scope(
+    new_files: list[str],
+    *,
+    current_modules: set[str],
+    owner_by_module: dict[str, str],
+    slice_id: str,
+) -> list[str]:
+    """本切片**新生成**的文件不得落在别的切片的契约模块里。
+
+    实测模型会在平台切片里顺手把 CAN 模块也实现一遍（"不实现范围"里写着
+    也照做），结果 00 切片因 CAN 代码编译失败 → 后面所有切片被中止。这里
+    只检查本轮新增文件，历史切片留下的文件不算越界。
+    """
+    errors: list[str] = []
+    for rel in new_files:
+        module = _module_of(rel)
+        owner = owner_by_module.get(module)
+        if owner and owner != slice_id and module not in current_modules:
+            errors.append(
+                f"切片越界: {rel} 属于切片 {owner} 的契约模块 {module}，"
+                f"不属于本切片（{slice_id}）—— 越界实现会把别的切片提前做坏"
+            )
+    return errors
 
 
 def _freeze_contract_headers(
@@ -404,6 +454,12 @@ def run_subspecs(
     index = json.loads(index_path.read_text(encoding="utf-8"))
     order = index.get("order") or [s["slice_id"] for s in index.get("slices", [])]
     contracts = _slice_contracts(index)
+    # 模块 → 所属切片（用于"越界实现"审计）
+    owner_by_module = {
+        iface.module: slice_id
+        for slice_id, (ifaces, _) in contracts.items()
+        for iface in ifaces
+    }
 
     code_root = Path(output_dir) if output_dir else (
         project / "artifacts" / "generated-code" / "subspecs"
@@ -457,6 +513,9 @@ def run_subspecs(
 
         subspec_text = subspec_path.read_text(encoding="utf-8")
         slice_ifaces, slice_states = contracts.get(slice_id, ([], []))
+        before_files = {
+            p.relative_to(code_root).as_posix() for p in code_root.rglob("*.c")
+        }
         # 确定性头文件必须先落盘并冻结：签名与目录由 spec 契约决定，
         # 模型只实现 .c（2026-12-31，治"签名漂移 + 布局漂移"）。
         frozen: dict[str, str] = {}
@@ -471,7 +530,10 @@ def run_subspecs(
                 "## 冻结头文件（已由工具生成，位于磁盘）\n"
                 + "\n".join(f"- {rel}" for rel in frozen)
                 + "\n禁止输出或修改这些 .h；只实现与之匹配的 .c，"
-                "实现文件放在同名模块目录下。\n\n"
+                "实现文件放在同名模块目录下。\n"
+                "本切片只允许在以下模块目录下新建实现："
+                + ", ".join(i.module for i in slice_ifaces)
+                + "；其它模块属于别的切片，写了即判越界失败。\n\n"
             )
         user_prompt = (
             f"{subspec_text}\n\n"
@@ -495,7 +557,11 @@ def run_subspecs(
             engine = (
                 engine_factory(code_root)
                 if engine_factory is not None
-                else _default_engine(code_root)
+                else _default_engine(
+                    code_root,
+                    frozen=tuple(frozen),
+                    scope=tuple(i.module for i in slice_ifaces),
+                )
             )
             result = engine.generate(sub_session, SYSTEM_PROMPT, user_prompt)
             # engine 在不同分支会把 files 记为 GeneratedFile 或纯路径字符串
@@ -516,6 +582,17 @@ def run_subspecs(
                 )
             if slice_states:
                 errors.extend(audit_ownership(slice_states, code_root))
+            new_files = sorted(
+                p.relative_to(code_root).as_posix()
+                for p in code_root.rglob("*.c")
+            )
+            new_files = [f for f in new_files if f not in before_files]
+            errors.extend(audit_slice_scope(
+                new_files,
+                current_modules={i.module for i in slice_ifaces},
+                owner_by_module=owner_by_module,
+                slice_id=slice_id,
+            ))
             if syntax_check:
                 errors = _verify_generated(code_root, project)
             if audit_requirements:
@@ -567,7 +644,9 @@ def run_subspecs(
     return summary
 
 
-def _default_engine(code_root: Path):
+def _default_engine(
+    code_root: Path, *, frozen: tuple[str, ...] = (), scope: tuple[str, ...] = ()
+):
     """Build the real codegen engine (file-by-file, 与主流水线一致)."""
     from yuleosh.codegen.engine import CodegenEngine
     from yuleosh.llm.budget import resolve_max_tokens
@@ -584,4 +663,8 @@ def _default_engine(code_root: Path):
         # 推理模型的 reasoning 会吃掉 completion 预算：沿用主流水线的
         # codegen 预算（默认 40000），否则 content 为空 → no-files。
         max_tokens=resolve_max_tokens("codegen", 40000),
+        # 契约头已由工具生成：模型既不该规划它，也不该改写它。
+        frozen_paths=frozen,
+        # 只允许写本切片契约模块下的文件（越界实现会把别的切片带崩）。
+        scope_dirs=scope,
     )

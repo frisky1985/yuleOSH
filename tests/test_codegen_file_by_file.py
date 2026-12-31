@@ -465,3 +465,76 @@ def test_truncate_context_leaves_short_prompt_untouched(tmp_path, monkeypatch):
 
     assert engine._truncate_context(context, focus="src/a.c") == context
 
+
+
+def test_frozen_paths_are_never_generated_or_overwritten(tmp_path):
+    """契约头由工具生成：清单里出现也必须跳过，模型输出也必须丢弃。"""
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp("### FILE: src/a.h — 契约头\n### FILE: src/a.c — 实现\n")
+        if "目标文件：src/a.c" in user_prompt:
+            # 模型顺手改写冻结头 + 给出实现
+            return _resp(
+                "### FILE: src/a.h\n```c\n#ifndef A_H\n#define A_H\n"
+                "#include \"a.h\"\n#endif\n```\n"
+                "### FILE: src/a.c\n```c\n// @req SCM-X-001\nint a(void) { return 0; }\n```\n"
+            )
+        return _resp("")
+
+    contract = tmp_path / "out" / "src" / "a.h"
+    contract.parent.mkdir(parents=True)
+    contract.write_text("#ifndef A_H\n#define A_H\nint a(void);\n#endif\n", encoding="utf-8")
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+        frozen_paths=["src/a.h"],
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert not any("目标文件：src/a.h" in p for p in calls), "冻结文件不应进入生成清单"
+    assert contract.read_text("utf-8") == (
+        "#ifndef A_H\n#define A_H\nint a(void);\n#endif\n"
+    ), "冻结头不得被模型改写"
+    assert (tmp_path / "out" / "src" / "a.c").exists()
+    assert result.status == "verified"
+
+
+def test_scope_dirs_drop_out_of_slice_writes(tmp_path):
+    """越界实现（平台切片顺手写 CAN 模块）必须被硬丢弃，不能写盘。"""
+    def client(system_prompt, user_prompt, **kwargs):
+        if "只输出文件清单" in user_prompt:
+            return _resp("### FILE: ScmCan/ScmCan.c — 越界\n")
+        if "目标文件：ScmCan/ScmCan.c" in user_prompt:
+            return _resp("### FILE: a.c\n```c\nint a(void) { return 0; }\n```\n")
+        return _resp("### FILE: ScmCan/ScmCan.c\n```c\nint a(void) { return 0; }\n```\n")
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+        scope_dirs=["ScmPlatform"],
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert not (tmp_path / "out" / "ScmCan" / "ScmCan.c").exists()
+    assert result.status != "verified"
+
+
+def test_in_scope_handles_absolute_paths(tmp_path):
+    """单轮回退会给绝对路径：必须相对 output_dir 判断，否则本切片文件被误丢。"""
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out", file_by_file=True, scope_dirs=["ScmPlatform"],
+    )
+    inside = str((tmp_path / "out" / "ScmPlatform" / "A.c").resolve())
+    outside = str((tmp_path / "out" / "ScmCan" / "B.c").resolve())
+
+    assert engine._in_scope(inside)
+    assert not engine._in_scope("ScmCan/B.c")
+    assert engine._in_scope(inside), "切片内绝对路径不得被误判越界"

@@ -318,6 +318,6 @@ def test_bsw_api_digest_includes_struct_fields(tmp_path):
 
     digest = subspec_runner._bsw_api_digest(tmp_path)
 
-    assert "Can_PduType{Id, Length, Data}" in digest
+    assert "Can_PduType{Id, Length, Data[8]}" in digest, "数组维度必须保留"
     assert "Can_ControllerStateType{CAN_CS_UNINIT, CAN_CS_STARTED}" in digest
     assert "Can_Write" in digest
