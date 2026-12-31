@@ -1,0 +1,493 @@
+diff --git a/frontend/src/__tests__/gate-pass-rate-card.test.tsx b/frontend/src/__tests__/gate-pass-rate-card.test.tsx
+new file mode 100644
+index 0000000..24ff060
+--- /dev/null
++++ b/frontend/src/__tests__/gate-pass-rate-card.test.tsx
+@@ -0,0 +1,222 @@
++/**
++ * 「门禁通过率」卡片单元测试。
++ *
++ * 覆盖点（对应验收要点 #15/#16）：
++ *  - computeGatePassRate 纯函数：空数组、全 advisory、status 大小写/空串、
++ *    分母为 0 时不产生 NaN、advisory 剔除、fail-closed 计数
++ *  - 组件：100%、非 passed 计未通过、advisory 排除、空态、加载态、错误态+重试
++ *  - 颜色阈值沿用 complianceScoreColor（≥80 绿 / ≥60 黄 / <60 红）
++ */
++import React from "react";
++import { render, screen, fireEvent } from "@testing-library/react";
++import {
++  GatePassRateCard,
++  computeGatePassRate,
++  type GateLike,
++} from "@/components/dashboard/gate-pass-rate-card";
++
++/** 构造 25 门 G0–G24 快照，G4 为 advisory（与真实 GATES 定义一致） */
++function buildGates(
++  overrides: Record<string, string> = {},
++  advisory: string[] = ["G4"],
++): GateLike[] {
++  return Array.from({ length: 25 }, (_, i) => {
++    const gate = `G${i}`;
++    return {
++      gate,
++      name: `门禁 ${gate}`,
++      status: overrides[gate] ?? "passed",
++      advisory: advisory.includes(gate),
++    };
++  });
++}
++
++describe("computeGatePassRate", () => {
++  it("空数组 / undefined / null 均视为无数据，且不产生 NaN", () => {
++    for (const input of [[], undefined, null]) {
++      const rate = computeGatePassRate(input as GateLike[] | null | undefined);
++      expect(rate.hasData).toBe(false);
++      expect(rate.total).toBe(0);
++      expect(rate.passed).toBe(0);
++      expect(rate.percent).toBeNull();
++      expect(Number.isNaN(rate.percent as unknown as number)).toBe(false);
++    }
++  });
++
++  it("全部为 advisory 时分母为 0，不返回 0% 或 100%", () => {
++    const rate = computeGatePassRate([
++      { gate: "G4", status: "passed", advisory: true },
++      { gate: "G5", status: "failed", advisory: true },
++    ]);
++    expect(rate.hasData).toBe(true);
++    expect(rate.total).toBe(0);
++    expect(rate.percent).toBeNull();
++    expect(rate.advisoryCount).toBe(2);
++    expect(rate.advisoryGates).toEqual(["G4", "G5"]);
++  });
++
++  it("status 大小写与空白归一，空串/缺失一律计为未通过", () => {
++    const rate = computeGatePassRate([
++      { gate: "G0", status: "PASSED" },
++      { gate: "G1", status: " Passed " },
++      { gate: "G2", status: "" },
++      { gate: "G3", status: "   " },
++      { gate: "G4", status: undefined },
++    ]);
++    expect(rate.total).toBe(5);
++    expect(rate.passed).toBe(2);
++    expect(rate.percent).toBe(40);
++  });
++
++  it("skipped / stale / not-run / retry / warning / failed 均计为未通过（fail-closed）", () => {
++    const rate = computeGatePassRate([
++      { gate: "G0", status: "passed" },
++      { gate: "G1", status: "skipped" },
++      { gate: "G2", status: "stale" },
++      { gate: "G3", status: "not-run" },
++      { gate: "G4", status: "retry" },
++      { gate: "G5", status: "warning" },
++      { gate: "G6", status: "failed" },
++    ]);
++    expect(rate.total).toBe(7);
++    expect(rate.passed).toBe(1);
++    expect(rate.notRun).toBe(1);
++    expect(rate.stale).toBe(1);
++    expect(rate.percent).toBe(14.3);
++  });
++
++  it("advisory 门不进入分子与分母，分母动态计算", () => {
++    const allPassed = computeGatePassRate(buildGates());
++    expect(allPassed.total).toBe(24);
++    expect(allPassed.passed).toBe(24);
++    expect(allPassed.percent).toBe(100);
++    expect(allPassed.advisoryGates).toEqual(["G4"]);
++
++    // G4（advisory）失败不影响通过率
++    const advisoryFailed = computeGatePassRate(buildGates({ G4: "failed" }));
++    expect(advisoryFailed.total).toBe(24);
++    expect(advisoryFailed.passed).toBe(24);
++    expect(advisoryFailed.percent).toBe(100);
++    expect(advisoryFailed.stale).toBe(0);
++  });
++
++  it("保留 1 位小数（22/24 → 91.7）", () => {
++    const rate = computeGatePassRate(
++      buildGates({ G9: "failed", G10: "not-run" }),
++    );
++    expect(rate.passed).toBe(22);
++    expect(rate.total).toBe(24);
++    expect(rate.percent).toBe(91.7);
++  });
++});
++
++describe("GatePassRateCard", () => {
++  it("全部门禁通过时渲染 100.0% 与口径文案", () => {
++    render(<GatePassRateCard gates={buildGates()} />);
++
++    expect(screen.getByTestId("gate-pass-rate-value")).toHaveTextContent("100.0%");
++    expect(screen.getByTestId("gate-pass-rate-scope")).toHaveTextContent(
++      "最近一次运行 · 硬门禁 24 门",
++    );
++    expect(screen.getByTestId("gate-pass-rate-detail")).toHaveTextContent("通过 24 / 24");
++    expect(screen.getByTestId("gate-pass-rate-advisory")).toHaveTextContent(
++      "不含咨询性门禁 G4",
++    );
++  });
++
++  it("failed / skipped / stale / not-run 均计为未通过", () => {
++    render(
++      <GatePassRateCard
++        gates={buildGates({ G1: "failed", G2: "skipped", G3: "stale", G5: "not-run" })}
++      />,
++    );
++
++    expect(screen.getByTestId("gate-pass-rate-value")).toHaveTextContent("83.3%");
++    expect(screen.getByTestId("gate-pass-rate-detail")).toHaveTextContent("通过 20 / 24");
++    expect(screen.getByTestId("gate-pass-rate-sub")).toHaveTextContent("未运行 1 · 证据过期 1");
++  });
++
++  it("advisory 门在明细中不隐形，但不参与计算", () => {
++    render(<GatePassRateCard gates={buildGates({ G4: "failed" })} />);
++
++    expect(screen.getByTestId("gate-pass-rate-value")).toHaveTextContent("100.0%");
++    expect(screen.getByTestId("gate-pass-rate-advisory")).toHaveTextContent("G4");
++    expect(screen.getByTestId("gate-pass-rate-scope")).toHaveTextContent("硬门禁 24 门");
++  });
++
++  it("颜色阈值沿用 complianceScoreColor（≥80 绿 / ≥60 黄 / <60 红）", () => {
++    const { rerender } = render(<GatePassRateCard gates={buildGates()} />);
++    expect(screen.getByTestId("gate-pass-rate-value")).toHaveStyle({ color: "#10b981" });
++
++    // 18/24 = 75.0% → 黄
++    rerender(
++      <GatePassRateCard
++        gates={buildGates({ G1: "failed", G2: "failed", G3: "failed", G5: "failed", G6: "failed", G7: "failed" })}
++      />,
++    );
++    expect(screen.getByTestId("gate-pass-rate-value")).toHaveTextContent("75.0%");
++    expect(screen.getByTestId("gate-pass-rate-value")).toHaveStyle({ color: "#faad14" });
++
++    // 12/24 = 50.0% → 红
++    rerender(
++      <GatePassRateCard
++        gates={buildGates({
++          G1: "failed",
++          G2: "failed",
++          G3: "failed",
++          G5: "failed",
++          G6: "failed",
++          G7: "failed",
++          G8: "failed",
++          G9: "failed",
++          G10: "failed",
++          G11: "failed",
++          G12: "failed",
++          G13: "failed",
++        })}
++      />,
++    );
++    expect(screen.getByTestId("gate-pass-rate-value")).toHaveTextContent("50.0%");
++    expect(screen.getByTestId("gate-pass-rate-value")).toHaveStyle({ color: "#ff4d4f" });
++  });
++
++  it("gates 缺失或为空数组时显示空态，不显示 0%/100%", () => {
++    const { rerender } = render(<GatePassRateCard gates={undefined} />);
++    expect(screen.getByTestId("gate-pass-rate-empty")).toHaveTextContent("—");
++    expect(screen.getByTestId("gate-pass-rate-empty")).toHaveTextContent(
++      "暂无门禁证据（未运行流水线或接口未返回门禁数据）",
++    );
++    expect(screen.queryByTestId("gate-pass-rate-value")).not.toBeInTheDocument();
++
++    rerender(<GatePassRateCard gates={[]} />);
++    expect(screen.getByTestId("gate-pass-rate-empty")).toHaveTextContent("—");
++    expect(screen.queryByTestId("gate-pass-rate-value")).not.toBeInTheDocument();
++  });
++
++  it("只有 advisory 门时也按空态处理（分母为 0）", () => {
++    render(
++      <GatePassRateCard gates={[{ gate: "G4", name: "claude-review", status: "passed", advisory: true }]} />,
++    );
++    expect(screen.getByTestId("gate-pass-rate-empty")).toBeInTheDocument();
++    expect(screen.queryByTestId("gate-pass-rate-value")).not.toBeInTheDocument();
++  });
++
++  it("加载中显示加载态，不先渲染 0%", () => {
++    render(<GatePassRateCard gates={undefined} loading />);
++    expect(screen.getByTestId("gate-pass-rate-loading")).toHaveTextContent("加载门禁数据");
++    expect(screen.queryByTestId("gate-pass-rate-value")).not.toBeInTheDocument();
++    expect(screen.queryByTestId("gate-pass-rate-empty")).not.toBeInTheDocument();
++  });
++
++  it("请求失败显示错误态并可重试", () => {
++    const onRetry = jest.fn();
++    render(<GatePassRateCard gates={undefined} error="HTTP 500" onRetry={onRetry} />);
++
++    expect(screen.getByTestId("gate-pass-rate-error")).toHaveTextContent("门禁数据加载失败");
++    expect(screen.getByTestId("gate-pass-rate-error")).toHaveTextContent("HTTP 500");
++    expect(screen.queryByTestId("gate-pass-rate-value")).not.toBeInTheDocument();
++
++    fireEvent.click(screen.getByTestId("gate-pass-rate-retry"));
++    expect(onRetry).toHaveBeenCalledTimes(1);
++  });
++});
+diff --git a/frontend/src/app/dashboard/page.tsx b/frontend/src/app/dashboard/page.tsx
+index b902b74..b8b1cd7 100644
+--- a/frontend/src/app/dashboard/page.tsx
++++ b/frontend/src/app/dashboard/page.tsx
+@@ -77,6 +77,7 @@ import {
+ import { MiniCoverageBar } from "@/components/dashboard/mini-coverage-bar";
+ import { SWECard } from "@/components/dashboard/swe-card";
+ import { SysLayerSection } from "@/components/dashboard/sys-layer";
++import { GatePassRateCard } from "@/components/dashboard/gate-pass-rate-card";
+ import { EvidenceModal } from "@/components/dashboard/evidence-modal";
+ import { TaskStageProgress } from "@/components/dashboard/task-stage-progress";
+ import { GapDetailModal } from "@/components/dashboard/gap-detail-modal";
+@@ -690,6 +691,8 @@ export default function DashboardPage() {
+   // SWE Status
+   const [sweData, setSweData] = useState<SWEStatusResponse | null>(null);
+   const [sweLoading, setSweLoading] = useState(true);
++  // 门禁通过率卡需要独立的错误态（swe-status 失败时不能显示 0%/100%）
++  const [sweError, setSweError] = useState<string | null>(null);
+ 
+   // Coverage
+   const [coverage, setCoverage] = useState<CoverageResponse | null>(null);
+@@ -803,12 +806,15 @@ export default function DashboardPage() {
+ 
+   const loadSWE = useCallback(async (projectId: string) => {
+     setSweLoading(true);
++    setSweError(null);
+     try {
+       const res = await getSWEStatus(projectId);
+       setSweData(res);
+       if (res.note) setDatanote(res.note);
+     } catch (err) {
+-      setError((err instanceof Error ? err.message : String(err)) || "加载合规状态失败");
++      const msg = err instanceof Error ? err.message : String(err);
++      setSweError(msg || "加载合规状态失败");
++      setError(msg || "加载合规状态失败");
+     } finally {
+       setSweLoading(false);
+     }
+@@ -1561,6 +1567,17 @@ export default function DashboardPage() {
+                     </div>
+                   </>
+                 )}
++
++                {/* 门禁通过率：数据源是 swe-status 的 gates[]（全局最近一次运行），
++                    与上面五维指标不同源，故单独一行；gates 缺失时走空态而非 0%/100%。 */}
++                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
++                  <GatePassRateCard
++                    gates={sweData?.gates}
++                    loading={sweLoading && Boolean(selectedProject)}
++                    error={sweError}
++                    onRetry={() => loadSWE(selectedProject)}
++                  />
++                </div>
+               </CardContent>
+             </Card>
+ 
+diff --git a/frontend/src/components/dashboard/gate-pass-rate-card.tsx b/frontend/src/components/dashboard/gate-pass-rate-card.tsx
+new file mode 100644
+index 0000000..39487b6
+--- /dev/null
++++ b/frontend/src/components/dashboard/gate-pass-rate-card.tsx
+@@ -0,0 +1,203 @@
++"use client";
++
++import { Loader2, RefreshCw, ShieldCheck } from "lucide-react";
++
++// 「门禁通过率」指标卡。
++//
++// 口径：passed 的硬门数 / 硬门总数。advisory 门（当前仅 G4 claude-review）不计入
++// 分子与分母，分母由 gates[].advisory 动态计算 —— 禁止硬编码 25/24，否则后端
++// GATES 增删门禁后此处会静默错口径。
++//
++// 数据源：GET /api/v1/dashboard/swe-status 的 gates[]（_load_gates_summary 读
++// <OSH_HOME>/.osh/sessions/*/gate-summary.json 的最后一份），即「最近一次 pipeline
++// run 的全局快照」。卡片复用页面已加载的 swe-status 数据，不新增请求。
++//
++// 已知限制（与验收要点第 13/14 条一致）：
++//   1. _load_gates_summary 直接读 <OSH_HOME>/.osh/sessions，未按 org 过滤 ——
++//      本指标当前未做租户隔离，口径是「全局最近一次运行」而非「当前组织」。
++//   2. 同上，该接口未遵循 OSH_SESSIONS_DIR 覆盖；运维改数据目录后 gates 会为空，
++//      卡片按空态处理，不会伪造成 0% 或 100%。
++//   3. swe-status 命中 audit-manifest 的 swe_status 分支时会不带 gates 字段，
++//      缺少 gates 是正常状态，必须走空态。
++
++/** gates[] 单项（swe-status 实际返回的最小字段集） */
++export interface GateLike {
++  gate?: string;
++  name?: string;
++  status?: string;
++  advisory?: boolean;
++}
++
++export interface GatePassRate {
++  /** 硬门总数（已剔除 advisory） */
++  total: number;
++  /** 通过的硬门数 */
++  passed: number;
++  /** 通过率百分比，保留 1 位小数；null = 无分母（不得兜底成 0 或 100） */
++  percent: number | null;
++  /** 硬门中未运行（not-run）的数量 */
++  notRun: number;
++  /** 硬门中证据过期（stale）的数量 */
++  stale: number;
++  /** advisory 门总数 */
++  advisoryCount: number;
++  /** advisory 门编号，如 ["G4"] */
++  advisoryGates: string[];
++  /** gates 是否为非空数组 */
++  hasData: boolean;
++}
++
++/** 状态归一：去空白 + 小写，并兼容 not_run / not-run 两种写法 */
++function normalizeStatus(status?: string): string {
++  return (status ?? "").trim().toLowerCase().replace(/_/g, "-");
++}
++
++/** 是否咨询性门禁（advisory 门不参与分子/分母计算） */
++export function isAdvisoryGate(gate: GateLike): boolean {
++  return gate?.advisory === true;
++}
++
++/**
++ * 聚合成「门禁通过率」。
++ *
++ * 分子只认 status === "passed"；skipped / stale / not-run / retry / warning /
++ * failed 一律计为未通过（与 gates.py 的 fail-closed 语义一致）。
++ */
++export function computeGatePassRate(gates?: GateLike[] | null): GatePassRate {
++  const list = Array.isArray(gates) ? gates : [];
++  const hardGates: GateLike[] = [];
++  const advisoryGates: string[] = [];
++
++  for (const gate of list) {
++    if (!gate) continue;
++    if (isAdvisoryGate(gate)) {
++      advisoryGates.push(gate.gate ?? gate.name ?? "?");
++      continue;
++    }
++    hardGates.push(gate);
++  }
++
++  const passed = hardGates.filter((g) => normalizeStatus(g.status) === "passed").length;
++  const notRun = hardGates.filter((g) => normalizeStatus(g.status) === "not-run").length;
++  const stale = hardGates.filter((g) => normalizeStatus(g.status) === "stale").length;
++  const total = hardGates.length;
++
++  return {
++    total,
++    passed,
++    // 分母为 0 时返回 null，避免 NaN / Infinity 被渲染成 0% 或 100%
++    percent: total === 0 ? null : Math.round((passed / total) * 1000) / 10,
++    notRun,
++    stale,
++    advisoryCount: advisoryGates.length,
++    advisoryGates,
++    hasData: list.length > 0,
++  };
++}
++
++/** 颜色阈值沿用 dashboard/page.tsx 的 complianceScoreColor（≥80 绿 / ≥60 黄 / <60 红） */
++function gateRateColor(percent: number): string {
++  if (percent >= 80) return "#10b981";
++  if (percent >= 60) return "#faad14";
++  return "#ff4d4f";
++}
++
++export function GatePassRateCard({
++  gates,
++  loading = false,
++  error = null,
++  onRetry,
++}: {
++  gates?: GateLike[] | null;
++  loading?: boolean;
++  error?: string | null;
++  onRetry?: () => void;
++}) {
++  const rate = computeGatePassRate(gates);
++  const hasPercent = rate.hasData && rate.percent !== null;
++
++  return (
++    <div
++      className="rounded-xl border border-[#1e293b] bg-[#0a0e17] p-3"
++      data-testid="gate-pass-rate-card"
++    >
++      <div className="text-[10px] text-[#64748b] flex items-center gap-1">
++        <ShieldCheck className="w-3 h-3" /> 门禁通过率
++      </div>
++
++      {loading ? (
++        <div
++          className="flex items-center gap-1.5 text-xs text-[#94a3b8] mt-2"
++          data-testid="gate-pass-rate-loading"
++        >
++          <Loader2 className="w-3.5 h-3.5 animate-spin" />
++          加载门禁数据...
++        </div>
++      ) : error ? (
++        <div data-testid="gate-pass-rate-error">
++          <div className="text-xs text-[#ff4d4f] mt-2">门禁数据加载失败</div>
++          <div className="text-[10px] text-[#64748b] mt-0.5 line-clamp-2" title={error}>
++            {error}
++          </div>
++          <button
++            type="button"
++            onClick={onRetry}
++            data-testid="gate-pass-rate-retry"
++            className="mt-2 flex items-center gap-1 text-[10px] text-[#1677ff] hover:bg-[#1677ff]/5 rounded px-1.5 py-0.5 transition-colors"
++          >
++            <RefreshCw className="w-3 h-3" />
++            重试
++          </button>
++        </div>
++      ) : hasPercent ? (
++        <>
++          <div
++            className="text-xl font-black mt-1"
++            style={{ color: gateRateColor(rate.percent as number) }}
++            data-testid="gate-pass-rate-value"
++          >
++            {(rate.percent as number).toFixed(1)}%
++          </div>
++          <div className="text-[10px] text-[#64748b] mt-0.5" data-testid="gate-pass-rate-scope">
++            最近一次运行 · 硬门禁 {rate.total} 门
++          </div>
++          <div className="text-[11px] text-[#94a3b8] mt-1" data-testid="gate-pass-rate-detail">
++            通过 {rate.passed} / {rate.total}
++          </div>
++          <div className="text-[10px] text-[#64748b] mt-0.5" data-testid="gate-pass-rate-sub">
++            未运行 {rate.notRun} · 证据过期 {rate.stale}
++          </div>
++          <div
++            className="text-[10px] text-[#64748b] mt-0.5"
++            data-testid="gate-pass-rate-advisory"
++            title={
++              rate.advisoryGates.length > 0
++                ? `${rate.advisoryGates.join("、")} 为咨询性门禁，不计入分子与分母`
++                : "本次运行无咨询性门禁"
++            }
++          >
++            {rate.advisoryGates.length > 0
++              ? `不含咨询性门禁 ${rate.advisoryGates.join("、")}`
++              : "无咨询性门禁"}
++          </div>
++        </>
++      ) : (
++        <div data-testid="gate-pass-rate-empty">
++          <div className="text-xl font-black mt-1 text-[#64748b]">—</div>
++          <div className="text-[10px] text-[#64748b] mt-0.5">
++            暂无门禁证据（未运行流水线或接口未返回门禁数据）
++          </div>
++          <details className="mt-1">
++            <summary className="cursor-pointer text-[10px] text-[#1677ff]">
++              说明
++            </summary>
++            <p className="text-[10px] text-[#64748b] mt-1 leading-relaxed">
++              门禁数据来自最近一次 pipeline 运行的 gate-summary.json；未运行流水线、
++              或 swe-status 命中 audit-manifest 分支时接口不带 gates 字段，都会显示为空。
++            </p>
++          </details>
++        </div>
++      )}
++    </div>
++  );
++}
