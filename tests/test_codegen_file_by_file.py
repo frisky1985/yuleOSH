@@ -344,6 +344,82 @@ def test_pure_type_header_is_generated(tmp_path):
     assert (tmp_path / "out" / "src" / "types.h").exists(), "纯类型头必须落盘"
 
 
+def test_finish_reason_length_triggers_retry(tmp_path):
+    """finish_reason=length 是权威截断信号：即使花括号平衡也必须重试。"""
+    calls: list[str] = []
+    complete = "### FILE: src/a.c\n```c\nint a(void) { return 0; }\n```\n"
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return {"content": "### FILE: src/a.c — 实现\n", "finish_reason": "stop"}
+        if "修正要求" in user_prompt:
+            return {"content": complete, "finish_reason": "stop"}
+        # 正文完全闭合、看起来"完整"，但服务端说撞到 max_tokens
+        return {"content": complete, "finish_reason": "length"}
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert result.status == "verified"
+    assert any("修正要求" in c for c in calls), "权威信号命中也必须走压缩重试"
+
+
+def test_no_retry_when_finish_reason_is_stop(tmp_path):
+    """服务端说正常结束且正文完整时不重试（避免无谓调用）。"""
+    calls: list[str] = []
+    complete = "### FILE: src/a.c\n```c\nint a(void) { return 0; }\n```\n"
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return {"content": "### FILE: src/a.c — 实现\n", "finish_reason": "stop"}
+        return {"content": complete, "finish_reason": "stop"}
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert not any("修正要求" in c for c in calls)
+
+
+def test_plan_entry_without_suffix_is_ignored(tmp_path):
+    """清单里的无扩展名路径（实测出现过 `### FILE: 00`）必须丢弃。
+
+    否则会落盘成一个名叫 `00` 的文件，验证器判"无源文件"直接假绿。
+    """
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return _resp("### FILE: 00 — 垃圾行\n### FILE: src/a.c — 实现\n")
+        if "目标文件：src/a.h" in user_prompt:
+            return _resp("### FILE: src/a.h\n```c\nint a(void);\n```\n")
+        return _resp("### FILE: src/a.c\n```c\nint a(void) { return 0; }\n```\n")
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert result.status == "verified"
+    assert not (tmp_path / "out" / "00").exists(), "无扩展名的清单行不得落盘"
+    assert (tmp_path / "out" / "src" / "a.c").exists()
+
+
 # ── 上下文分片（2026-12-29 方案 B）────────────────────────────────────
 
 

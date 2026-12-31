@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -215,3 +216,59 @@ def test_requirement_audit_can_be_disabled(tmp_path):
     )
 
     assert summary["overall"] == "verified"
+
+
+# ── 链接级验证（2026-12-31）──────────────────────────────────────────
+
+needs_gcc = pytest.mark.skipif(
+    shutil.which("gcc") is None or shutil.which("nm") is None,
+    reason="需要 gcc + nm",
+)
+
+
+@needs_gcc
+def test_link_check_catches_duplicate_symbol(tmp_path):
+    """两个文件定义同一全局函数：各自语法都合法，链接必须报重复定义。"""
+    code = tmp_path / "out"
+    (code / "a").mkdir(parents=True)
+    (code / "b").mkdir()
+    (code / "a" / "X.h").write_text(
+        "#ifndef X_H\n#define X_H\nvoid X_Init(void);\n#endif\n", encoding="utf-8"
+    )
+    (code / "a" / "X.c").write_text(
+        '#include "X.h"\nvoid X_Init(void) { }\n', encoding="utf-8"
+    )
+    (code / "b" / "Y.c").write_text("void X_Init(void) { }\n", encoding="utf-8")
+
+    errors = subspec_runner._verify_generated(code)
+
+    assert any("multiple definition" in e for e in errors), errors
+
+
+@needs_gcc
+def test_link_check_catches_declared_but_unimplemented(tmp_path):
+    """头里声明了接口、没有任何 .c 实现 → 必须报链接级缺口。"""
+    code = tmp_path / "out"
+    code.mkdir()
+    (code / "X.h").write_text(
+        "#ifndef X_H\n#define X_H\nvoid X_Init(void);\n#endif\n", encoding="utf-8"
+    )
+    (code / "X.c").write_text("int x_unused(void) { return 0; }\n", encoding="utf-8")
+
+    errors = subspec_runner._verify_generated(code)
+
+    assert any("X_Init" in e for e in errors), errors
+
+
+@needs_gcc
+def test_link_check_passes_when_interface_is_implemented(tmp_path):
+    code = tmp_path / "out"
+    code.mkdir()
+    (code / "X.h").write_text(
+        "#ifndef X_H\n#define X_H\nvoid X_Init(void);\n#endif\n", encoding="utf-8"
+    )
+    (code / "X.c").write_text(
+        '#include "X.h"\nvoid X_Init(void) { }\n', encoding="utf-8"
+    )
+
+    assert subspec_runner._verify_generated(code) == []

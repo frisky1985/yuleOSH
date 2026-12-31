@@ -8,6 +8,8 @@
 
 硬信号（判定「输出确实被截断」，调用方应重试，重试仍命中则失败）：
 
+0. **服务端 ``finish_reason == "length"``（权威信号，优先于一切启发式）**——
+   它直接说明输出撞到了 ``max_tokens``，不需要再猜；
 1. 输出为空/只有空白；
 2. 最后一行以 ``|`` 开头但不以 ``|`` 结尾（表格行被切断）；
 3. 最后一行是孤立表格半行（只有 0~1 个单元格）；
@@ -29,6 +31,18 @@ def _last_non_empty_line(text: str) -> str:
         if line.strip():
             return line.rstrip()
     return ""
+
+
+def finish_reason_signal(finish_reason: str) -> list[str]:
+    """把服务端结束原因翻译成硬截断信号（权威信号，优先于启发式）。
+
+    ``finish_reason == "length"`` 表示服务端因 ``max_tokens`` 停止生成：
+    即便正文看起来"完整"（花括号平衡、围栏成对），也一定少了内容。
+    过去只靠数花括号/围栏去猜，既漏报也误报。
+    """
+    if str(finish_reason or "").strip().lower() == "length":
+        return ["finish_reason=length：输出撞到 max_tokens 上限，内容被截断"]
+    return []
 
 
 def detect_truncation(text: str) -> list[str]:

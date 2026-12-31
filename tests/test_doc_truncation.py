@@ -8,6 +8,7 @@ from yuleosh.pipeline import longdoc
 from yuleosh.pipeline.doc_truncation import (
     detect_truncation,
     find_missing_headings,
+    finish_reason_signal,
     truncation_retry_suffix,
 )
 from yuleosh.pipeline.session import PipelineStepError
@@ -122,3 +123,34 @@ def test_no_retry_when_document_complete(monkeypatch):
 
     longdoc.call_document_llm(None, "architecture", "sys", "p", max_tokens=100)
     assert len(calls) == 1
+
+
+# ── 权威截断信号 finish_reason（2026-12-31）─────────────────────────
+
+
+def test_finish_reason_length_is_truncation_signal():
+    assert finish_reason_signal("length")
+    assert finish_reason_signal("LENGTH")
+    assert finish_reason_signal("stop") == []
+    assert finish_reason_signal("") == []
+
+
+def test_finish_reason_length_forces_retry_even_if_text_looks_complete(monkeypatch):
+    """正文看起来闭合（无表格半行/围栏成对），但服务端说撞到上限 → 仍要重试。"""
+    prompts: list[str] = []
+
+    def fake_call(session, system_prompt, user_prompt, **kwargs):
+        prompts.append(user_prompt)
+        return {
+            "content": "# 架构\n\n## 结论\n\n完成。\n",
+            "usage": {},
+            "finish_reason": "length",
+        }
+
+    monkeypatch.setattr(longdoc, "_call_llm", fake_call)
+
+    with pytest.raises(PipelineStepError) as excinfo:
+        longdoc.call_document_llm(None, "architecture", "sys", "p", max_tokens=100)
+
+    assert len(prompts) == longdoc.MAX_ATTEMPTS
+    assert "finish_reason=length" in str(excinfo.value)

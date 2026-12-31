@@ -149,6 +149,10 @@ class LLMResponse:
     cost: float = 0.0
     duration_s: float = 0.0
     error: Optional[str] = None
+    # 2026-12-31: 服务端的结束原因（"stop" / "length" / "" 未知）。
+    # "length" 是**权威截断信号** — 比数花括号/代码围栏的启发式可靠得多，
+    # 上层应优先用它判定"输出是否被 max_tokens 截断"。
+    finish_reason: str = ""
     # H3-1a: LLM self-reported output confidence (0.0–1.0). None means not
     # reported. Parsed from LLM output by the L1 fallback layer.
     confidence: Optional[float] = None

@@ -383,6 +383,9 @@ class CodegenEngine:
         self.file_by_file_max_lines = int(
             os.environ.get("YULEOSH_CODEGEN_MAX_LINES", "300") or "300"
         )
+        # 最近一次 LLM 调用的服务端结束原因（2026-12-31）。"length" 是权威
+        # 截断信号，优先于花括号/围栏启发式；空串表示服务端没给结论。
+        self.last_finish_reason = ""
 
     def _emit(self, event: str, **data) -> None:
         """Publish progress without allowing observers to break code generation."""
@@ -867,6 +870,14 @@ class CodegenEngine:
             path = m.group("path").strip().strip("`")
             if not path or path in seen:
                 continue
+            # 2026-12-31: 清单里出现过 `### FILE: 00` 这种没有扩展名的垃圾行，
+            # 落盘后变成一个名叫 `00` 的文件，验证器判"无源文件"直接假绿。
+            # 源文件必须有扩展名，否则丢弃并留痕。
+            if not Path(path).suffix:
+                log.warning(
+                    "Codegen plan: 忽略无扩展名的文件路径 '%s'（不是源文件）", path
+                )
+                continue
             seen.add(path)
             plan.append((path, (m.group("purpose") or "").strip()))
         return plan
@@ -948,7 +959,12 @@ class CodegenEngine:
             log.warning("Codegen file-by-file: no parseable code for '%s'", path)
             return None
 
-        truncated = bool(self._detect_truncated_files([one]))
+        # 权威信号优先（2026-12-31）：服务端 finish_reason=length 说明输出
+        # 撞到 max_tokens，即使花括号刚好平衡也一定少了内容 → 必须重试。
+        truncated = (
+            self.last_finish_reason == "length"
+            or bool(self._detect_truncated_files([one]))
+        )
         lines = one.content.count("\n") + 1
         too_long = lines > self.file_by_file_max_lines
         if not truncated:
@@ -991,9 +1007,10 @@ class CodegenEngine:
         two = self._pick_target_file(parse_generated_files(out2), path)
         if two is None:
             return one
-        if self._detect_truncated_files([two]):
+        if self.last_finish_reason == "length" or self._detect_truncated_files([two]):
             log.warning(
-                "Codegen file-by-file: '%s' still truncated after retry", path
+                "Codegen file-by-file: '%s' still truncated after retry "
+                "(finish_reason=%s)", path, self.last_finish_reason or "?",
             )
         return two
 
@@ -1232,7 +1249,13 @@ class CodegenEngine:
         except Exception as e:  # LLM transport failure is fatal
             raise PipelineStepError(f"Codegen LLM call failed: {e}") from e
         if isinstance(response, dict):
+            # 记录权威结束原因：单文件生成用它判"是否被 max_tokens 截断"，
+            # 不必只依赖花括号平衡这类启发式。
+            self.last_finish_reason = str(
+                response.get("finish_reason") or ""
+            ).strip().lower()
             return str(response.get("content", ""))
+        self.last_finish_reason = ""
         return str(response)
 
     def write_files(

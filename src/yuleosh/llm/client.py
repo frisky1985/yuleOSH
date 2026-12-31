@@ -798,6 +798,8 @@ class LLMClient:
             "content": response.content,
             "model": response.model,
             "usage": _adapt_token_usage(response.token_usage),
+            # 2026-12-31: 透传结束原因，让上游用 "length" 判截断而不是猜。
+            "finish_reason": getattr(response, "finish_reason", "") or "",
         }
 
     @classmethod
@@ -1153,6 +1155,9 @@ def chat_completion(
                     "content": content,
                     "model": data.get("model", model),
                     "usage": data.get("usage", {}),
+                    # 2026-12-31: 权威截断信号。服务端说 "length" 就是撞到
+                    # max_tokens，不需要再靠数花括号/围栏去猜。
+                    "finish_reason": str(choice.get("finish_reason") or ""),
                 }
 
             except (_ue.HTTPError, _ue.URLError, _json.JSONDecodeError, RuntimeError) as e:

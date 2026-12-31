@@ -181,6 +181,7 @@ class DeepSeekProvider(AbstractProvider):
             provider=self.provider_name,
             token_usage=token_usage,
             cost=self.estimate_cost(prompt_tokens, completion_tokens),
+            finish_reason=str(choice.get("finish_reason") or ""),
         )
 
     def estimate_cost(self, prompt_tokens: int, completion_tokens: int) -> float:

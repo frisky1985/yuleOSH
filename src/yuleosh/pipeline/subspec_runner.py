@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -78,8 +79,23 @@ def interface_digest(code_root: Path, *, max_lines: int = 200) -> str:
     return "\n".join(lines[:max_lines]) if lines else "（尚无已生成接口）"
 
 
-def _syntax_check(code_root: Path, project_dir: Path | None = None) -> list[str]:
-    """``gcc -fsyntax-only`` over every generated .c file; return errors."""
+def _verify_generated(code_root: Path, project_dir: Path | None = None) -> list[str]:
+    """逐文件编译 → 相对链接 → 符号核对；返回错误（比 -fsyntax-only 强一层）。
+
+    为什么必须到链接级（2026-12-31）：``gcc -fsyntax-only`` 逐文件跑，每个
+    文件单独看都合法，但合在一起可能已经坏了：
+
+    * 两个切片各定义一份同名全局函数 → **重复符号**，语法检查抓不到；
+    * 切片 A 的头里声明了接口、没有任何 .c 实现 → **未定义引用**，抓不到；
+    * 规划时漏了模块（只生成头）→ 语法全绿，但接口是空的。
+
+    做法：
+    1. 每个 ``.c`` 单独 ``gcc -c`` 成目标文件（等价于原来的语法检查，顺带
+       拿到真实符号表）；
+    2. ``gcc -r`` 把所有目标文件合成一个可重定位对象 —— 重复定义在此暴露；
+    3. ``nm -u`` 取未定义符号，与"生成的头文件里声明的函数"求交集 ——
+       缺实现的接口在此暴露；另外对"声明了但谁都没定义"的函数单独报一次。
+    """
     if shutil.which("gcc") is None:
         return []
     sources = sorted(code_root.rglob("*.c"))
@@ -94,15 +110,100 @@ def _syntax_check(code_root: Path, project_dir: Path | None = None) -> list[str]
             extra = project_dir / rel
             if extra.exists():
                 include_dirs.add(extra)
-    cmd = [
-        "gcc", "-fsyntax-only", "-std=c11",
-        *[f"-I{d}" for d in sorted(include_dirs)],
-        *[str(p) for p in sources],
-    ]
-    proc = safe_subprocess_run(cmd, capture_output=True, text=True, timeout=300)
-    if proc.returncode == 0:
-        return []
-    return [ln for ln in (proc.stderr or "").splitlines() if ln.strip()][:20]
+
+    errors: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="yuleosh-link-") as tmp:
+        tmp_dir = Path(tmp)
+        objects: list[Path] = []
+        for idx, src in enumerate(sources):
+            obj = tmp_dir / f"{idx:03d}-{src.stem}.o"
+            proc = safe_subprocess_run(
+                [
+                    "gcc", "-c", "-std=c11",
+                    *[f"-I{d}" for d in sorted(include_dirs)],
+                    "-Wall", str(src), "-o", str(obj),
+                ],
+                capture_output=True, text=True, timeout=300,
+            )
+            if proc.returncode != 0:
+                errors.extend(
+                    ln for ln in (proc.stderr or "").splitlines() if ln.strip()
+                )
+                continue
+            objects.append(obj)
+        if errors:
+            return errors[:20]
+        if not objects:
+            return []
+
+        # 相对链接：重复定义（两个切片各自实现同一个全局函数）在此暴露。
+        merged = tmp_dir / "merged.o"
+        proc = safe_subprocess_run(
+            ["gcc", "-r", "-nostdlib", "-o", str(merged), *map(str, objects)],
+            capture_output=True, text=True, timeout=300,
+        )
+        if proc.returncode != 0:
+            link_errors = [ln for ln in (proc.stderr or "").splitlines() if ln.strip()]
+            return [f"链接失败（跨切片符号冲突）: {ln}" for ln in link_errors][:20]
+
+        declared = _declared_functions(code_root)
+        defined = _defined_symbols(objects)
+        undefined = _undefined_symbols(objects)
+        missing_impl = sorted((undefined & declared) - defined)
+        if missing_impl:
+            errors.append(
+                "链接级缺口：生成的头文件声明了、但没有任何 .c 定义（未定义引用）→ "
+                + ", ".join(missing_impl[:10])
+            )
+        never_defined = sorted(declared - defined - undefined)
+        if never_defined:
+            errors.append(
+                "链接级缺口：头文件声明了、但整个切片没有任何实现（也无人调用）→ "
+                + ", ".join(never_defined[:10])
+            )
+    return errors[:20]
+
+
+_DECL_NAME_RE = re.compile(
+    r"^\s*(?:extern\s+)?[A-Za-z_][\w\s\*]*?\b(?P<name>[A-Za-z_]\w*)\s*"
+    r"\([^;{]*\)\s*;\s*$"
+)
+
+
+def _declared_functions(code_root: Path) -> set[str]:
+    """生成的头文件里声明的函数名（排除 static inline，它定义在头内）。"""
+    names: set[str] = set()
+    for header in code_root.rglob("*.h"):
+        body = header.read_text(encoding="utf-8", errors="ignore")
+        for line in body.splitlines():
+            if "static inline" in line or line.lstrip().startswith("#"):
+                continue
+            match = _DECL_NAME_RE.match(line)
+            if match:
+                names.add(match.group("name"))
+    return names
+
+
+def _nm_symbols(objects: list[Path], *flags: str) -> set[str]:
+    if shutil.which("nm") is None:
+        return set()
+    proc = safe_subprocess_run(
+        ["nm", *flags, *map(str, objects)], capture_output=True, text=True, timeout=120
+    )
+    symbols: set[str] = set()
+    for line in (proc.stdout or "").splitlines():
+        parts = line.split()
+        if parts:
+            symbols.add(parts[-1].split("@")[0])
+    return symbols
+
+
+def _defined_symbols(objects: list[Path]) -> set[str]:
+    return _nm_symbols(objects, "--defined-only")
+
+
+def _undefined_symbols(objects: list[Path]) -> set[str]:
+    return _nm_symbols(objects, "--undefined-only")
 
 
 def _bsw_api_digest(project_dir: Path, *, max_headers: int = 40) -> str:
@@ -276,7 +377,7 @@ def run_subspecs(
             files = cumulative or generated
             errors: list[str] = []
             if syntax_check:
-                errors = _syntax_check(code_root, project)
+                errors = _verify_generated(code_root, project)
             if audit_requirements:
                 missing = uncovered_requirements(subspec_text, code_root)
                 if missing:

@@ -15,6 +15,7 @@ from typing import Sequence
 
 from yuleosh.pipeline.doc_truncation import (
     detect_truncation,
+    finish_reason_signal,
     truncation_retry_suffix,
 )
 from yuleosh.pipeline.session import PipelineSession, PipelineStepError
@@ -57,7 +58,11 @@ def call_document_llm(
             )
         result = caller(session, system_prompt, prompt, max_tokens=max_tokens)
         content = str(result.get("content", "") or "")
-        signals = detect_truncation(content)
+        # 权威信号优先：finish_reason=length 一定截断；只在服务端没给结论
+        # 时才回落到花括号/表格/围栏启发式。
+        signals = finish_reason_signal(result.get("finish_reason", "")) or (
+            detect_truncation(content)
+        )
         if not signals:
             return content, result
         if attempt + 1 < MAX_ATTEMPTS:
