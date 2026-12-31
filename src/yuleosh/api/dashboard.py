@@ -434,7 +434,16 @@ def _dashboard_swe_status(query: dict) -> tuple[dict, int]:
             manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
             swe_data = manifest.get("swe_status", {})
             if swe_data:
-                return _build_swe_from_manifest(swe_data)
+                payload, status = _build_swe_from_manifest(swe_data)
+                # 只加字段（不改既有键语义）：manifest 分支此前不带
+                # sys_status / gates，导致前端「门禁通过率」卡片在存在
+                # audit-manifest 的项目上长期空态。两处读取均为异常安全，
+                # 读不到时分别返回 {} / []，前端按空态处理。
+                data = payload.get("data")
+                if isinstance(data, dict):
+                    data.setdefault("sys_status", _build_sys_status())
+                    data.setdefault("gates", _load_gates_summary())
+                return payload, status
         except Exception as e:
             log.debug("Failed to parse audit-manifest: %s", e)
 
