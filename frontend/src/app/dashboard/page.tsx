@@ -77,6 +77,7 @@ import {
 import { MiniCoverageBar } from "@/components/dashboard/mini-coverage-bar";
 import { SWECard } from "@/components/dashboard/swe-card";
 import { SysLayerSection } from "@/components/dashboard/sys-layer";
+import { GatePassRateCard } from "@/components/dashboard/gate-pass-rate-card";
 import { EvidenceModal } from "@/components/dashboard/evidence-modal";
 import { TaskStageProgress } from "@/components/dashboard/task-stage-progress";
 import { GapDetailModal } from "@/components/dashboard/gap-detail-modal";
@@ -690,6 +691,8 @@ export default function DashboardPage() {
   // SWE Status
   const [sweData, setSweData] = useState<SWEStatusResponse | null>(null);
   const [sweLoading, setSweLoading] = useState(true);
+  // 门禁通过率卡需要独立的错误态（swe-status 失败时不能显示 0%/100%）
+  const [sweError, setSweError] = useState<string | null>(null);
 
   // Coverage
   const [coverage, setCoverage] = useState<CoverageResponse | null>(null);
@@ -803,12 +806,15 @@ export default function DashboardPage() {
 
   const loadSWE = useCallback(async (projectId: string) => {
     setSweLoading(true);
+    setSweError(null);
     try {
       const res = await getSWEStatus(projectId);
       setSweData(res);
       if (res.note) setDatanote(res.note);
     } catch (err) {
-      setError((err instanceof Error ? err.message : String(err)) || "加载合规状态失败");
+      const msg = err instanceof Error ? err.message : String(err);
+      setSweError(msg || "加载合规状态失败");
+      setError(msg || "加载合规状态失败");
     } finally {
       setSweLoading(false);
     }
@@ -1561,6 +1567,17 @@ export default function DashboardPage() {
                     </div>
                   </>
                 )}
+
+                {/* 门禁通过率：数据源是 swe-status 的 gates[]（全局最近一次运行），
+                    与上面五维指标不同源，故单独一行；gates 缺失时走空态而非 0%/100%。 */}
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
+                  <GatePassRateCard
+                    gates={sweData?.gates}
+                    loading={sweLoading && Boolean(selectedProject)}
+                    error={sweError}
+                    onRetry={() => loadSWE(selectedProject)}
+                  />
+                </div>
               </CardContent>
             </Card>
 
