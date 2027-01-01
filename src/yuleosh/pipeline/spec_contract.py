@@ -29,6 +29,9 @@ _INTERFACE_HEADING_RE = re.compile(
     r"^#{2,4}\s*(?:INTERFACE|接口契约?|接口)\s*[:：]\s*(?P<module>[A-Za-z_]\w*)\s*$",
     re.IGNORECASE,
 )
+# 仓库既有约定（spec_contracts.py 的抽取器只认这个）：`### <name>.h` + ```c```。
+# 两套写法必须都能解析，否则会出现"spec 声明了契约、抽取到 0 个头"的自相矛盾。
+_HEADER_HEADING_RE = re.compile(r"^#{2,4}\s+(?P<module>[A-Za-z0-9_]+)\.h\s*$")
 _OWNERSHIP_HEADING_RE = re.compile(
     r"^#{2,4}\s*(?:.*(?:状态所有权|所有权|ownership).*)$", re.IGNORECASE
 )
@@ -140,8 +143,11 @@ def parse_interfaces(spec_content: str) -> list[Interface]:
     for raw in (spec_content or "").splitlines():
         line = raw.rstrip()
         heading = _INTERFACE_HEADING_RE.match(line.strip())
-        if heading:
-            module = heading.group("module")
+        header_heading = _HEADER_HEADING_RE.match(line.strip())
+        if heading or header_heading:
+            module = (
+                heading.group("module") if heading else header_heading.group("module")
+            )
             current = interfaces.setdefault(module, Interface(module=module))
             in_fence, pending_reqs = False, []
             continue

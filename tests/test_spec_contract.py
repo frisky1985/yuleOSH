@@ -361,3 +361,18 @@ def test_audit_slice_scope_allows_own_and_unowned_modules():
         owner_by_module={"ScmPlatform": "00-plat", "ScmCan": "01-can"},
         slice_id="00-plat",
     ) == []
+
+
+def test_parse_interfaces_accepts_header_style_headings():
+    """仓库既有约定 `### name.h` 与 `### INTERFACE: Module` 都要能解析。"""
+    text = """### hal_motor.h
+```c
+// @req SWR-001.1
+void Hal_Motor_Init(void);
+```
+"""
+    interfaces = parse_interfaces(text)
+
+    assert [i.module for i in interfaces] == ["hal_motor"]
+    assert interfaces[0].header_path() == "hal_motor/hal_motor.h"
+    assert interfaces[0].requirement_ids == ["SWR-001.1"]
