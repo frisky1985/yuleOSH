@@ -228,3 +228,48 @@ def test_render_slice_plan_returns_empty_on_bad_spec(tmp_path):
     spec_path = tmp_path / "spec.md"
     spec_path.write_text("# 空 spec\n", encoding="utf-8")
     assert spec_slicing.render_slice_plan(str(spec_path)) == ""
+
+
+def test_write_subspecs_rejects_module_owned_by_two_slices(tmp_path):
+    """一个头文件跨切片归属 → 两份实现 → 链接期 multiple definition。
+
+    必须在切片阶段就报错（十几分钟的生成之后才发现太贵）。
+    """
+    spec = CONTRACT_SPEC.replace(
+        """```c
+// @req SCM-POS-001
+Std_ReturnType ScmPosition_SetTarget(uint16_t target);
+```""",
+        """```c
+// @req SCM-POS-001
+Std_ReturnType ScmPosition_SetTarget(uint16_t target);
+```""",
+    )
+    # 把 POS 的接口挪进 PLAT 的头文件：同一头文件跨两个切片
+    mixed = CONTRACT_SPEC.replace(
+        "### ScmPosition.h",
+        "### ScmPlatform.h",
+    ).replace(
+        """### ScmPlatform.h
+
+```c
+// @req SCM-PLAT-001
+Std_ReturnType ScmPlatform_Init(void);
+```""",
+        """### ScmPlatform.h
+
+```c
+// @req SCM-PLAT-001
+Std_ReturnType ScmPlatform_Init(void);
+
+// @req SCM-POS-001
+Std_ReturnType ScmPosition_SetTarget(uint16_t target);
+```""",
+    )
+    spec_path = tmp_path / "spec.md"
+    spec_path.write_text(mixed, encoding="utf-8")
+
+    with pytest.raises(ValueError) as exc:
+        spec_slicing.write_subspecs(str(tmp_path), str(spec_path))
+    assert "ScmPlatform.h" in str(exc.value)
+    assert "拆到各自模块的头文件" in str(exc.value)

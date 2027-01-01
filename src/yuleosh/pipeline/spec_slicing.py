@@ -426,6 +426,40 @@ def _assert_full_coverage(slices: Sequence[SubSpec], requirement_ids: Iterable[s
         raise ValueError(f"以下需求没有被分配到任何切片: {', '.join(missing)}")
 
 
+def _assert_module_owned_by_one_slice(
+    slices, interfaces, owned_states, select_contracts
+) -> None:
+    """同一模块（头文件）只能被一个切片持有（2027-01-02）。
+
+    为什么要在切片阶段拦：切片的接口归属按``@req``反查，一个头文件里如果混
+    了另一个域的需求（如 ``ScmCan.h`` 同时挂 SCM-CAN-001 与 SCM-DIAG-001），
+    切片就会让两个切片都"拥有" ScmCan —— 各自生成一份实现，链接期直接
+    ``multiple definition``。实测 03-diag 生成 ScmDiag.c 重复定义
+    ScmCan_ReportDtc，整条链路在这里才炸，代价是十几分钟生成。
+
+    这里提前给出可执行的报错：把跨域的原型拆到自己的头文件里
+    （如 ``ScmDiag.h``），让"一个模块 = 一个切片"成立。
+    """
+    owners: dict[str, list[str]] = {}
+    for spec in slices:
+        picked, _states = select_contracts(
+            interfaces, owned_states, spec.requirement_ids
+        )
+        for iface in picked:
+            owners.setdefault(iface.module, []).append(spec.slice_id)
+    conflicts = {m: ids for m, ids in owners.items() if len(ids) > 1}
+    if conflicts:
+        detail = "; ".join(
+            f"{module}.h 被 {', '.join(ids)} 同时持有"
+            for module, ids in sorted(conflicts.items())
+        )
+        raise ValueError(
+            "切片归属冲突：一个头文件不得跨切片归属（否则会生成两份实现并"
+            f"在链接期重定义）—— {detail}。请把混在同一个头文件里的跨域原型"
+            "拆到各自模块的头文件（例如诊断接口单独 ScmDiag.h）。"
+        )
+
+
 def write_subspecs(
     project_dir: str | Path,
     spec_path: str,
@@ -452,6 +486,7 @@ def write_subspecs(
     raw_spec = Path(spec_path).read_text(encoding="utf-8")
     interfaces = parse_interfaces(raw_spec)
     owned_states = parse_ownership(raw_spec)
+    _assert_module_owned_by_one_slice(slices, interfaces, owned_states, select_contracts)
 
     root.mkdir(parents=True, exist_ok=True)
     for spec in slices:
