@@ -37,6 +37,15 @@ _PROTO_RE = re.compile(
 #: 标量实参初值。取 1 而不是 0：`length=0` / `slot=0` 这类值在多数实现里是
 #: 非法输入（实测 ScmCan_TransmitStatus(length=0) 返回 E_NOT_OK 被判红），
 #: 1 落在常见合法区间内，能把"接口根本不工作"与"参数非法"区分开。
+#:
+#: 命令型接口（Request/Set/Store/Clear…）有前置条件：未满足时返回 E_NOT_OK
+#: 是**正确**实现（实测 ScmPlatform_RequestCrank() 在非 ACC 档返回 E_NOT_OK,
+#: 断言 E_OK 会把正确实现判红）。这类接口只断言"返回码在合法枚举内"，
+#: 真正的 E_OK 断言留给查询型接口（Init/Get/Is…）。
+_COMMAND_MARKERS = (
+    "Request", "Set", "Store", "Recall", "Clear", "Reset",
+    "Transmit", "Report", "Trigger", "Start", "Stop",
+)
 _SCALAR_DECL = {
     "uint8_t": "uint8_t {n} = 1u;",
     "uint16_t": "uint16_t {n} = 1u;",
@@ -116,6 +125,11 @@ def _call_expression(proto: str, index: int) -> tuple[list[str], str] | None:
     return decls, f"{name}({', '.join(call_args)})"
 
 
+def _is_command_api(name: str) -> bool:
+    """命令型接口：返回值取决于前置状态，不能一律要求 E_OK。"""
+    return any(marker in name for marker in _COMMAND_MARKERS)
+
+
 def derive_test_source(
     iface: Interface, *, needs_std_types_shim: bool = False
 ) -> str:
@@ -152,7 +166,15 @@ def derive_test_source(
         for decl in decls:
             lines.append(f"    {decl}")
         if "Std_ReturnType" in proto.split(name)[0]:
-            lines.append(f'    CHECK({call} == E_OK, "{name}");')
+            if _is_command_api(name):
+                # 命令型：返回码必须落在合法枚举内（能抓住未初始化/野返回值
+                # 与崩溃，又不把"前置条件不满足"的正确实现误判为红）。
+                lines.append(
+                    f"    {{ Std_ReturnType rc_ = {call}; "
+                    f'CHECK(rc_ == E_OK || rc_ == E_NOT_OK, "{name}"); }}'
+                )
+            else:
+                lines.append(f'    CHECK({call} == E_OK, "{name}");')
         else:
             lines.append(f"    {call};")
             lines.append(f'    CHECK(1, "{name}");')
