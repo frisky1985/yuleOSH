@@ -538,3 +538,31 @@ def test_in_scope_handles_absolute_paths(tmp_path):
     assert engine._in_scope(inside)
     assert not engine._in_scope("ScmCan/B.c")
     assert engine._in_scope(inside), "切片内绝对路径不得被误判越界"
+
+
+def test_unparseable_output_retries_once(tmp_path):
+    """模型只回说明文字时不静默丢文件，按格式错误重试一次。"""
+    calls: list[str] = []
+
+    def client(system_prompt, user_prompt, **kwargs):
+        calls.append(user_prompt)
+        if "只输出文件清单" in user_prompt:
+            return {"content": "### FILE: src/a.c — 实现\n", "finish_reason": "stop"}
+        if "格式修正" in user_prompt:
+            return {
+                "content": "### FILE: src/a.c\n```c\nint a(void) { return 0; }\n```\n",
+                "finish_reason": "stop",
+            }
+        return {"content": "好的，我来实现这个文件。", "finish_reason": "stop"}
+
+    engine = CodegenEngine(
+        output_dir=tmp_path / "out",
+        llm_client=client,
+        verifier=_fake_verifier,
+        file_by_file=True,
+    )
+    result = engine.generate(_session(tmp_path), "sys", "需求上下文")
+
+    assert result.status == "verified"
+    assert (tmp_path / "out" / "src" / "a.c").exists()
+    assert any("格式修正" in c for c in calls)

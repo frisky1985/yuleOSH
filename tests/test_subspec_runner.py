@@ -321,3 +321,50 @@ def test_bsw_api_digest_includes_struct_fields(tmp_path):
     assert "Can_PduType{Id, Length, Data[8]}" in digest, "数组维度必须保留"
     assert "Can_ControllerStateType{CAN_CS_UNINIT, CAN_CS_STARTED}" in digest
     assert "Can_Write" in digest
+
+
+@needs_gcc
+def test_ownership_violation_fails_even_with_link_check(tmp_path):
+    """回归：链接检查曾用 `errors =` 覆盖契约/所有权错误，导致假绿。"""
+    root = _prepare(tmp_path)
+    (root / "index.json").write_text(
+        json.dumps({
+            "order": ["00-contracts"],
+            "slices": [{
+                "slice_id": "00-contracts",
+                "requirement_ids": ["SCM-X-001"],
+            }],
+            "ownership": [{
+                "state": "platform_mode",
+                "type": "uint8_t",
+                "owner": "X",
+                "init": "0",
+                "requirement_ids": ["SCM-X-001"],
+            }],
+        }),
+        encoding="utf-8",
+    )
+
+    summary = subspec_runner.run_subspecs(
+        tmp_path,
+        engine_factory=lambda code_root: _FakeEngine(
+            code_root, [], [], slice_name="x"
+        ),
+        max_slices=1,
+        syntax_check=True,
+        audit_requirements=False,
+    )
+
+    assert summary["overall"] == "failed"
+    assert "platform_mode" in json.dumps(summary, ensure_ascii=False)
+
+
+def test_ownership_accepts_common_c_naming():
+    """spec 写 platform_mode，C 里写 Scm_Platform_Mode 也算落实。"""
+    from yuleosh.pipeline.spec_contract import _state_pattern
+
+    assert _state_pattern("platform_mode").search("static uint8_t Scm_Platform_Mode;")
+    assert _state_pattern("platform_mode").search("s_platform_mode = 1;")
+    assert _state_pattern("platform_mode").search("PlatformMode = 1;")
+    assert _state_pattern("platform_mode").search("static uint8_t ScmPlatform_Mode;")
+    assert not _state_pattern("platform_mode").search("platform_mode_cnt = 1;")

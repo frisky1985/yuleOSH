@@ -988,8 +988,30 @@ class CodegenEngine:
             return None
         one = self._pick_target_file(parse_generated_files(out), path)
         if one is None:
-            log.warning("Codegen file-by-file: no parseable code for '%s'", path)
-            return None
+            # 2026-01-01：模型有时只回说明性文字、不带 ```c 代码块，文件就
+            # 静默缺失（实测 07-saf 的 ScmAntiPinch.c 因此没落盘，最后由
+            # 链接级缺口才暴露）。先按"格式错误"重试一次，而不是直接放弃。
+            log.warning(
+                "Codegen file-by-file: no parseable code for '%s' — retrying", path
+            )
+            retry_prompt = prompt + (
+                "\n\n[格式修正] 上一次输出里没有可解析的代码块。请只输出：\n"
+                f"### FILE: {path}\n```c\n<完整代码>\n```\n"
+                "不要解释、不要省略、不要输出其它文件。\n"
+            )
+            try:
+                out = self._call_llm(session, system_prompt, retry_prompt)
+            except Exception as e:
+                log.warning(
+                    "Codegen file-by-file: LLM retry failed for '%s': %s", path, e
+                )
+                return None
+            one = self._pick_target_file(parse_generated_files(out), path)
+            if one is None:
+                log.warning(
+                    "Codegen file-by-file: '%s' still unparseable after retry", path
+                )
+                return None
 
         # 权威信号优先（2026-12-31）：服务端 finish_reason=length 说明输出
         # 撞到 max_tokens，即使花括号刚好平衡也一定少了内容 → 必须重试。

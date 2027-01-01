@@ -594,7 +594,10 @@ def run_subspecs(
                 slice_id=slice_id,
             ))
             if syntax_check:
-                errors = _verify_generated(code_root, project)
+                # 注意：必须是 extend —— 这里曾写成 `errors =`，把契约/所有权/
+                # 越界三类审计结果整体覆盖掉，导致 00-plat-contract 在没有
+                # `platform_mode` 的情况下仍被判 verified（假绿）。
+                errors.extend(_verify_generated(code_root, project))
             if audit_requirements:
                 missing = uncovered_requirements(subspec_text, code_root)
                 if missing:

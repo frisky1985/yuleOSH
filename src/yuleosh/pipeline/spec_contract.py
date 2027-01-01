@@ -338,6 +338,26 @@ def _module_of(path: Path, code_root: Path) -> str:
     return rel.parts[0] if len(rel.parts) > 1 else ""
 
 
+def _state_pattern(state: str) -> "re.Pattern[str]":
+    """状态名的匹配模式：允许前缀与下划线风格的差异。
+
+    spec 里写 ``platform_mode``，而 C 里几乎一定写成 ``Scm_Platform_Mode``
+    或 ``s_platform_mode``。要求逐字符一致会把正常实现判成"未落实"，
+    所以这里按"分词后允许任意前缀、分隔符可有可无、大小写不敏感"匹配：
+
+    * ``platform_mode``       → 命中
+    * ``Scm_Platform_Mode``   → 命中（前缀 + 驼峰）
+    * ``ScmPlatform_Mode``    → 命中（前缀不带下划线，实测模型常这么写）
+    * ``s_platform_mode``     → 命中
+    * ``platform_mode_cnt``   → 不命中（尾部还有词，是另一种状态）
+    """
+    words = [w for w in re.split(r"[_\W]+", state) if w]
+    if not words:
+        return re.compile(rf"\b{re.escape(state)}\b")
+    body = r"_?".join(re.escape(w) for w in words)
+    return re.compile(rf"\b(?:[A-Za-z]\w*)?{body}\b", re.IGNORECASE)
+
+
 def audit_ownership(
     states: Sequence[OwnedState], code_root: Path
 ) -> list[str]:
@@ -352,7 +372,7 @@ def audit_ownership(
         p: p.read_text(encoding="utf-8", errors="ignore") for p in sources
     }
     for state in states:
-        token = re.compile(rf"\b{re.escape(state.state)}\b")
+        token = _state_pattern(state.state)
         owners = [
             p for p, text in texts.items()
             if token.search(text) and _module_of(p, code_root) == state.owner
