@@ -183,3 +183,19 @@ def test_autosar_stub_defines_true_false():
     header = Path(__file__).resolve().parents[1] / "templates" / "autosar" / "include" / "Std_Types.h"
     text = header.read_text(encoding="utf-8")
     assert "#define TRUE" in text and "#define FALSE" in text
+
+
+def test_command_apis_do_not_require_e_ok():
+    """Request/Set 一类接口的前置条件不满足时返回 E_NOT_OK 是正确的。
+
+    实测 ScmPlatform_RequestCrank() 在非 ACC 档返回 E_NOT_OK —— 断言 E_OK
+    会把正确实现判红。命令型只校验返回码在合法枚举内，查询型才要求 E_OK。
+    """
+    source = derive_test_source(_iface("ScmPlatform", [
+        "Std_ReturnType ScmPlatform_RequestCrank(void);",
+        "Std_ReturnType ScmPlatform_GetMode(uint8_t *mode);",
+    ]))
+
+    command_line = next(ln for ln in source.splitlines() if "RequestCrank" in ln)
+    assert "E_OK || rc_ == E_NOT_OK" in command_line
+    assert 'CHECK(ScmPlatform_GetMode(&arg1_0) == E_OK' in source
