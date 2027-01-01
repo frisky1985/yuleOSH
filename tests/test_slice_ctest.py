@@ -166,3 +166,20 @@ def test_fault_injection_reports_skip_when_nothing_to_inject(tmp_path):
 
     assert outcome["injected"] is False
     assert "return E_OK" in outcome["reason"]
+
+
+def test_scalar_arguments_are_not_zero_initialized(tmp_path):
+    """length=0 / slot=0 在多数实现里是非法输入，不能当默认实参。"""
+    iface = _iface("Calc", ["Std_ReturnType Calc_Set(uint8_t level);"])
+    source = derive_test_source(iface)
+
+    assert "uint8_t arg0_0 = 1u;" in source
+
+
+def test_autosar_stub_defines_true_false():
+    """最小 Std_Types.h 必须提供 TRUE/FALSE，否则正确实现也编不过。"""
+    from pathlib import Path
+
+    header = Path(__file__).resolve().parents[1] / "templates" / "autosar" / "include" / "Std_Types.h"
+    text = header.read_text(encoding="utf-8")
+    assert "#define TRUE" in text and "#define FALSE" in text

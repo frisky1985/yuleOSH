@@ -115,7 +115,12 @@ def _verify_generated(code_root: Path, project_dir: Path | None = None) -> list[
     """
     if shutil.which("gcc") is None:
         return []
-    sources = sorted(code_root.rglob("*.c"))
+    # 派生测试放在 <code_root>/tests 下，每个文件都有 main() —— 纳入符号核对
+    # 会得到 "multiple definition of `main`"（实测 02-pwr 起被误判链接失败）。
+    sources = sorted(
+        p for p in code_root.rglob("*.c")
+        if "tests" not in p.relative_to(code_root).parts
+    )
     if not sources:
         return []
     # 生成代码可能位于任意子目录（Application/SCM/Src 等），把所有含头文件的
@@ -341,6 +346,10 @@ def uncovered_requirements(spec_text: str, code_root: Path) -> list[str]:
     annotated: set[str] = set()
     for path in code_root.rglob("*"):
         if path.suffix not in (".c", ".h"):
+            continue
+        # 派生测试（<code_root>/tests）带着 `@req` 注解，若把它们算进覆盖，
+        # 一份没实现的切片会因为测试文件里的注解而"需求已覆盖" —— 假绿。
+        if "tests" in path.relative_to(code_root).parts:
             continue
         annotated.update(
             extract_requirement_ids(
@@ -599,6 +608,7 @@ def run_subspecs(
             new_files = sorted(
                 p.relative_to(code_root).as_posix()
                 for p in code_root.rglob("*.c")
+                if "tests" not in p.relative_to(code_root).parts
             )
             new_files = [f for f in new_files if f not in before_files]
             errors.extend(audit_slice_scope(

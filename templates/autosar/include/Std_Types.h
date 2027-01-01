@@ -24,6 +24,16 @@ typedef int32_t   sint32;
 
 /* ─── Boolean ────────────────────────────────────────────────── */
 typedef bool      boolean;
+/* 2027-01-02: 生成代码常用 TRUE/FALSE 字面量（AUTOSAR 里由 Compiler.h /
+ * Platform_Types.h 提供），最小 stub 缺它们会让一份正确实现编不过
+ * （实测 ScmCan.c: `static boolean x = FALSE;` → 'FALSE' undeclared）。
+ * 带 #ifndef 保护，工程若已定义不会被覆盖。 */
+#ifndef TRUE
+#define TRUE   1
+#endif
+#ifndef FALSE
+#define FALSE  0
+#endif
 
 /* ─── Standard Return Type ───────────────────────────────────── */
 typedef uint8     Std_ReturnType;
