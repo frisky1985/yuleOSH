@@ -1,0 +1,60 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "doc_readable",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:确认场景",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:确认覆盖矩阵",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "source_declared",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "upstream_items_present",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "has_validation_scenarios",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "validation_scenarios_unique",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "coverage_matrix_consistent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "all_requirements_covered",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "no_unknown_requirements",
+      "passed": true,
+      "detail": ""
+    }
+  ],
+  "source": "spec-derived",
+  "scenario_count": 1,
+  "covered_requirements": [
+    "SYS-REQ-001"
+  ]
+}

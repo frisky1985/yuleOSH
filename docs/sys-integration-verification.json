@@ -1,0 +1,54 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "doc_readable",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:集成序列",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:集成覆盖矩阵",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "upstream_elements_present",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "has_integration_steps",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "integration_steps_unique",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "coverage_matrix_consistent",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "all_elements_covered",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "no_unknown_elements",
+      "passed": true,
+      "detail": ""
+    }
+  ],
+  "integration_step_count": 1,
+  "covered_elements": [
+    "SE-01"
+  ]
+}

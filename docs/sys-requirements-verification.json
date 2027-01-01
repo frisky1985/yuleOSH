@@ -1,0 +1,38 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "name": "doc_readable",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "source_declared",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:系统需求",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "section:可追溯性",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "has_system_requirements",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "bidirectional_alignment",
+      "passed": true,
+      "detail": ""
+    }
+  ],
+  "source": "spec-derived",
+  "system_requirement_count": 1,
+  "upstream_requirement_ids": []
+}
