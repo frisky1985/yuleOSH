@@ -34,17 +34,20 @@ TESTS_SUBDIR = "tests"
 _PROTO_RE = re.compile(
     r"^(?P<ret>[A-Za-z_][\w\s\*]*?)\b(?P<name>[A-Za-z_]\w*)\s*\((?P<args>[^;]*)\)\s*$"
 )
+#: 标量实参初值。取 1 而不是 0：`length=0` / `slot=0` 这类值在多数实现里是
+#: 非法输入（实测 ScmCan_TransmitStatus(length=0) 返回 E_NOT_OK 被判红），
+#: 1 落在常见合法区间内，能把"接口根本不工作"与"参数非法"区分开。
 _SCALAR_DECL = {
-    "uint8_t": "uint8_t {n} = 0u;",
-    "uint16_t": "uint16_t {n} = 0u;",
-    "uint32_t": "uint32_t {n} = 0u;",
-    "sint8": "sint8 {n} = 0;",
-    "sint16": "sint16 {n} = 0;",
-    "sint32": "sint32 {n} = 0;",
-    "uint8": "uint8 {n} = 0u;",
-    "uint16": "uint16 {n} = 0u;",
-    "uint32": "uint32 {n} = 0u;",
-    "int": "int {n} = 0;",
+    "uint8_t": "uint8_t {n} = 1u;",
+    "uint16_t": "uint16_t {n} = 1u;",
+    "uint32_t": "uint32_t {n} = 1u;",
+    "sint8": "sint8 {n} = 1;",
+    "sint16": "sint16 {n} = 1;",
+    "sint32": "sint32 {n} = 1;",
+    "uint8": "uint8 {n} = 1u;",
+    "uint16": "uint16 {n} = 1u;",
+    "uint32": "uint32 {n} = 1u;",
+    "int": "int {n} = 1;",
 }
 _STD_TYPES_SHIM = """
 /* 工程未提供 Std_Types.h：接口契约用到的 AUTOSAR 基础类型在此兜底。 */
