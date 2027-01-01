@@ -177,6 +177,32 @@ def step_claude_arch(session: PipelineSession) -> str:
         except OSError as e:
             log.error(f"Cannot write architecture: {e}")
             raise PipelineStepError(f"Cannot write architecture: {e}")
+
+        # 2027-01-02 Phase 1.3: 确定性验证判红时整篇重写（模型不稳定、易写坏
+        # 已通过的部分）代价太高 —— 只补验证点名的缺口（Design Units 表、
+        # 缺失章节），补完仍失败则由上层 fail-closed。
+        try:
+            from yuleosh.pipeline.doc_repair import repair_architecture_document
+
+            verdict = repair_architecture_document(
+                session,
+                out_path,
+                call_llm=_call_llm,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+            )
+            if verdict.get("status") != "passed":
+                log.warning(
+                    "architecture 定点补写后仍未通过验证：%s",
+                    "; ".join(
+                        f"{c['name']}: {c.get('detail', '')}"
+                        for c in verdict.get("checks", [])
+                        if not c.get("passed")
+                    ),
+                )
+        except Exception as e:  # noqa: BLE001 - 补写失败不得掩盖原产物
+            log.warning("architecture 定点补写跳过（非致命）: %s", e)
+
         print(f"  ✅ [Claude] AI architecture analysis at {out_path}")
         log.info(f"AI architecture analysis saved to {out_path}")
         return str(out_path)
