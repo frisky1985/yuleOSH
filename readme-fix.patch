@@ -1,0 +1,491 @@
+diff --git a/README.md b/README.md
+index 29c4d61..7a12d9d 100644
+--- a/README.md
++++ b/README.md
+@@ -10,15 +10,16 @@
+       <img src="https://img.shields.io/badge/CI-Passing-brightgreen?style=flat-square" alt="CI">
+     </a>
+     <img src="https://img.shields.io/badge/version-4.2.1-blue?style=flat-square" alt="Version">
+-    <img src="https://img.shields.io/badge/license-Elastic%202.0-green?style=flat-square" alt="License">
+-    <img src="https://img.shields.io/badge/python-3.12-ff69b4?style=flat-square" alt="Python">
+-    <img src="https://img.shields.io/badge/tests-12589%2B%20passing-brightgreen?style=flat-square" alt="Tests">
+-    <img src="https://img.shields.io/badge/coverage-90.87%25-success?style=flat-square" alt="Coverage">
++    <img src="https://img.shields.io/badge/license-see%20LICENSE-lightgrey?style=flat-square" alt="License">
++    <img src="https://img.shields.io/badge/python-3.12%20%7C%203.13-ff69b4?style=flat-square" alt="Python">
++    <img src="https://img.shields.io/badge/tests-16472%20collected-brightgreen?style=flat-square" alt="Tests">
++    <img src="https://img.shields.io/badge/coverage%20gate-60%25-success?style=flat-square" alt="Coverage gate">
+     <img src="https://img.shields.io/badge/ASPICE-47%20Process%20Areas-success?style=flat-square" alt="ASPICE">
+   </p>
+ 
+   <p>
+-    <code>pip install yuleosh</code> → running in 2 minutes.<br>
++    Install from source: <code>git clone … &amp;&amp; pip install -e .</code>
++    (<code>pip install yuleosh</code> 尚未发布到 PyPI).<br>
+     No NDA. No Sales Call. No License Negotiation.
+   </p>
+ 
+@@ -61,43 +62,45 @@
+ 
+ **In one sentence:** yuleOSH cuts audit preparation from weeks to minutes — the traceability matrix, deterministic gate verdicts and the evidence pack are generated from the same pipeline that builds your firmware, instead of being reconstructed by hand the week before the audit.
+ 
+-> 📖 **完整使用说明**: [docs/USER-GUIDE.md](docs/USER-GUIDE.md) — 从安装、初始化、
++> 📖 **完整使用说明**: [docs/guides/USER-GUIDE.md](docs/guides/USER-GUIDE.md) — 从安装、初始化、
+ > 写 spec、配置 LLM、跑全流程 pipeline 到出合规证据包的完整操作指南。
+ 
+ ---
+ 
+-## ⚡ Quick Start — 3 Commands
++## ⚡ Quick Start — 4 Commands
++
++> `yuleosh` 尚未发布到 PyPI，第 1 步用源码安装（Python 3.12 或 3.13）。
+ 
+ ```bash
+-# Step 1: Install (15 seconds)
+-pip install yuleosh
++# Step 1: Install from source (~1 minute)
++git clone https://github.com/frisky1985/yuleOSH.git
++cd yuleOSH && python3.12 -m venv .venv && source .venv/bin/activate && pip install -e .
+ 
+ # Step 2: Initialize a project (15 seconds)
+ yuleosh init my-project
+ 
+-# Step 3: Run the full pipeline (90 seconds)
++# Step 3: Provide an LLM API key — AI steps fail without one
++export LLM_API_KEY=sk-...   # 也支持 DEEPSEEK_API_KEY / OPENAI_API_KEY / ARK_API_KEY
++
++# Step 4: Run the full pipeline
+ cd my-project && yuleosh pipeline run docs/spec.md
+ ```
+ 
+-**3 commands. 2 minutes. From spec to an evidenced firmware project.**  
+-No MCU board, no compiler setup, no document reading required.
++**4 commands. From spec to an evidenced firmware project.**  
++AI 步骤需要上面任一 LLM Key；只想先看流程可用 `yuleosh pipeline run --mock docs/spec.md`（mock 产物不可用于审计）。
++交叉编译 / MISRA / QEMU 相关步骤还需要 `arm-none-eabi-gcc`、`cppcheck`、`qemu` 等工具链，缺失时会显式 skip 或标红。
+ 
+ ---
+ 
+ ## 🎬 Demo — Try the UART Demo
+ 
+-```bash
+-pip install yuleosh
+-yuleosh demo uart
+-cd uart-demo && yuleosh pipeline run --mock docs/spec.md
+-```
++> ⚠️ **已知问题**：本仓库当前缺少 UART demo 的模板源（`src/demos/` 未随仓库提供），
++> `yuleosh demo uart` 会创建 `demos/uart` 目录但**不落任何源码文件**，随后的 `pipeline run --mock` 会因缺少
++> `docs/spec.md` 而失败。修复前请改用 `yuleosh template list` + `yuleosh project init <name>` 起一个真实工程。
+ 
+-Output you'll see:
+-```
+-Hello from yuleOSH Demo UART
+-demo UART ready — send characters to echo
+-[yuleOSH] alive — 5s
+-[yuleOSH] alive — 10s
++```bash
++yuleosh demo uart            # 产物目录：./demos/uart（不是 uart-demo）
++cd demos/uart && yuleosh pipeline run --mock docs/spec.md
+ ```
+ 
+ ---
+@@ -108,10 +111,10 @@ demo UART ready — send characters to echo
+ Structured requirements using RFC 2119 keywords (`SHALL`/`SHOULD`/`MAY`) with `GIVEN`/`WHEN`/`THEN` scenarios. Auto-validates, diffs, and traces every requirement through design → code → test.
+ 
+ ### 🔍 AI Code Review
+-Parallel 4-agent review matrix covering architecture, domain correctness, coding style, and test coverage. Includes 8 embedded-C static analysis checks plus resource usage prediction (stack, heap, flash, RAM).
++Sequential 4-reviewer matrix (architecture → domain correctness → coding style → test coverage; findings also carry a `security` category), used as a blocking review. Includes 8 embedded-C static analysis checks plus resource usage prediction (stack, heap, flash, RAM).
+ 
+ ### 🔧 Hardware-in-the-Loop
+-Built-in adapters for **OpenOCD** (STM32), **JLink** (ARM Cortex-M), and **esptool** (ESP32). Auto-flash, serial monitor, and GDB debugging — one command away.
++Built-in adapters for **OpenOCD** (STM32), **JLink** (ARM Cortex-M), and **esptool** (ESP32) plus serial-monitor and GDB wrappers, exposed as a Python API (`yuleosh.hardware`). 当前版本尚未提供独立 CLI 子命令，刷写/监视需由代码或插件调用。
+ 
+ ### ☁️ SaaS Dashboard
+ Next.js web dashboard with PostgreSQL multi-tenant storage, JWT authentication, org/project isolation, and real-time pipeline monitoring.
+@@ -158,7 +161,7 @@ Test Planning → Code Review → CI Run → Evidence Pack → Deployment
+                               ▼                       ▼                    ▼
+                       SHALL/SHOULD/MAY         25-Gate                C + Python
+                       + GIVEN/WHEN/THEN        (G0-G24) over          Firmware
+-                                                102 execution steps
++                                                104 execution steps
+                                                                          │
+                               ┌──────────────────────────────────────────┘
+                               ▼
+@@ -176,11 +179,12 @@ Test Planning → Code Review → CI Run → Evidence Pack → Deployment
+                     └─────────────────┘                                          │
+                                                                                   ▼
+                                                                          ┌──────────────────┐
+-                                                                         │  Deploy Hardware │
++                                                                         │  Deploy / Verify  │
++                                                                         │  QEMU 仿真(默认)  │
+                                                                          │  OpenOCD / JLink  │
+-                                                                         │  / esptool        │
+-                                                                         │  (可选后端, 默认   │
+-                                                                         │   QEMU 仿真)      │
++                                                                         │  / esptool 适配器 │
++                                                                         │  (库 API，暂未接 │
++                                                                         │   CLI 子命令)     │
+                                                                          └──────────────────┘
+ ```
+ 
+@@ -197,9 +201,9 @@ Test Planning → Code Review → CI Run → Evidence Pack → Deployment
+ </details>
+ 
+ <details>
+-<summary><strong>2. Agent Pipeline</strong> — 25-gate orchestration (G0-G24) over 102 execution steps (ASPICE V-model)</summary>
++<summary><strong>2. Agent Pipeline</strong> — 25-gate orchestration (G0-G24) over 104 execution steps (ASPICE V-model)</summary>
+ 
+-- 25-gate orchestration (G0-G24) over 102 deterministic execution steps: spec → SDD → DDD → code → test → review → release
++- 25-gate orchestration (G0-G24) over 104 deterministic execution steps (`PIPELINE_STEPS` registry length): spec → SDD → DDD → code → test → review → release
+ - Full ASPICE process coverage — 47 process areas: SWE.1~6, SYS.1~5, HWE.1~4, MLE.1~4, SUP.1~10, MAN.1~6, ACQ.1~4, SPL.1~2, PIM.1~3, REU.1~2, VAL.1
+ - Every process area has a deterministic generation step plus a deterministic review gate (no auto-green without evidence)
+ - LLM-agnostic client (OpenAI-compatible API)
+@@ -246,7 +250,7 @@ Test Planning → Code Review → CI Run → Evidence Pack → Deployment
+ | Usage/Billing | `src/yuleosh/usage/` `src/yuleosh/billing/` | Metering + Stripe gateway (for SaaS) |
+ | Auth/RBAC/Audit | `src/yuleosh/api/` `src/yuleosh/rbac/` `src/yuleosh/audit/` | JWT auth + role-based access + audit log |
+ | ALM | `src/yuleosh/alm/` | ALM tool integration (Jira/linear etc.) |
+-| CLI | `src/yuleosh/cli/` | 25 subcommands (`pipeline`/`skills`/`kg`/`kpi`/`coverage`/…) |
++| CLI | `src/yuleosh/cli/` | 42 top-level subcommands (`pipeline`/`skills`/`kg`/`kpi`/`coverage`/`methodology`/`audit`/…) |
+ | API | `src/yuleosh/api/` | Modular REST API v1 (14+ resource handlers, HMAC webhooks) |
+ | Dashboard UI | `frontend/` | Next.js web dashboard |
+ | Preview | `src/yuleosh/preview/` | Pre-pipeline analysis & scoring |
+@@ -262,6 +266,9 @@ Test Planning → Code Review → CI Run → Evidence Pack → Deployment
+ | Any ARM Cortex-M | JLinkExe | JLinkGDBServer |
+ | Custom | Plugin API | Plugin API |
+ 
++> 刷写 / 串口监视 / 调试适配器当前以 Python API（`yuleosh.hardware`）形式提供，**尚无独立 CLI 子命令**，
++> 需要由代码或插件调用；流水线内的验证默认走 QEMU 仿真。
++
+ ---
+ 
+ ## Directory Layout
+@@ -270,7 +277,7 @@ Test Planning → Code Review → CI Run → Evidence Pack → Deployment
+ yuleOSH/
+ ├── src/yuleosh/
+ │   ├── spec/          OpenSpec parser, validator, differ
+-│   ├── pipeline/      Agent pipeline orchestrator (102 steps, 25 gates)
++│   ├── pipeline/      Agent pipeline orchestrator (104 steps, 25 gates)
+ │   ├── ci/            3-layer CI/CD with dependency chaining
+ │   ├── review/        multi-role review matrix + external agent dual-track + resource predictor
+ │   ├── codegen/       D3 code generation + compile verify + auto-repair
+@@ -283,7 +290,7 @@ yuleOSH/
+ │   ├── plugins/       Plugin registry + sandbox
+ │   ├── api/           Modular REST API v1 (JWT + HMAC webhooks)
+ │   ├── ui/            Dashboard server (auth, routes)
+-│   ├── cli/           CLI subcommands (25)
++│   ├── cli/           CLI subcommands (42)
+ │   ├── loop_engine/   Loop Engineering 4 closed loops
+ │   ├── knowledge_graph/  KG store (SQLite/PostgreSQL)
+ │   ├── kb/            Knowledge base store
+@@ -296,7 +303,7 @@ yuleOSH/
+ ├── desktop/           Electron desktop app
+ ├── vscode-extension/  VS Code extension
+ ├── projects/          Demo/sandbox projects (demo-project, my-project, test-proj, test-dogfood)
+-├── tests/             12589+ tests (392 files, all passing)
++├── tests/             16472 tests (703 files)
+ ├── docs/              Documentation by domain
+ │   ├── architecture/  System architecture, specs
+ │   ├── compliance/    MISRA/ISO26262/cybersecurity evidence
+@@ -343,17 +350,23 @@ See [docs/specs-directory-structure.md](docs/specs-directory-structure.md) for m
+ ```bash
+ git clone https://github.com/frisky1985/yuleOSH.git
+ cd yuleOSH
+-cp deploy/.env.production.example deploy/.env.production
+-# Edit deploy/.env.production with your secrets
++cp deploy/.env.production.example deploy/.env
++# Edit deploy/.env with your secrets (compose reads deploy/.env via env_file)
+ docker compose -f deploy/docker-compose.yml up -d
+ ```
+ 
+-### pip Install (Standalone CLI)
++> compose 固定读取 **`deploy/.env`**（见 `deploy/docker-compose.yml` 的 `env_file`），并强制要求
++> `YULEOSH_DB_PASSWORD`；未提供时 `up -d` 会在变量插值阶段直接报错退出。
++
++### Install from Source (standalone CLI)
+ 
+ ```bash
+-pip install yuleosh
++# `pip install yuleosh` 尚未发布到 PyPI；当前唯一可用安装方式是源码安装
++git clone https://github.com/frisky1985/yuleOSH.git
++cd yuleOSH && pip install -e .
+ yuleosh init my-project
+-yuleosh pipeline run docs/spec.md
++export LLM_API_KEY=sk-...     # pipeline 的 AI 步骤必需
++cd my-project && yuleosh pipeline run docs/spec.md
+ ```
+ 
+ ### One-Line Install (Full Suite)
+@@ -362,36 +375,51 @@ yuleosh pipeline run docs/spec.md
+ curl -fsSL https://raw.githubusercontent.com/frisky1985/yuleOSH/main/install.sh | bash
+ ```
+ 
+-### From Source
++### From Source (development setup)
+ 
+ ```bash
+ git clone https://github.com/frisky1985/yuleOSH.git
+ cd yuleOSH
+ # Python 3.12 首选；未装 3.12 时 3.13 亦可（两者均验证通过）
+ python3.12 -m venv .venv && source .venv/bin/activate
+-pip install -e ".[dev]"
+-yuleosh init .
+-yuleosh help
++pip install -e .
++yuleosh --help
+ ```
+ 
++> **`.[dev]` 的问题**：`pip install -e ".[dev]"` 在 Linux + Python 3.13 上会因 `pgserver>=0.1.4`
++> 无可安装分发而失败；且 `dev` extra 不含 SaaS 依赖（`pyjwt`/`bcrypt`），缺失时 6 个测试文件无法收集。
++> 测试环境请用下面 `Run Tests` 的安装命令。
++
+ ### Run Tests
+ 
+ ```bash
+-# macOS 默认 fd 限制 256，全量测试 + coverage 会耗尽文件描述符导致
+-# coverage 收尾报 "unable to open database file"。先提高限制再跑：
++# 1) 安装测试依赖（避开 .[dev] 的 pgserver 依赖）
++pip install pytest pytest-cov pytest-mock pytest-asyncio pytest-randomly numpy sqlite-vec \
++            pyjwt bcrypt psycopg2-binary
++
++# 2) macOS 默认 fd 限制 256，全量测试 + coverage 会耗尽文件描述符导致
++#    coverage 收尾报 "unable to open database file"。先提高限制再跑：
+ ulimit -n 4096
+ pytest tests/ --cov=src/yuleosh
+ ```
+ 
++> 当前测试规模：703 个测试文件 / 16472 个用例。未声明依赖 `requests` 时，`tests/test_alm_jira.py`
++> 与 `tests/test_alm_polarion.py` 会有 6 个用例失败（ALM 集成依赖 `requests`，见 `pyproject.toml`）。
++
+ ---
+ 
+ ## Pricing & Editions
+ 
+-yuleOSH offers multiple editions tailored to different needs. The open source edition is free under the Elastic License 2.0; commercial editions are priced by team size and deployment model — [contact sales](mailto:sales@yuleosh.com) for a quote.
++yuleOSH offers multiple editions tailored to different needs. The free edition is source-available under the license shipped in [LICENSE](LICENSE); commercial editions are priced by team size and deployment model — [contact sales](mailto:sales@yuleosh.com) for a quote.
++
++> ⚠️ **许可标识待统一**：`LICENSE` 文件标题为 "Elastic License 2.0"，但正文是标准的 MIT 风格条款
++> （"Permission is hereby granted, free of charge … THE SOFTWARE IS PROVIDED 'AS IS'"），全文无 Elastic 2.0 的限制性条款。
++> 在法务确认并统一之前，请以 `LICENSE` **正文**为准，本文档与包元数据中的 "Elastic License 2.0" 标识不代表最终授权方式；
++> Elastic License 2.0 亦非 OSI 认证的开源许可。
+ 
+ | Edition | Price | Best For |
+ |:--------|:------|:---------|
+-| **Open Source** (Elastic License 2.0) | Free | Individual developers, open-source projects |
++| **Free / source-available**（许可正文见 `LICENSE`） | Free | Individual developers, open-source projects |
+ | **Team / Pro** | Contact sales | Embedded teams needing ASPICE compliance + full pipeline |
+ | **Enterprise** | Contact sales | Large organizations needing private deployment + RMB contract support |
+ 
+@@ -407,10 +435,16 @@ yuleOSH offers multiple editions tailored to different needs. The open source ed
+ | v1.0.0 | Production — HIL adapter, plugin marketplace, scaling | ✅ |
+ | v2.x | SaaS multi-tenant, knowledge graph, enterprise modules | ✅ |
+ | v3.0.0 | Loop Engineering — 4 closed-loop feedback (defect/FMEA/KPI/KG) | ✅ |
+-| v3.3.0 | Production sprint — quality gates, ASPICE evidence, coverage 76% | ✅ |
+-| v3.4.x | D3 codegen loop + Skills library + coverage 83% + ultra-review P0 security | ✅ |
+-| v3.5.0 | Coverage 85-90% + P1/P2 backlog from ultra-review + SaaS GA | 🚧 |
+-| v4.0.0 | Cloud — multi-region, data residency, managed hosting | 📋 |
++| v3.3.0 | Production sprint — quality gates, ASPICE evidence | ✅ |
++| v3.4.x | D3 codegen loop + Skills library + ultra-review P0 security | ✅ |
++| v3.5.x – v3.9.x | Coverage hardening + yuleDKCS pilot + toolchain/cross-compile hardening | ✅ |
++| v3.10.x – v3.12.x | L1 行为约束 + L2 方法论契约门禁 + L3-B 门禁引擎；混合语言 CI（Go/Python/C MISRA） | ✅ |
++| v3.13.0 – v3.15.0 | 多 Agent 隔离 + 统一 LLM 入口 + Claude/Codex 双外部 Agent 协作 | ✅ |
++| v4.0.0 | 云端沙箱隔离 + RAG 知识库 + Memory 反思闭环（2026-08-21） | ✅ |
++| v4.1.0 | 见 `CHANGELOG.md`（2026-08-31） | ✅ |
++| v4.2.x | 当前版本（4.2.1，2026-09-02 起） | ✅ |
++
++> 下一版本计划见 `CHANGELOG.md` 的 `[Unreleased]` 段与仓库 issue。
+ 
+ ---
+ 
+@@ -443,7 +477,10 @@ yuleosh audit verify --json
+ 
+ ## License
+ 
+-Elastic License 2.0 — see [LICENSE](LICENSE) for details. Copyright (c) 2025 frisky1985.
++许可条款以 [LICENSE](LICENSE) 正文为准。Copyright (c) 2025 frisky1985.
++
++> ⚠️ 该文件标题为 "Elastic License 2.0"，正文却是标准 MIT 风格条款；两者不一致，
++> 待法务确认后统一（详见上文 "Pricing & Editions" 的说明）。请勿仅凭标题判断授权方式。
+ 
+ ---
+ 
+@@ -482,18 +519,24 @@ Elastic License 2.0 — see [LICENSE](LICENSE) for details. Copyright (c) 2025 f
+ 
+ ## 快速开始
+ 
++> `yuleosh` 尚未发布到 PyPI，第一步用源码安装（Python 3.12 或 3.13）。
++
+ ```bash
+-# 第一步：安装（15秒）
+-pip install yuleosh
++# 第一步：源码安装（约 1 分钟）
++git clone https://github.com/frisky1985/yuleOSH.git
++cd yuleOSH && python3.12 -m venv .venv && source .venv/bin/activate && pip install -e .
+ 
+ # 第二步：初始化项目（15秒）
+ yuleosh init my-project
+ 
+-# 第三步：运行完整流水线（90秒）
++# 第三步：配置 LLM API Key（缺少时 AI 步骤会直接失败）
++export LLM_API_KEY=sk-...   # 也支持 DEEPSEEK_API_KEY / OPENAI_API_KEY / ARK_API_KEY
++
++# 第四步：运行完整流水线
+ cd my-project && yuleosh pipeline run docs/spec.md
+ ```
+ 
+-**三行命令，两分钟，从零到固件。**
++**四步，从需求到带证据的固件工程。** 只想先看流程可用 `yuleosh pipeline run --mock docs/spec.md`（mock 产物不可用于审计）；交叉编译 / MISRA / QEMU 步骤另需 `arm-none-eabi-gcc`、`cppcheck`、`qemu` 等工具链。
+ 
+ ---
+ 
+@@ -503,10 +546,10 @@ cd my-project && yuleosh pipeline run docs/spec.md
+ 结构化需求，使用 RFC 2119 关键字（`SHALL`/`SHOULD`/`MAY`）配合 `GIVEN`/`WHEN`/`THEN` 场景。自动验证、差异对比、全链路追溯。
+ 
+ ### 🔍 AI 代码审查
+-四代理并行审查矩阵覆盖架构、领域正确性、代码风格和测试覆盖率。8项嵌入式C静态分析 + 资源使用预测。
++四代理**串行**审查矩阵（架构 → 领域正确性 → 代码风格 → 测试覆盖率；finding 另含 `security` 分类），作为阻塞式评审。8 项嵌入式 C 静态分析 + 资源使用预测。
+ 
+ ### 🔧 硬件在环
+-内置 **OpenOCD**（STM32）、**JLink**（ARM Cortex-M）、**esptool**（ESP32）适配器。一条命令即可自动刷写、监视串口、启动GDB调试。
++内置 **OpenOCD**（STM32）、**JLink**（ARM Cortex-M）、**esptool**（ESP32）适配器以及串口监视、GDB 封装，以 Python API（`yuleosh.hardware`）形式提供；当前版本尚未提供独立 CLI 子命令，刷写/监视需由代码或插件调用。
+ 
+ ### ☁️ SaaS 管理面板
+ Next.js 管理面板 + PostgreSQL 多租户存储 + JWT 认证 + 组织/项目隔离 + 流水线实时监控。
+@@ -562,6 +605,9 @@ Next.js 管理面板 + PostgreSQL 多租户存储 + JWT 认证 + 组织/项目
+ | ARM Cortex-M 系列 | JLinkExe | JLinkGDBServer |
+ | 自定义平台 | 插件 API | 插件 API |
+ 
++> 刷写 / 串口监视 / 调试适配器当前以 Python API（`yuleosh.hardware`）形式提供，**尚无独立 CLI 子命令**，
++> 需由代码或插件调用；流水线内的验证默认走 QEMU 仿真。
++
+ ---
+ 
+ ## 目录结构
+@@ -573,7 +619,7 @@ yuleOSH/
+ ├── desktop/        Electron 桌面端
+ ├── vscode-extension/  VS Code 扩展
+ ├── projects/       演示/沙盒项目（demo-project、my-project、test-proj、test-dogfood）
+-├── tests/          12589+ 测试（392 文件，全部通过）
++├── tests/          16472 个测试（703 文件）
+ ├── docs/           按领域分类文档
+ │   ├── architecture/  系统架构、规格
+ │   ├── compliance/    MISRA/ISO26262/网络安全证据
+@@ -620,17 +666,23 @@ specs/
+ ```bash
+ git clone https://github.com/frisky1985/yuleOSH.git
+ cd yuleOSH
+-cp deploy/.env.production.example deploy/.env.production
+-# 编辑 deploy/.env.production 填入密钥
++cp deploy/.env.production.example deploy/.env
++# 编辑 deploy/.env 填入密钥（compose 通过 env_file 固定读取 deploy/.env）
+ docker compose -f deploy/docker-compose.yml up -d
+ ```
+ 
+-### pip 安装（CLI 模式）
++> `deploy/docker-compose.yml` 强制要求 `YULEOSH_DB_PASSWORD`；未在 `deploy/.env` 提供时，
++> `up -d` 会在变量插值阶段直接报错退出。
++
++### 源码安装（CLI 模式）
+ 
+ ```bash
+-pip install yuleosh
++# `pip install yuleosh` 尚未发布到 PyPI，当前唯一的安装方式是源码安装
++git clone https://github.com/frisky1985/yuleOSH.git
++cd yuleOSH && pip install -e .
+ yuleosh init my-project
+-yuleosh pipeline run docs/spec.md
++export LLM_API_KEY=sk-...     # pipeline 的 AI 步骤必需
++cd my-project && yuleosh pipeline run docs/spec.md
+ ```
+ 
+ ### 一键安装（完整套件）
+@@ -639,25 +691,42 @@ yuleosh pipeline run docs/spec.md
+ curl -fsSL https://raw.githubusercontent.com/frisky1985/yuleOSH/main/install.sh | bash
+ ```
+ 
+-### 源码安装
++### 源码安装（开发模式）
+ 
+ ```bash
+ git clone https://github.com/frisky1985/yuleOSH.git
+ cd yuleOSH
++python3.12 -m venv .venv && source .venv/bin/activate
+ pip install -e .
+ yuleosh init .
+-yuleosh help
++yuleosh --help
+ ```
+ 
++**跑测试**（注意：`pip install -e ".[dev]"` 在 Linux + Python 3.13 上会因 `pgserver>=0.1.4`
++无可安装分发而失败，且 `dev` extra 不含 `pyjwt`/`bcrypt`，缺失时 6 个测试文件无法收集）：
++
++```bash
++pip install pytest pytest-cov pytest-mock pytest-asyncio pytest-randomly numpy sqlite-vec \
++            pyjwt bcrypt psycopg2-binary
++ulimit -n 4096          # macOS 默认 fd 限制 256，全量测试 + coverage 会耗尽
++pytest tests/ --cov=src/yuleosh
++```
++
++当前测试规模：703 个测试文件 / 16472 个用例。
++
+ ---
+ 
+ ## 定价与版本
+ 
+-yuleOSH 提供多个版本。开源版基于 Elastic License 2.0 免费使用；商业版按团队规模与部署方式定价，请 [联系销售](mailto:sales@yuleosh.com) 获取报价。
++yuleOSH 提供多个版本。免费版以 [LICENSE](LICENSE) 所列条款提供（源码可得），商业版按团队规模与部署方式定价，请 [联系销售](mailto:sales@yuleosh.com) 获取报价。
++
++> ⚠️ **许可标识待统一**：`LICENSE` 文件标题为 "Elastic License 2.0"，正文却是标准 MIT 风格条款，
++> 全文无 Elastic 2.0 的限制性条款。法务确认并统一前，请以 `LICENSE` **正文**为准；
++> 另需注意 Elastic License 2.0 并非 OSI 认证的开源许可。
+ 
+ | 版本 | 定价 | 适用场景 |
+ |:-----|:-----|:---------|
+-| **开源版** (Elastic License 2.0) | 免费 | 个人开发者、开源项目 |
++| **免费版 / source-available**（条款见 `LICENSE` 正文） | 免费 | 个人开发者、开源项目 |
+ | **团队版 / Pro** | 联系销售 | 嵌入式合规团队，全功能流水线 |
+ | **企业版** | 联系销售 | 大型企业，私有化部署 + 人民币合同支持 |
+ 
+@@ -679,11 +748,16 @@ yuleOSH 提供多个版本。开源版基于 Elastic License 2.0 免费使用；
+ | v3.6.x | 架构/质量冲刺 + yuleDKCS 试点 | ✅ |
+ | v3.7.x | 工具链 + 交叉编译加固 | ✅ |
+ | v3.8.x | 量产冲刺 + 门禁体系 | ✅ |
+-| v3.9.x | 全量测试 10017 passed / 0 failed，覆盖率 84.17% | ✅ |
++| v3.9.x | 全量测试与持续集成加固 | ✅ |
+ | v3.10.x | 方法论约束层（L1）+ 真实 LLM 集成 + CI 门禁复活 | ✅ |
+ | v3.11.0 | 方法论契约门禁（L2）可执行化 | ✅ |
+-| v3.12.x | 方法论平台化（L3-B 门禁引擎）+ 混合语言 CI（Go/Python/C MISRA）+ yuleDKCS 690→0 违规 | ✅ |
+-| v4.0.0 | 云端—多区域、数据驻留、托管服务 | 📋 |
++| v3.12.x | 方法论平台化（L3-B 门禁引擎）+ 混合语言 CI（Go/Python/C MISRA） | ✅ |
++| v3.13.0 – v3.15.0 | 多 Agent 隔离 + 统一 LLM 入口 + Claude/Codex 双外部 Agent 协作 | ✅ |
++| v4.0.0 | 云端沙箱隔离 + RAG 知识库 + Memory 反思闭环（2026-08-21） | ✅ |
++| v4.1.0 | 见 `CHANGELOG.md`（2026-08-31） | ✅ |
++| v4.2.x | 当前版本（4.2.1，2026-09-02 起） | ✅ |
++
++> 下一版本计划见 `CHANGELOG.md` 的 `[Unreleased]` 段与仓库 issue。
+ 
+ ---
+ 
+@@ -720,9 +794,9 @@ yuleOSH 提供多个版本。开源版基于 Elastic License 2.0 免费使用；
+ 
+ ## 合规评级说明（话术修正）
+ 
+-审计报告（`yuleosh audit-report`）中的 **E1–E3 等级是"证据覆盖度"分级**：由通过状态
+-证据占该过程维度证据总数的比例计算得出（E3 ≥90% 且零失败 / E2 ≥70% 且失败 <20% /
+-E1 ≥30% / NI 无证据或 <30%）。
++审计报告（`python -m yuleosh.report.audit_report`，尚未注册为 `yuleosh` 子命令）中的
++**E1–E3 等级是"证据覆盖度"分级**：由通过状态证据占该过程维度证据总数的比例计算得出
++（E3 ≥90% 且零失败 / E2 ≥70% 且失败 <20% / E1 ≥30% / NI 无证据或 <30%）。
+ 
+ **E1–E3 不是 Automotive SPICE 能力等级（Capability Level），也不代表任何正式评估
+ 结论**（如 CL1 等），仅用于内部量化"证据链是否完整"。如需正式 ASPICE 评估，请咨询
+@@ -738,7 +812,10 @@ yuleOSH 是一款 ASPICE 合规辅助工具，不替代正式的 ASPICE 认证
+ 
+ ## 许可证
+ 
+-Elastic License 2.0 — 详见 [LICENSE](LICENSE)。Copyright (c) 2025 frisky1985。
++许可条款以 [LICENSE](LICENSE) 正文为准。Copyright (c) 2025 frisky1985。
++
++> ⚠️ 该文件标题为 "Elastic License 2.0"，正文却是标准 MIT 风格条款，两者不一致，
++> 待法务确认后统一（详见上文"定价与版本"的说明）。
+ 
+ ---
+ 
