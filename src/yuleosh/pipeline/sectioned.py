@@ -136,19 +136,31 @@ def generate_section(
     usage_sink: dict | None = None,
 ) -> str:
     """Generate exactly one chapter; retry once when the chapter is truncated."""
-    base = (
-        f"{user_prompt}\n\n"
-        "## 本次任务：只写一章\n"
-        f"章节标题：{title}\n"
-        f"本章要点：{detail or '（见上方需求）'}\n"
-        f"已完成章节：{', '.join(done_titles) or '（无）'}\n"
-        "要求：\n"
-        f"1. 只输出本章正文，篇幅 {max_lines // 2}~{max_lines} 行；\n"
-        f"2. 以 `## {title}` 作为本章标题，不要输出文档一级标题；\n"
-        "3. 不得省略、不得使用省略号/TODO/占位实现，表格必须闭合；\n"
-        "4. 不要重复其它章节已写的内容。\n"
-    )
-    prompt = base
+
+    def _prompt(lines: int, *, compress: bool = False) -> str:
+        text = (
+            f"{user_prompt}\n\n"
+            "## 本次任务：只写一章\n"
+            f"章节标题：{title}\n"
+            f"本章要点：{detail or '（见上方需求）'}\n"
+            f"已完成章节：{', '.join(done_titles) or '（无）'}\n"
+            "要求：\n"
+            f"1. 只输出本章正文，篇幅 {max(20, lines // 2)}~{lines} 行；\n"
+            f"2. 以 `## {title}` 作为本章标题，不要输出文档一级标题；\n"
+            "3. 不得省略、不得使用省略号/TODO/占位实现，表格必须闭合；\n"
+            "4. 不要重复其它章节已写的内容。\n"
+        )
+        if compress:
+            # 表格型章节容易在 1 万 tokens 处仍收不了口（实测 test-planning /
+            # development 各丢 2 章）：重试时明确要求"聚合而不是铺开"。
+            text += (
+                "5. 上一版因内容过多被截断：本章必须压缩到能完整收口——"
+                "每个需求最多 1 行、每张表不超过 20 行、单元格不超过 60 字；"
+                "宁可合并同类条目，也不得留半截表格。\n"
+            )
+        return text
+
+    prompt = _prompt(max_lines)
     body = ""
     signals: list[str] = []
     budget = max_tokens
@@ -161,22 +173,88 @@ def generate_section(
             return body
         if attempt == 0:
             # 同一预算重试 = 大概率再截断一次；把预算上调后再试（有上限，
-            # 避免一步吃掉整轮时间预算）。
+            # 避免一步吃掉整轮时间预算），同时压缩章节体量。
             raised = min(int(budget * 1.6), MAX_SECTION_TOKENS)
+            retry_lines = max(60, max_lines // 2)
             log.warning(
-                "sectioned '%s': 章节「%s」被截断（%s）— 预算 %d→%d 重试 1/1",
+                "sectioned '%s': 章节「%s」被截断（%s）— 预算 %d→%d、"
+                "篇幅上限 %d→%d 行，重试 1/1",
                 step, title, "; ".join(signals), budget, raised,
+                max_lines, retry_lines,
             )
             budget = raised
-            prompt = base + truncation_retry_suffix(
+            prompt = _prompt(retry_lines, compress=True) + truncation_retry_suffix(
                 signals,
-                extra_rules=(f"本章必须完整闭合，控制在 {max_lines} 行以内",),
+                extra_rules=(f"本章必须完整闭合，控制在 {retry_lines} 行以内",),
             )
     log.warning(
         "sectioned '%s': 章节「%s」重试后仍被截断（%s）— 丢弃该章",
         step, title, "; ".join(signals),
     )
     return ""
+
+
+def _ensure_heading(body: str, heading: str) -> str:
+    """章节标题由工具补齐：模型漏写或自拟标题时不得影响机器契约。"""
+    lines = body.splitlines()
+    first = next((ln for ln in lines if ln.strip()), "")
+    if heading.lower() in first.lower():
+        return body
+    if re.match(r"^#{1,3}\s+", first.strip()):
+        # 模型自拟了一个标题（如 `## 1. 测试策略`）：丢掉它，换成契约标题。
+        start = lines.index(first) + 1
+        body = "\n".join(lines[start:]).strip()
+    return f"## {heading}\n\n{body}"
+
+
+def generate_heading_sections(
+    session: PipelineSession,
+    step: str,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    headings: Sequence[str],
+    title: str,
+    max_tokens: int = 20000,
+    call_llm,
+    usage_sink: dict | None = None,
+) -> tuple[str, dict]:
+    """按**机器给定**的章节标题逐章生成（2027-01-02）。
+
+    为什么不让模型自己规划章节名：``test-planning`` 的校验要求章节标题逐字为
+    ``Test Strategy`` / ``Traceability Matrix`` / ``Coverage Targets`` /
+    ``Test Environment``，而章节规划器把标题翻译成「1. 测试策略与层级分配」——
+    内容齐全但标题对不上，整份计划被判"缺章节"。章节标题是**输出契约**的一
+    部分，不该交给模型即兴命名。
+
+    任何一章失败就整体放弃（返回空串），由调用方回退到单次生成 —— 缺一章的
+    测试计划不能当作完整交付。
+    """
+    per_section = max(4096, min(MAX_SECTION_TOKENS, max_tokens // max(2, len(headings))))
+    sections: list[str] = []
+    done: list[str] = []
+    for heading in headings:
+        body = generate_section(
+            session, step, system_prompt, user_prompt,
+            title=heading,
+            detail=f"本节必须完整覆盖系统提示中 `{heading}` 的要求",
+            done_titles=done,
+            max_tokens=per_section,
+            call_llm=call_llm,
+            usage_sink=usage_sink,
+        )
+        if not body:
+            log.warning("sectioned '%s': 契约章节「%s」生成失败 — 回退单次生成",
+                        step, heading)
+            return "", {}
+        sections.append(_ensure_heading(body, heading))
+        done.append(heading)
+    document = assemble(title, sections)
+    return document, {
+        "sections": len(sections),
+        "mode": "heading-locked",
+        "usage": usage_sink or {},
+    }
 
 
 def assemble(title: str, sections: Sequence[str]) -> str:

@@ -30,6 +30,7 @@ from yuleosh.pipeline.stages import timed_step, _call_llm, _parse_spec
 from yuleosh.llm.budget import resolve_max_tokens
 from yuleosh.pipeline.longdoc import generate_document
 from yuleosh.pipeline.sectioned import requirement_ids
+from yuleosh.pipeline.internal_verification import REQUIRED_TEST_PLAN_SECTIONS
 
 # C++ 泛化 (2026-08-21 A1 dogfood): 语言检测/seed 收集需识别 C++ 扩展名
 _CPP_EXTENSIONS = {".cpp", ".cc", ".cxx", ".c++"}
@@ -1073,6 +1074,9 @@ def step_test_planning(session: PipelineSession) -> str:
                 extra_rules=(
                     "test-plan.md 必须保留完整的用例表与需求追溯矩阵",
                 ),
+                # 章节标题是 test-planning.verify 的机器契约，由工具给定，
+                # 不让模型翻译成中文小标题（实测内容齐全却"缺章节"）。
+                required_headings=REQUIRED_TEST_PLAN_SECTIONS,
                 call_llm=_call_llm,
             )
         except Exception as e:  # noqa: BLE001
