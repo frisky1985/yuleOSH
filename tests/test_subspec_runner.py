@@ -111,27 +111,50 @@ def test_failure_aborts_remaining_slices(tmp_path):
     assert [s["status"] for s in summary["slices"]] == ["verified", "failed"]
 
 
-def test_skipped_slices_recorded_when_aborted(tmp_path):
+def test_failure_only_blocks_dependents(tmp_path):
+    """Phase 4 失败隔离：一个切片失败只阻断其下游，独立切片继续执行。
+
+    旧行为是 ``aborted=True`` 一路中止 —— 01-can 失败会把毫不相关的 05-pos
+    也记成 skipped，既浪费生成，也看不清到底哪儿坏了。
+    """
     root = _prepare(tmp_path)
     index = json.loads((root / "index.json").read_text("utf-8"))
     index["order"] = ["00-contracts", "01-pos", "02-mem"]
-    (root / "02-mem").mkdir()
-    (root / "02-mem" / "spec.md").write_text("# 子 Spec：mem\n", encoding="utf-8")
+    index["slices"] = [
+        {"slice_id": "00-contracts", "depends_on": []},
+        {"slice_id": "01-pos", "depends_on": ["00-contracts"]},
+        {"slice_id": "02-mem", "depends_on": []},
+    ]
+    for slice_id in ("01-pos", "02-mem"):
+        (root / slice_id).mkdir(exist_ok=True)
+        (root / slice_id / "spec.md").write_text(
+            f"# 子 Spec：{slice_id}\n\n### SCM-X-001: x\n- SHALL do\n",
+            encoding="utf-8",
+        )
     (root / "index.json").write_text(json.dumps(index), encoding="utf-8")
 
     prompts: list[str] = []
     calls: list[str] = []
 
+    class _SelectiveEngine(_FakeEngine):
+        def generate(self, session, system_prompt, user_prompt):
+            if session.name == "00-contracts":
+                self.calls.append(session.name)
+                raise RuntimeError("boom")
+            return super().generate(session, system_prompt, user_prompt)
+
     def factory(code_root):
-        return _FakeEngine(code_root, prompts, calls, slice_name="x", fail=True)
+        return _SelectiveEngine(code_root, prompts, calls, slice_name="x")
 
     summary = subspec_runner.run_subspecs(
         tmp_path, engine_factory=factory, syntax_check=False
     )
 
-    statuses = [s["status"] for s in summary["slices"]]
-    assert statuses == ["failed", "skipped", "skipped"]
-    assert "依赖已失效" in summary["slices"][1]["errors"][0]
+    statuses = {s["slice_id"]: s["status"] for s in summary["slices"]}
+    assert statuses["00-contracts"] == "failed"
+    assert statuses["01-pos"] == "skipped", "依赖失败的切片必须跳过"
+    assert statuses["02-mem"] == "verified", "独立切片不受前序失败影响"
+    assert "00-contracts" in summary["slices"][1]["errors"][0]
 
 
 def test_missing_index_raises(tmp_path):

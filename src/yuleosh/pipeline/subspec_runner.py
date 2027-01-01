@@ -493,7 +493,14 @@ def run_subspecs(
             done = set()
             previous_files = {}
 
-    aborted = False
+    # 失败隔离（2027-01-02 Phase 4）：一个切片失败只该阻断**它的下游**。
+    # 旧实现用 aborted=True 一路中止，01-can 失败会把毫不相关的 05-pos 也
+    # 记成 skipped —— 既浪费一轮生成，也让"到底哪儿坏了"更难看清。
+    depends_on = {
+        str(entry.get("slice_id")): list(entry.get("depends_on") or [])
+        for entry in index.get("slices", [])
+    }
+    failed_slices: set[str] = set()
     for slice_id in order:
         if slice_id in done:
             results.append(SliceResult(
@@ -505,14 +512,17 @@ def run_subspecs(
         if max_slices is not None and len(results) >= max_slices:
             break
         subspec_path = slices_root / slice_id / "spec.md"
-        if aborted:
-            results.append(SliceResult(slice_id, "skipped",
-                                       errors=["前序切片失败，依赖已失效"]))
+        blocked = sorted(set(depends_on.get(slice_id, [])) & failed_slices)
+        if blocked:
+            results.append(SliceResult(
+                slice_id, "skipped",
+                errors=["依赖切片失败，依赖已失效: " + ", ".join(blocked)],
+            ))
             continue
         if not subspec_path.exists():
             results.append(SliceResult(slice_id, "failed",
                                        errors=[f"缺少子 spec: {subspec_path}"]))
-            aborted = True
+            failed_slices.add(slice_id)
             continue
 
         subspec_text = subspec_path.read_text(encoding="utf-8")
@@ -643,7 +653,7 @@ def run_subspecs(
 
         results.append(entry)
         if entry.status != "verified":
-            aborted = True
+            failed_slices.add(slice_id)
 
     # 兜底（2026-12-30）：旧版本记录里跳过切片的 files 是空列表，用当前
     # 累积产物补齐，保证下游按 JSON 统计时与磁盘一致。
