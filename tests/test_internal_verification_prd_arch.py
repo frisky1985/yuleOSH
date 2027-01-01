@@ -7,6 +7,7 @@ architecture drift.  Mock mode uses the same contract; it is not exempt.
 """
 
 from __future__ import annotations
+from types import SimpleNamespace
 
 import hashlib
 import json
@@ -259,3 +260,53 @@ def test_prd_arch_verifier_remains_noop_for_unmapped_step(session):
     )
     assert result is None
     assert "development.verify" not in session.verification_independence
+
+
+# ── 2027-01-02: design 表容错 + drift 基线感知 ─────────────────────────
+
+
+def test_design_rows_tolerate_backticks_and_bold():
+    """`DES-001` / **DES-001** 是合法表格写法，不能判非法。"""
+    from yuleosh.pipeline.internal_verification import _parse_table_under
+
+    text = """### Design Units
+
+| DES-ID | Module | Satisfies | Interfaces |
+| --- | --- | --- | --- |
+| `DES-POS-001` | ScmPosition | **SCM-POS-001** | ScmPosition.h |
+"""
+    columns, rows = _parse_table_under(text, "design units")
+
+    assert rows[0]["des_id"] == "DES-POS-001"
+    assert rows[0]["satisfies"] == "SCM-POS-001"
+
+
+def test_drift_rule_is_baseline_aware(tmp_path):
+    """AUTOSAR 模板工程里出现 Rte_/BSW 不算过度设计；纯 C 工程仍算。"""
+    from yuleosh.pipeline.step_handlers.review_arch import (
+        _deterministic_drift_findings,
+    )
+
+    arch = "架构使用 Rte_ 与 BSW 组件"
+    spec = "系统 SHALL 控制座椅"
+
+    flagged = _deterministic_drift_findings(spec, arch)
+    assert any(f["rule"] == "ARCH-DRIFT-AUTOSAR" for f in flagged)
+
+    assert _deterministic_drift_findings(spec, arch, baseline_autosar=True) == []
+
+
+def test_project_baseline_detects_bsw(tmp_path):
+    from yuleosh.pipeline.internal_verification import _project_baseline_is_autosar
+
+    (tmp_path / "src" / "bsw").mkdir(parents=True)
+    (tmp_path / "src" / "bsw" / "Std_Types.h").write_text("// x\n", encoding="utf-8")
+
+    session = SimpleNamespace(project_dir=str(tmp_path))
+    assert _project_baseline_is_autosar(session) is True
+
+    plain = tmp_path / "plain"
+    (plain / "src").mkdir(parents=True)
+    assert _project_baseline_is_autosar(
+        SimpleNamespace(project_dir=str(plain))
+    ) is False

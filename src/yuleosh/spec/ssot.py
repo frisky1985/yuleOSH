@@ -33,8 +33,11 @@ _GENERIC_REQUIREMENT_ID_RE = re.compile(
 _GENERIC_SECTION_REQ_RE = re.compile(
     rf"^#{{2,4}}\s+({_GENERIC_REQUIREMENT_ID_PATTERN})\b", re.M
 )
-#: 设计单元 ID：DES-001 / DES-SWE-001 / DES-SYS-001
-DESIGN_UNIT_ID_RE = re.compile(r"\bDES-(?:SYS|SWE)?-?\d{3}\b")
+#: 设计单元 ID：DES-001 / DES-SYS-001 / DES-POS-001 / DES-SCM-POS-001
+#: 2027-01-02: 旧式 ``DES-(?:SYS|SWE)?-?\d{3}`` 只认 SYS/SWE 两个域，架构
+#: 文档按需求域命名（DES-POS-001 / DES-CAN-001）时被整表判非法 —— 域段
+#: 是合法的命名空间，放宽为任意大写域段序列。
+DESIGN_UNIT_ID_RE = re.compile(r"\bDES-(?:[A-Z0-9]+-)*\d{3}\b")
 #: 接口 ID：IF-001 / IF-HAL-001
 INTERFACE_ID_RE = re.compile(r"\bIF-[A-Z0-9-]*\d{3}\b")
 #: Design Units 表行：| DES-SWE-001 | module | SR-001, SR-002 | IF-HAL-001 |

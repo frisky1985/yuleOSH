@@ -47,7 +47,9 @@ def _mentions_hal(text: str) -> bool:
 
 
 def _deterministic_drift_findings(spec_content: str,
-                                  arch_content: str) -> list[dict]:
+                                  arch_content: str,
+                                  *,
+                                  baseline_autosar: bool = False) -> list[dict]:
     """确定性架构漂移检查（AUD-ASPICE-001 NC-05）。
 
     只做两条保守规则，避免误报：
@@ -67,7 +69,10 @@ def _deterministic_drift_findings(spec_content: str,
             "rule": "ARCH-DRIFT-HAL",
         })
     markers = [m for m in _AUTOSAR_MARKERS if m.lower() in arch_content.lower()]
-    if markers and "autosar" not in spec_low:
+    # 2027-01-02: 基线感知。工程本身是 AUTOSAR/BCM 模板（src/bsw 或
+    # yuleosh.yaml 声明）时，出现 Rte_/BSW/SWC 是"符合模板"，不是漂移；
+    # 否则每个用 AUTOSAR 模板的工程都会在这一步被判过度设计。
+    if markers and "autosar" not in spec_low and not baseline_autosar:
         findings.append({
             "severity": "major",
             "category": "Architecture/Scope",
@@ -162,7 +167,13 @@ def step_review_arch(session: PipelineSession) -> str:
         if not spec_content.strip() or "(spec file not found)" in spec_content:
             evidence_gaps.append("spec artifact missing or unreadable")
 
-        drift_findings = _deterministic_drift_findings(spec_content, architecture_content)
+        from yuleosh.pipeline.internal_verification import (
+            _project_baseline_is_autosar,
+        )
+        drift_findings = _deterministic_drift_findings(
+            spec_content, architecture_content,
+            baseline_autosar=_project_baseline_is_autosar(session),
+        )
         findings_json.extend(drift_findings)
 
         # AUD-ASPICE-001 NC-02: SSOT 拓扑闭环校验（悬空引用/孤儿需求/缺设计单元）

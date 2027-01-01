@@ -136,12 +136,23 @@ def _parse_table_under(text: str, heading_keyword: str) -> tuple[list[str], list
     columns = [_norm(c) for c in table_lines[0].strip("|").split("|")]
     rows: list[dict[str, str]] = []
     for raw in table_lines[2:]:  # skip header + separator
-        cells = [c.strip() for c in raw.strip("|").split("|")]
+        # 2027-01-02: 单元格常被写成 `DES-001` / **DES-001**，按字面取会让
+        # design_rows_complete 把合法 ID 判成非法（实测 4 行全红）。
+        cells = [_strip_inline_markup(c) for c in raw.strip("|").split("|")]
         row: dict[str, str] = {}
         for idx, col in enumerate(columns):
             row[col] = cells[idx] if idx < len(cells) else ""
         rows.append(row)
     return columns, rows
+
+
+def _strip_inline_markup(cell: str) -> str:
+    """去掉表格单元格里的行内标记：反引号 / 粗体 / 斜体。"""
+    text = cell.strip()
+    text = text.replace("`", "")
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    text = re.sub(r"__(.+?)__", r"\1", text)
+    return text.strip()
 
 
 def _parse_traceability_table(text: str) -> tuple[list[str], list[dict[str, str]]]:
@@ -738,6 +749,12 @@ _SYS_VERIFIERS = {
 _SUPER_SECTIONS = (
     "Situation", "Understanding", "Problem", "Execution", "Resources", "Priority",
 )
+#: architecture.md 必备章节（顺序即检查顺序）。补写逻辑
+#: （``pipeline/doc_repair.py``）复用同一清单，避免两份定义漂移。
+ARCH_REQUIRED_SECTIONS = (
+    "Project Overview", "Directory Structure", "Bounded Contexts",
+    "Architecture Decision Records", "Key Design Considerations", "Design Units",
+)
 #: Requirement-ID grammar shared by the traceability regexes below:
 #: ``SR-001`` / ``BCM-DOOR-001`` / ``SYS-REQ-001.1``.  The middle segment is
 #: not limited to four letters — ECU specs use ``LIGHT`` / ``WIPER`` / ``POWER``
@@ -959,6 +976,32 @@ def verify_prd(session, doc_path: str) -> dict[str, Any]:
     )
 
 
+def _project_baseline_is_autosar(session) -> bool:
+    """工程模板是否本身就是 AUTOSAR/BCM 基线（2027-01-02）。
+
+    判据（任一成立即视为基线）：``src/bsw`` 下有 BSW 头；``yuleosh.yaml``
+    文本提到 autosar/bcm。用于让 scope-drift 检查区分"模板自带"与"过度设计"。
+    """
+    project_dir = getattr(session, "project_dir", None)
+    if not project_dir:
+        return False
+    root = Path(project_dir)
+    bsw = root / "src" / "bsw"
+    if bsw.is_dir() and any(bsw.glob("*.h")):
+        return True
+    for name in ("yuleosh.yaml", "yuleosh.yml"):
+        cfg = root / name
+        if not cfg.is_file():
+            continue
+        try:
+            text = cfg.read_text(encoding="utf-8", errors="ignore").lower()
+        except OSError:  # pragma: no cover - defensive
+            continue
+        if "autosar" in text or "bcm" in text:
+            return True
+    return False
+
+
 def verify_architecture(session, doc_path: str) -> dict[str, Any]:
     """Verify architecture sections, requirement topology and scope drift."""
     from yuleosh.pipeline.step_handlers.review_arch import _deterministic_drift_findings
@@ -974,10 +1017,7 @@ def verify_architecture(session, doc_path: str) -> dict[str, Any]:
     if not ok:
         return _result(checks)
 
-    _required_sections(checks, text, (
-        "Project Overview", "Directory Structure", "Bounded Contexts",
-        "Architecture Decision Records", "Key Design Considerations", "Design Units",
-    ))
+    _required_sections(checks, text, ARCH_REQUIRED_SECTIONS)
     placeholder_free = _MOCK_PLACEHOLDER not in text
     checks.append(_check(
         "not_placeholder", placeholder_free,
@@ -1040,7 +1080,9 @@ def verify_architecture(session, doc_path: str) -> dict[str, Any]:
         "ssot_topology", not topology_issues,
         "" if not topology_issues else "; ".join(issue.message for issue in topology_issues),
     ))
-    drift = _deterministic_drift_findings(spec_content, text)
+    drift = _deterministic_drift_findings(
+        spec_content, text, baseline_autosar=_project_baseline_is_autosar(session)
+    )
     checks.append(_check(
         "no_scope_drift", not drift,
         "" if not drift else "; ".join(item["message"] for item in drift),
