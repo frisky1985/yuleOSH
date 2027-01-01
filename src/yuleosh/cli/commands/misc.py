@@ -590,10 +590,27 @@ def cmd_spec_slice(args) -> None:
 
 
 def cmd_spec_run_slices(args) -> None:
-    """Execute sub-specs one by one (single-slice codegen per run)."""
+    """Execute sub-specs one by one (single-slice codegen per run).
+
+    2027-01-02 Phase 4：垂直编排单入口 —— 没有 ``subspecs/index.json`` 时先
+    确定性切片，再逐片生成/编译/运行派生测试，最后（可选）做故障注入反证。
+    一份 spec 进来，一条命令走完切片维度，失败隔离在 runner 内部完成。
+    """
     from yuleosh.pipeline.subspec_runner import run_subspecs
 
     project_dir = args.project_dir or os.environ.get("OSH_HOME", os.getcwd())
+    slices_root = Path(project_dir) / args.slices_dir
+    if not (slices_root / "index.json").exists():
+        from yuleosh.pipeline.spec_slicing import write_subspecs
+
+        spec_path = getattr(args, "file", None) or str(Path(project_dir) / "spec.md")
+        try:
+            index = write_subspecs(project_dir, spec_path, out_dir=args.slices_dir)
+        except Exception as e:  # noqa: BLE001 — CLI 边界统一汇报
+            print(f"❌ Spec slicing failed: {e}", file=sys.stderr)
+            sys.exit(1)
+        print(f"🧩 已自动切片：{index['slice_count']} 个切片 / "
+              f"{index['requirement_count']} 条需求 → {slices_root}")
     try:
         summary = run_subspecs(
             project_dir,

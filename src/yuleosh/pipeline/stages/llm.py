@@ -181,6 +181,27 @@ def _call_llm(
     _prov_meta: dict = {}
     _prov_params: dict = {}
 
+    def _record_telemetry(result, status: str, error: str = "") -> None:
+        """Phase 5 遥测：记录 finish_reason/usage/耗时/截断信号，供调参聚合。"""
+        try:
+            from yuleosh.pipeline import telemetry as _tel
+
+            payload = result if isinstance(result, dict) else {}
+            _tel.record_call(
+                session,
+                step=step_key if isinstance(step_key, str) else "",
+                model=str(payload.get("model", "") or ""),
+                usage=payload.get("usage") or {},
+                finish_reason=str(payload.get("finish_reason", "") or ""),
+                content=str(payload.get("content", "") or ""),
+                prompt_chars=len(system_prompt or "") + len(user_prompt or ""),
+                duration_ms=int((time.monotonic() - _prov_started) * 1000),
+                status=status,
+                error=error,
+            )
+        except Exception as _tel_err:  # noqa: BLE001 — 遥测不得阻断调用
+            log.warning("LLM telemetry record failed (non-fatal): %s", _tel_err)
+
     def _record_provenance(content: str, status: str, error: str = "") -> None:
         if not _record_prov:
             return
@@ -229,8 +250,10 @@ def _call_llm(
             )
         except PipelineStepError as _gw_err:
             _record_provenance("", "failed", str(_gw_err))
+            _record_telemetry({}, "failed", str(_gw_err))
             raise
         _record_provenance(content, "success")
+        _record_telemetry({"content": content}, "success")
         return {"content": content}
 
     # Inject agent constraints into the system prompt
@@ -336,6 +359,7 @@ def _call_llm(
     except PipelineStepError:
         # 已是明确的"不可 fallback"失败语义（如阻塞门禁），原样上抛。
         _record_provenance("", "failed", "PipelineStepError")
+        _record_telemetry({}, "failed", "PipelineStepError")
         raise
     except Exception as _llm_err:  # noqa: BLE001
         # 单步 LLM 调用失败（超时 / 网络 / 模型错误）须上报，不可静默成
@@ -349,6 +373,7 @@ def _call_llm(
             _llm_err,
         )
         _record_provenance("", "failed", str(_llm_err))
+        _record_telemetry({}, "failed", str(_llm_err))
         raise PipelineStepError(
             f"LLM call for step {step_key} failed: {_llm_err}"
         ) from _llm_err
@@ -363,6 +388,7 @@ def _call_llm(
         str(result.get("content", "") or "") if isinstance(result, dict) else "",
         "success",
     )
+    _record_telemetry(result if isinstance(result, dict) else {}, "success")
     return result
 
 
