@@ -233,3 +233,66 @@ def test_generate_section_raises_budget_on_truncation_retry():
     assert budgets[0] == 6000
     assert budgets[1] > budgets[0]
     assert budgets[1] <= sectioned.MAX_SECTION_TOKENS
+
+
+# ── 机器给定章节标题（2027-01-02）────────────────────────────────────
+
+
+def test_heading_sections_lock_titles_against_model_naming():
+    """章节标题是机器契约：模型不能把它翻译成「1. 测试策略与层级分配」。"""
+    prompts: list[str] = []
+
+    def fake(session, system_prompt, user_prompt, **kwargs):
+        prompts.append(user_prompt)
+        return _resp("本节内容。\n")
+
+    document, audit = sectioned.generate_heading_sections(
+        None, "test-planning", "sys", "上下文",
+        headings=("Test Strategy", "Traceability Matrix"),
+        title="Test Plan",
+        call_llm=fake,
+    )
+
+    assert "## Test Strategy" in document
+    assert "## Traceability Matrix" in document
+    assert audit["mode"] == "heading-locked"
+    assert len(prompts) == 2
+
+
+def test_heading_sections_fall_back_when_a_section_fails():
+    def fake(session, system_prompt, user_prompt, **kwargs):
+        return _resp("")  # 空输出 = 失败
+
+    document, audit = sectioned.generate_heading_sections(
+        None, "test-planning", "sys", "上下文",
+        headings=("Test Strategy", "Coverage Targets"),
+        title="Test Plan",
+        call_llm=fake,
+    )
+
+    assert document == ""
+    assert audit == {}
+
+
+def test_generate_document_uses_heading_lock_when_required(tmp_path):
+    from yuleosh.pipeline.longdoc import generate_document
+
+    session = SimpleNamespace(
+        name="t", session_dir=str(tmp_path), spec_path=str(tmp_path / "spec.md"),
+        mock_mode=True, agent_constraints="", project_dir=str(tmp_path),
+    )
+
+    def fake(session, system_prompt, user_prompt, **kwargs):
+        return {"content": "正文。\n", "usage": {"total_tokens": 5}}
+
+    document, result = generate_document(
+        session, "test-planning", "sys", "user",
+        title="Test Plan",
+        max_tokens=8000,
+        required_headings=("Test Strategy", "Test Environment"),
+        call_llm=fake,
+    )
+
+    assert result["model"] == "heading-locked"
+    assert "## Test Strategy" in document
+    assert "## Test Environment" in document

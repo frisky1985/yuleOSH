@@ -88,6 +88,7 @@ def generate_document(
     required_ids: Sequence[str] = (),
     max_tokens: int,
     extra_rules: Sequence[str] = (),
+    required_headings: Sequence[str] = (),
     call_llm=None,
 ) -> tuple[str, dict]:
     """Long-document entry point: 分阶段优先（方案 C），否则回退一次性生成。
@@ -95,29 +96,58 @@ def generate_document(
     分阶段（章节清单 → 逐章 → 汇总 → 审计）从根本上避免单次长输出被截断；
     当章节规划不可用（模型不配合 / 章数不足）时回退到带截断重试的一次性
     生成，保证流水线不会卡死。
+
+    ``required_headings``（2027-01-02）：章节标题本身是机器校验的一部分时
+    （如 test-planning 的 Test Strategy / Traceability Matrix / Coverage
+    Targets / Test Environment），章节清单由工具给定，不交给模型命名 ——
+    否则模型会翻译成中文小标题，内容齐全却"缺章节"。
     """
     caller = call_llm or _call_llm
 
-    from yuleosh.pipeline.sectioned import generate_sectioned_document
-
-    document, audit = generate_sectioned_document(
-        session,
-        step,
-        system_prompt,
-        user_prompt,
-        title=title,
-        required_ids=required_ids,
-        max_tokens=max_tokens,
-        call_llm=caller,
+    from yuleosh.pipeline.sectioned import (
+        generate_heading_sections,
+        generate_sectioned_document,
     )
-    if document:
-        return document, {
-            "content": document,
-            "model": "sectioned",
-            "usage": audit.get("usage") or {},
-            "sections": audit.get("sections"),
-            "coverage_pct": audit.get("coverage_pct"),
-        }
+
+    if required_headings:
+        usage: dict = {}
+        document, audit = generate_heading_sections(
+            session,
+            step,
+            system_prompt,
+            user_prompt,
+            headings=required_headings,
+            title=title,
+            max_tokens=max_tokens,
+            call_llm=caller,
+            usage_sink=usage,
+        )
+        if document:
+            return document, {
+                "content": document,
+                "model": "heading-locked",
+                "usage": audit.get("usage") or {},
+                "sections": audit.get("sections"),
+            }
+    else:
+        document, audit = generate_sectioned_document(
+            session,
+            step,
+            system_prompt,
+            user_prompt,
+            title=title,
+            required_ids=required_ids,
+            max_tokens=max_tokens,
+            call_llm=caller,
+        )
+        if document:
+            return document, {
+                "content": document,
+                "model": "sectioned",
+                "usage": audit.get("usage") or {},
+                "sections": audit.get("sections"),
+                "coverage_pct": audit.get("coverage_pct"),
+            }
 
     return call_document_llm(
         session,
