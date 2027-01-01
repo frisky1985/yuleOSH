@@ -199,3 +199,15 @@ def test_command_apis_do_not_require_e_ok():
     command_line = next(ln for ln in source.splitlines() if "RequestCrank" in ln)
     assert "E_OK || rc_ == E_NOT_OK" in command_line
     assert 'CHECK(ScmPlatform_GetMode(&arg1_0) == E_OK' in source
+
+
+def test_periodic_entry_points_are_not_required_to_return_e_ok():
+    """MainFunction 一类周期入口无事件时返回 E_NOT_OK 是正确实现。"""
+    source = derive_test_source(_iface("ScmCan", [
+        "Std_ReturnType ScmCan_MainFunction(void);",
+        "Std_ReturnType ScmCan_Init(void);",
+    ]))
+
+    main_line = next(ln for ln in source.splitlines() if "MainFunction" in ln)
+    assert "E_OK || rc_ == E_NOT_OK" in main_line
+    assert 'CHECK(ScmCan_Init() == E_OK' in source
