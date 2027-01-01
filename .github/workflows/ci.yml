@@ -162,6 +162,16 @@ jobs:
           exit 1
         fi
 
+    - name: SYS traceability gate (docs ratchet)
+      run: |
+        # 2026-12-31: 一次把流水线跑在仓库根的操作，把
+        # docs/system-requirements.md 的 34 条 SYS-REQ 塌成 1 条，
+        # 并附赠 5 份 sys-*-verification.json 给降级文档发 passed。
+        # 这类退化不会让任何测试变红，只有人看 diff 才发现 → 变成门禁。
+        # 确实要减少需求时：人工确认后跑 scripts/check_sys_traceability.py --update
+        # 并在提交里写明理由（基线棘轮，不允许流水线顺手改掉）。
+        python3 scripts/check_sys_traceability.py
+
     - name: Run tests
       run: |
         # v3.10.0 Track1: pytest.ini addopts 仍带 --cov（9bf3e5ab 只删了 CLI 参数
