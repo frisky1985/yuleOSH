@@ -106,10 +106,19 @@ def _render_table(rows: Sequence[Sequence[str]]) -> str:
 
 
 def _normalize_rows(
-    raw_rows: Sequence[Sequence[str]], allowed_ids: Sequence[str]
+    raw_rows: Sequence[Sequence[str]],
+    allowed_ids: Sequence[str],
+    contract_modules: Sequence[str] = (),
 ) -> list[list[str]]:
-    """Web 模型输出 → 能通过 ``verify_architecture`` 的规范行。"""
+    """Web 模型输出 → 能通过 ``verify_architecture`` 的规范行。
+
+    ``contract_modules`` 非空时（spec 声明了接口契约），Module 只能取契约里
+    声明的模块，Interfaces 列必须写出对应头文件 —— 架构与契约同名是确定性
+    事实，不该交给模型猜。
+    """
     allowed = {rid.upper() for rid in allowed_ids if rid}
+    declared = [m for m in contract_modules if m]
+    declared_set = set(declared)
     normalized: list[list[str]] = []
     used: set[str] = set()
     for cells in raw_rows:
@@ -128,15 +137,49 @@ def _normalize_rows(
         known = [rid for rid in _ids_in(satisfies) if rid in allowed]
         if not known:
             continue  # 没有可追溯需求的孤儿行，留着也会判 no_unknown_requirements
-        module = module.strip() or _domain_of(des_id)
+        module = module.strip() or _declared_module_in(interfaces, declared) or _domain_of(des_id)
+        if declared_set and module not in declared_set:
+            recovered = _declared_module_in(interfaces, declared)
+            if not recovered:
+                continue  # 契约里没有的模块，落盘时根本没有头文件可编译
+            module = recovered
+        interfaces = _ensure_header(module, interfaces, declared_set)
         used.add(des_id)
-        normalized.append([des_id, module, ", ".join(known), interfaces.strip()])
+        normalized.append([des_id, module, ", ".join(known), interfaces])
     return normalized
+
+
+def _declared_module_in(cell: str, declared: Sequence[str]) -> str:
+    """单元格里提到的契约模块（``ScmPwr.h`` → ``ScmPwr``）。"""
+    for module in declared:
+        if re.search(rf"\b{re.escape(module)}(?:\.h)?\b", cell or ""):
+            return module
+    return ""
+
+
+def _ensure_header(module: str, interfaces: str, declared: set[str]) -> str:
+    """Interfaces 列必须出现 ``<Module>.h``（契约贯通的最小证据）。"""
+    if module not in declared:
+        return interfaces
+    header = f"{module}.h"
+    if header in interfaces:
+        return interfaces
+    return f"{header} {interfaces}".strip()
 
 
 def _domain_of(des_id: str) -> str:
     parts = des_id.split("-")
     return parts[1].lower() if len(parts) > 2 else "general"
+
+
+def _contract_modules(spec_content: str) -> list[str]:
+    """spec 声明的接口模块（无契约时为空，补写就不受契约约束）。"""
+    try:
+        from yuleosh.pipeline.spec_contract import parse_interfaces
+
+        return [iface.module for iface in parse_interfaces(spec_content or "")]
+    except Exception:  # noqa: BLE001 - 契约解析失败按"无契约"处理
+        return []
 
 
 def _covered_by(rows: Sequence[Sequence[str]]) -> set[str]:
@@ -205,6 +248,7 @@ def _design_units_request(
     current_table: str,
     focus_ids: Sequence[str],
     system_prompt: str,
+    contract_modules: Sequence[str] = (),
     *,
     call_llm,
 ) -> list[list[str]]:
@@ -215,12 +259,20 @@ def _design_units_request(
             + "\n".join(f"- {rid}" for rid in focus_ids)
             + "\n"
         )
+    contract = ""
+    if contract_modules:
+        contract = (
+            "\n## 模块与头文件（Module 列只能取这些值，Interfaces 列必须写对应头文件）\n"
+            + "\n".join(f"- {m} → {m}.h" for m in contract_modules)
+            + "\n"
+        )
     prompt = (
         "## 需求清单（Satisfies 只能取用这些 ID）\n"
         + "\n".join(f"- {rid}" for rid in requirement_ids)
         + "\n\n## 当前 Design Units 表（可复用，但必须补全）\n"
         + (current_table or "（当前没有表）")
         + "\n"
+        + contract
         + focus
         + "\n## 本次任务：重出 Design Units 表\n"
         + _DESIGN_UNIT_RULES
@@ -237,6 +289,7 @@ def _repair_design_units(
     spec_content: str,
     requirement_ids: Sequence[str],
     system_prompt: str,
+    contract_modules: Sequence[str] = (),
     *,
     call_llm,
 ) -> str:
@@ -247,9 +300,9 @@ def _repair_design_units(
     for attempt in range(MAX_DESIGN_UNIT_CALLS):
         raw = _design_units_request(
             session, spec_content, requirement_ids, current, focus, system_prompt,
-            call_llm=call_llm,
+            contract_modules, call_llm=call_llm,
         )
-        rows = _normalize_rows(raw, requirement_ids)
+        rows = _normalize_rows(raw, requirement_ids, contract_modules)
         missing = [rid for rid in requirement_ids if rid not in _covered_by(rows)]
         if rows and not missing:
             break
@@ -335,6 +388,7 @@ def repair_architecture_document(
         return verdict
 
     spec_content, requirement_ids, _scenarios = _verification_spec(session)
+    contract_modules = _contract_modules(spec_content)
 
     missing_at_start = [
         section for section in ARCH_REQUIRED_SECTIONS
@@ -358,7 +412,7 @@ def repair_architecture_document(
         if failing & _DESIGN_UNIT_CHECKS:
             repaired = _repair_design_units(
                 session, repaired, spec_content, requirement_ids,
-                system_prompt, call_llm=call_llm,
+                system_prompt, contract_modules, call_llm=call_llm,
             )
 
         missing_sections = [

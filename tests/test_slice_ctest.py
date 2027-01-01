@@ -1,0 +1,168 @@
+"""Phase 3 — 切片派生测试（确定性，无 LLM）与故障注入自检。
+
+派生测试只依赖冻结的接口契约：每个原型至少调用一次、``Std_ReturnType``
+必须返回 ``E_OK``；编译 + 运行后失败即判红。故障注入用来反证测试有牙齿。
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from yuleosh.pipeline.slice_ctest import (
+    derive_test_source,
+    fault_injection_selfcheck,
+    run_slice_tests,
+    write_slice_tests,
+)
+from yuleosh.pipeline.spec_contract import Interface
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("gcc") is None, reason="需要宿主机 gcc"
+)
+
+
+def _iface(module="Calc", protos=None, reqs=None) -> Interface:
+    return Interface(
+        module=module,
+        prototypes=list(protos or [
+            "Std_ReturnType Calc_Init(void);",
+            "Std_ReturnType Calc_Set(uint8_t level);",
+            "Std_ReturnType Calc_Get(uint8_t *value);",
+        ]),
+        requirement_ids=list(reqs or ["SCM-CALC-001"]),
+    )
+
+
+def _write_header(root: Path, iface: Interface, body: str) -> None:
+    target = root / iface.module / f"{iface.module}.h"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        "#include <stdint.h>\n"
+        "typedef unsigned char Std_ReturnType;\n"
+        "#define E_OK 0u\n#define E_NOT_OK 1u\n"
+        + body,
+        encoding="utf-8",
+    )
+
+
+def _write_impl(root: Path, iface: Interface, body: str) -> None:
+    target = root / iface.module / f"{iface.module}.c"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        f'#include "{iface.module}.h"\n\n' + body, encoding="utf-8"
+    )
+
+
+GOOD_IMPL = """
+Std_ReturnType Calc_Init(void) { return E_OK; }
+Std_ReturnType Calc_Set(uint8_t level) { (void)level; return E_OK; }
+Std_ReturnType Calc_Get(uint8_t *value) { if (!value) { return E_NOT_OK; } *value = 0u; return E_OK; }
+"""
+
+
+def test_derive_calls_every_prototype_and_checks_return_code():
+    source = derive_test_source(_iface())
+
+    assert "Calc_Init()" in source
+    assert "Calc_Set(arg1_0)" in source
+    assert "Calc_Get(&arg2_0)" in source
+    assert "== E_OK" in source
+    assert "@req SCM-CALC-001" in source
+
+
+def test_derive_inserts_std_types_shim_only_when_needed():
+    assert "typedef unsigned char Std_ReturnType" not in derive_test_source(
+        _iface(), needs_std_types_shim=False
+    )
+    assert "typedef unsigned char Std_ReturnType" in derive_test_source(
+        _iface(), needs_std_types_shim=True
+    )
+
+
+def test_run_slice_tests_passes_on_correct_implementation(tmp_path):
+    iface = _iface()
+    _write_header(tmp_path, iface, (
+        "Std_ReturnType Calc_Init(void);\n"
+        "Std_ReturnType Calc_Set(uint8_t level);\n"
+        "Std_ReturnType Calc_Get(uint8_t *value);\n"
+    ))
+    _write_impl(tmp_path, iface, GOOD_IMPL)
+    write_slice_tests(tmp_path, [iface], needs_std_types_shim=False)
+
+    errors, report = run_slice_tests(tmp_path, ["Calc"], needs_std_types_shim=False)
+
+    assert errors == [], errors
+    assert report["ran"] is True
+    assert report["modules"][0]["returncode"] == 0
+
+
+def test_run_slice_tests_turns_red_on_wrong_return_code(tmp_path):
+    iface = _iface()
+    _write_header(tmp_path, iface, (
+        "Std_ReturnType Calc_Init(void);\n"
+        "Std_ReturnType Calc_Set(uint8_t level);\n"
+        "Std_ReturnType Calc_Get(uint8_t *value);\n"
+    ))
+    _write_impl(
+        tmp_path, iface,
+        GOOD_IMPL.replace("Calc_Init(void) { return E_OK; }",
+                          "Calc_Init(void) { return E_NOT_OK; }"),
+    )
+    write_slice_tests(tmp_path, [iface], needs_std_types_shim=False)
+
+    errors, _report = run_slice_tests(
+        tmp_path, ["Calc"], needs_std_types_shim=False
+    )
+
+    assert errors, "返回码不是 E_OK 时必须判红"
+    assert "Calc" in errors[0]
+
+
+def test_missing_bsw_symbols_are_stubbed_not_failed(tmp_path):
+    """宿主机没有 BSW：未定义符号必须弱桩兜底，而不是算实现错。"""
+    iface = _iface("Calc", ["Std_ReturnType Calc_Init(void);"])
+    _write_header(tmp_path, iface, "Std_ReturnType Calc_Init(void);\n")
+    _write_impl(
+        tmp_path, iface,
+        "extern Std_ReturnType Bsw_Step(void);\n"
+        "Std_ReturnType Calc_Init(void) { (void)Bsw_Step(); return E_OK; }\n",
+    )
+    write_slice_tests(tmp_path, [iface], needs_std_types_shim=False)
+
+    errors, report = run_slice_tests(
+        tmp_path, ["Calc"], needs_std_types_shim=False
+    )
+
+    assert errors == [], errors
+    assert report["ran"] is True
+
+
+def test_fault_injection_detects_toothless_tests(tmp_path):
+    iface = _iface("Calc", ["Std_ReturnType Calc_Init(void);"])
+    _write_header(tmp_path, iface, "Std_ReturnType Calc_Init(void);\n")
+    _write_impl(tmp_path, iface, "Std_ReturnType Calc_Init(void) { return E_OK; }\n")
+    write_slice_tests(tmp_path, [iface], needs_std_types_shim=False)
+
+    outcome = fault_injection_selfcheck(
+        tmp_path, ["Calc"], needs_std_types_shim=False
+    )
+
+    assert outcome["injected"] is True
+    assert outcome["turned_red"] is True, outcome
+
+
+def test_fault_injection_reports_skip_when_nothing_to_inject(tmp_path):
+    iface = _iface("Calc", ["void Calc_Tick(void);"])
+    _write_header(tmp_path, iface, "void Calc_Tick(void);\n")
+    _write_impl(tmp_path, iface, "void Calc_Tick(void) { }\n")
+    write_slice_tests(tmp_path, [iface], needs_std_types_shim=False)
+
+    outcome = fault_injection_selfcheck(
+        tmp_path, ["Calc"], needs_std_types_shim=False
+    )
+
+    assert outcome["injected"] is False
+    assert "return E_OK" in outcome["reason"]

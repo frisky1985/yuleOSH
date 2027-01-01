@@ -352,6 +352,7 @@ def build_architecture_prompt(
     source_tree_str: str,
     key_file_snippets: list[str],
     repo_facts: str = "",
+    slice_plan: str = "",
 ) -> tuple[str, str]:
     """Build an architecture design prompt.
 
@@ -359,6 +360,10 @@ def build_architecture_prompt(
     (test framework etc.) so the architecture doc doesn't hallucinate
     the test infrastructure (r21f: arch doc said Unity, repo uses custom
     CHECK harness).
+
+    slice_plan (2027-01-02 Phase 2): 确定性切片计划（切片 → 需求 → 冻结头 →
+    拥有状态）。架构必须按切片组织模块，否则架构与按切片执行的 codegen 会
+    各写一套模块名。
     """
     tech_stack_str = ", ".join(sorted(tech_stack)) if tech_stack else "Python"
 
@@ -381,6 +386,12 @@ def build_architecture_prompt(
         "exact names above (`Project Overview`, `Directory Structure`, "
         "`Bounded Contexts`, `Architecture Decision Records`, "
         "`Key Design Considerations`, `Design Units`). Do not rename or omit them.\n"
+        "MODULE & INTERFACE CONTRACT: when a Slice Plan is provided below, every "
+        "Module in the Design Units table MUST come from the slice plan's frozen "
+        "headers, and the Interfaces column MUST name that module's header file "
+        "(`<Module>.h`). Never invent a module or a header that the slice plan "
+        "does not declare — the headers are rendered deterministically from the "
+        "spec contract, so an invented name cannot be built.\n"
         "Be specific and reference actual file paths and code elements.\n\n"
         "IMPORTANT — test infrastructure descriptions MUST match the Repository "
         "Facts below (test framework is machine-detected); do NOT invent a "
@@ -419,6 +430,14 @@ def build_architecture_prompt(
             f"\"Repository Facts / 源码指标\" 表格; 测试基建描述须与本块一致 "
             f"(如 custom-Check harness, 不得自造 Unity):\n"
             f"```\n{repo_facts}\n```\n\n"
+        )
+    if slice_plan:
+        user_prompt += (
+            "## Slice Plan (deterministic — 架构必须与之保持一致)\n"
+            "代码生成按下列切片逐份执行；架构的 Design Units 必须按这些切片"
+            "组织：Module 只能取切片声明的模块，Interfaces 只能引用对应头文件，"
+            "状态只能写在切片声明为所有者（owner）的模块里。\n"
+            f"```\n{slice_plan}\n```\n\n"
         )
     user_prompt += (
         f"## Specification ({spec_name})\n"

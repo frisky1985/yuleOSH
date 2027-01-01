@@ -173,3 +173,58 @@ def test_slice_spec_returns_blocks(tmp_path):
     spec_path = _write_spec(tmp_path)
     slices, req_blocks, scen_blocks = slice_spec(spec_path)
     assert slices and req_blocks and scen_blocks
+
+
+# ── 架构切片计划注入（Phase 2, 2027-01-02）────────────────────────────
+
+CONTRACT_SPEC = """# demo — Specification
+
+## 1. Requirements
+
+### SCM-PLAT-001: 平台模式
+- The system SHALL keep a platform mode state machine
+
+### SCM-POS-001: 位置控制
+- The system SHALL drive the slide motor
+
+## 2. 接口契约
+
+### ScmPlatform.h
+
+```c
+// @req SCM-PLAT-001
+Std_ReturnType ScmPlatform_Init(void);
+```
+
+### ScmPosition.h
+
+```c
+// @req SCM-POS-001
+Std_ReturnType ScmPosition_SetTarget(uint16_t target);
+```
+
+## 3. 状态所有权
+
+| 状态 | 类型 | 所有者 | 初值 | 需求 |
+| --- | --- | --- | --- | --- |
+| platform_mode | uint8_t | ScmPlatform | 0 | SCM-PLAT-001 |
+"""
+
+
+def test_render_slice_plan_lists_headers_states_and_deps(tmp_path):
+    spec_path = _write_spec(tmp_path, CONTRACT_SPEC)
+    plan = spec_slicing.render_slice_plan(spec_path)
+
+    assert plan, "切片计划不得为空"
+    assert "SCM-PLAT-001" in plan and "SCM-POS-001" in plan
+    assert "ScmPlatform.h" in plan, "冻结头必须进计划，架构据此写 Interfaces"
+    assert "platform_mode" in plan, "状态所有权必须进计划"
+    assert "依赖" in plan
+    # 契约切片必须排在功能切片之前
+    assert plan.index("SCM-PLAT-001") < plan.index("SCM-POS-001")
+
+
+def test_render_slice_plan_returns_empty_on_bad_spec(tmp_path):
+    spec_path = tmp_path / "spec.md"
+    spec_path.write_text("# 空 spec\n", encoding="utf-8")
+    assert spec_slicing.render_slice_plan(str(spec_path)) == ""

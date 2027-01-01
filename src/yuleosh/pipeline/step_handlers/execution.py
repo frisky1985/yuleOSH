@@ -121,6 +121,16 @@ def step_claude_arch(session: PipelineSession) -> str:
         except Exception as e:  # pragma: no cover - defensive
             log.warning("repo_facts collect failed (non-fatal): %s", e)
 
+        # 2027-01-02 Phase 2: 把确定性切片计划注入架构 prompt —— 代码生成按
+        # 切片执行，架构若另起一套模块名，两侧会在 codegen 阶段对不上。
+        slice_plan = ""
+        try:
+            from yuleosh.pipeline.spec_slicing import render_slice_plan
+
+            slice_plan = render_slice_plan(session.spec_path)
+        except Exception as e:  # noqa: BLE001 - 注入失败不影响架构生成
+            log.warning("切片计划注入跳过（非致命）: %s", e)
+
         system_prompt, user_prompt = build_architecture_prompt(
             spec_content=spec_content,
             spec_name=spec_path.name,
@@ -131,6 +141,7 @@ def step_claude_arch(session: PipelineSession) -> str:
             source_tree_str=tree_str,
             key_file_snippets=key_file_snippets,
             repo_facts=repo_facts_str,
+            slice_plan=slice_plan,
         )
 
         try:
