@@ -251,3 +251,19 @@ def test_inject_prefers_query_api_in_same_file():
 
     assert function == "Calc_Get"
     assert mutated.count("return E_NOT_OK;") == 1
+
+
+def test_injection_replaces_every_return_ok_in_the_function():
+    """早退分支里的 return E_OK; 也要改，否则该分支未执行时不会变红。"""
+    from yuleosh.pipeline.slice_ctest import _inject_return_ok
+
+    source = (
+        "Std_ReturnType Calc_Init(void) {\n"
+        "    if (ready) {\n        return E_OK;\n    }\n"
+        "    ready = 1;\n    return E_OK;\n}\n"
+    )
+    mutated, function = _inject_return_ok(source)
+
+    assert function == "Calc_Init"
+    assert "return E_OK;" not in mutated
+    assert mutated.count("return E_NOT_OK;") == 2

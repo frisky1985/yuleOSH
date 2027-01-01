@@ -353,17 +353,17 @@ def _inject_return_ok(source: str) -> tuple[str, str] | None:
     返回 ``(新文本, 注入的函数名)``；找不到可注入点时返回 None。
     """
     func_re = re.compile(
-        r"^[A-Za-z_][\w\s\*]*?\b([A-Za-z_]\w*)\s*\([^;]*\)\s*\{", re.MULTILINE
+        # 参数列表用 [^()]* ：用 [^;]* 会在 `if (ready) {` 上错位匹配，把函数体
+        # 起点算到内层大括号之后（实测只改了早退分支里的一处 return）。
+        r"^[A-Za-z_][\w\s\*]*?\b([A-Za-z_]\w*)\s*\([^()]*\)\s*\{",
+        re.MULTILINE,
     )
     for match in func_re.finditer(source):
         name = match.group(1)
         if _is_command_api(name):
             continue
         rest = source[match.end():]
-        hit = rest.find("return E_OK;")
-        if hit < 0:
-            continue
-        # 只在当前函数体内注入：截到函数体结束前再判断
+        # 只处理当前函数体
         depth, end = 1, len(rest)
         for idx, ch in enumerate(rest):
             if ch == "{":
@@ -373,11 +373,16 @@ def _inject_return_ok(source: str) -> tuple[str, str] | None:
                 if depth == 0:
                     end = idx
                     break
-        if hit >= end:
+        body = rest[:end]
+        if "return E_OK;" not in body:
             continue
+        # 必须把函数体内**全部** return E_OK; 都改掉：实现常在早退分支里先
+        # return E_OK;（如 `if (initialized) { return E_OK; }`），只改第一处时
+        # 该分支未被走到就不会变红，会被误报成"测试空转"（实测 07-mem）。
         mutated = (
-            source[: match.end()] + rest[:hit] + "return E_NOT_OK;"
-            + rest[hit + len("return E_OK;"):]
+            source[: match.end()]
+            + body.replace("return E_OK;", "return E_NOT_OK;")
+            + rest[end:]
         )
         return mutated, name
     return None
