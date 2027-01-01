@@ -343,7 +343,7 @@ def run_slice_tests(
     return errors[:10], report
 
 
-def _inject_return_ok(source: str) -> tuple[str, str] | None:
+def _inject_return_ok(source: str, allowed: set[str] | None = None) -> tuple[str, str] | None:
     """在**查询型**接口里把一个 ``return E_OK;`` 改成 ``E_NOT_OK;``。
 
     为什么必须挑查询型：派生测试只对 Init/Get/Is 这类接口断言 ``E_OK``；命令型
@@ -361,6 +361,11 @@ def _inject_return_ok(source: str) -> tuple[str, str] | None:
     for match in func_re.finditer(source):
         name = match.group(1)
         if _is_command_api(name):
+            continue
+        if allowed is not None and name not in allowed:
+            # 只注入测试真的断言过 E_OK 的函数：内部 static 辅助函数（如
+            # ScmPosition_WriteMotorOutput）的返回值没人断言，注入它不会变红，
+            # 会被误报成"测试空转"（实测 05-pos / 07-mem）。
             continue
         rest = source[match.end():]
         # 只处理当前函数体
@@ -388,6 +393,21 @@ def _inject_return_ok(source: str) -> tuple[str, str] | None:
     return None
 
 
+def _asserted_functions(tests_dir: Path, modules: Sequence[str]) -> set[str]:
+    """从派生测试里取出"被断言必须返回 E_OK"的函数名。"""
+    names: set[str] = set()
+    for module in modules:
+        path = Path(tests_dir) / f"test_{module}.c"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        names.update(
+            re.findall(r"CHECK\(\s*([A-Za-z_]\w*)\s*\([^;]*?==\s*E_OK", text)
+        )
+    return names
+
+
 def fault_injection_selfcheck(
     code_root: Path,
     modules: Sequence[str],
@@ -406,11 +426,12 @@ def fault_injection_selfcheck(
     with tempfile.TemporaryDirectory(prefix="yuleosh-fault-") as tmp:
         sandbox = Path(tmp) / "code"
         shutil.copytree(src_root, sandbox)
+        asserted = _asserted_functions(sandbox / TESTS_SUBDIR, modules)
         restored: list[tuple[Path, str]] = []
         for module in modules:
             for path in (sandbox / module).glob("*.c"):
                 text = path.read_text(encoding="utf-8", errors="ignore")
-                injected = _inject_return_ok(text)
+                injected = _inject_return_ok(text, asserted or None)
                 if injected is None:
                     continue
                 mutated, function = injected

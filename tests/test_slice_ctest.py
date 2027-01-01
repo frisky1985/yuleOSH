@@ -267,3 +267,26 @@ def test_injection_replaces_every_return_ok_in_the_function():
     assert function == "Calc_Init"
     assert "return E_OK;" not in mutated
     assert mutated.count("return E_NOT_OK;") == 2
+
+
+def test_injection_skips_functions_the_test_does_not_assert(tmp_path):
+    """内部 static 辅助函数的返回值没人断言，注入它不会变红。
+
+    注入点必须限定在派生测试真正断言过 E_OK 的公开接口上。
+    """
+    iface = _iface("Calc", ["Std_ReturnType Calc_Init(void);"])
+    _write_header(tmp_path, iface, "Std_ReturnType Calc_Init(void);\n")
+    _write_impl(
+        tmp_path, iface,
+        "static Std_ReturnType Calc_Write(void) { return E_OK; }\n"
+        "Std_ReturnType Calc_Init(void) { (void)Calc_Write(); return E_OK; }\n",
+    )
+    write_slice_tests(tmp_path, [iface], needs_std_types_shim=False)
+
+    outcome = fault_injection_selfcheck(
+        tmp_path, ["Calc"], needs_std_types_shim=False
+    )
+
+    assert outcome["injected"] is True
+    assert outcome["function"] == "Calc_Init"
+    assert outcome["turned_red"] is True, outcome
