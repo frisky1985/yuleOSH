@@ -116,11 +116,17 @@ class Scenario:
 
     @property
     def name(self) -> str:
-        """Derive a readable name from the raw scenario."""
-        # Take first line, sanitize
-        first = self.raw.strip().split("\n")[0][:80]
-        name = re.sub(r"[^a-zA-Z0-9_\- ]", "", first).strip()
-        return name if name else "unnamed-scenario"
+        """Derive a readable name from the raw scenario.
+
+        2027-01-02: 旧实现把非 ASCII 字符全删掉，``### Scenario: 冷启动进入 ACC``
+        变成 ``Scenario  ACC`` —— 中文场景名全丢，报告里既看不出是哪个场景，
+        也无法与用例表对应。这里改为取标题正文并去掉 ``Scenario:`` 前缀。
+        """
+        first = self.raw.strip().split("\n")[0][:120]
+        title = re.sub(r"^#{1,6}\s*", "", first)
+        title = re.sub(r"^(?:Scenario|场景)\s*[:：]\s*", "", title, flags=re.IGNORECASE)
+        title = re.sub(r"[`*_]+", "", title).strip()
+        return title or "unnamed-scenario"
 
     def to_dict(self) -> dict:
         return {
@@ -163,8 +169,21 @@ def _discover_scenarios(spec_path: str) -> list[Scenario]:
     return scenarios
 
 
+def _deploy_status(project_dir: Path) -> str:
+    """读取 codegen-deploy 报告状态；报告缺失返回 ``absent``。
+
+    用于区分"有代码但没测试"（实现问题，判 INCOMPLETE）与"本次 run 根本没
+    部署代码"（规划档运行，合格性测试不适用）。
+    """
+    report = Path(project_dir) / ".yuleosh" / "reports" / "codegen-deploy.json"
+    try:
+        data = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "absent"
+    return str(data.get("status") or "absent")
+
+
 def _discover_test_files(project_dir: Path) -> list[Path]:
-    """Discover system-level test files that match scenario names."""
     patterns = [
         "**/test_qualification*.py",
         "**/test_qualification*.c",
@@ -864,7 +883,46 @@ def step_test_qualification(session: PipelineSession) -> str:
         # 旧行为: 继续跑 _run_system_tests (0 executed) 到 Phase 4 才 INCOMPLETE,
         # 且 verdict 不被 _propagate_step_verdict 识别 → 假绿。现在提前判定,
         # verdict=incomplete 会被 orchestrator 按 gate 强度处置 (block → 中断)。
+        #
+        # 2027-01-02: 但"本次 run 压根没有部署代码"是另一回事 —— 规划档运行
+        # （未开启 generate-code）不存在可执行的系统级测试，判 INCOMPLETE 只会
+        # 把一条规划流水线整段阻断。这种情况如实记 skipped（没有东西可合格性
+        # 测试），而不是既不说失败也不说跳过的糊状态。
         if not test_files:
+            deploy_status = _deploy_status(project_dir)
+            if deploy_status in {"skipped", "skipped_codegen_failed", "absent"}:
+                # 报告结构沿用完整报告（scenarios/coverage 等字段保留），
+                # 只把判定改成"不适用/跳过"并写明原因。
+                report = _build_qualification_report(
+                    spec_path, project_dir, scenarios, coverage,
+                    {"executed": 0, "passed": 0, "failed": 0, "error": ""},
+                )
+                report["session"] = session.name
+                if not scenarios:
+                    report["verdict"] = report["status"] = "not-applicable"
+                    report["verdict_reason"] = (
+                        "spec 中没有 GIVEN/WHEN/THEN 场景 — 合格性测试不适用"
+                    )
+                else:
+                    report["verdict"] = report["status"] = "skipped"
+                    report["verdict_reason"] = (
+                        f"本次 run 无部署代码（codegen-deploy={deploy_status}）"
+                        "— 没有可执行的系统级测试，合格性测试不适用"
+                    )
+                report["reason"] = report["verdict_reason"]
+                out_path = session.session_dir / "qualification-test.json"
+                try:
+                    with open(out_path, "w") as f:
+                        json.dump(report, f, indent=2, ensure_ascii=False)
+                except OSError as e:
+                    log.error(f"Cannot write qualification test report: {e}")
+                    raise PipelineStepError(
+                        f"Cannot write qualification test report: {e}"
+                    )
+                print(f"  ⏭️  [小明] 合格性测试判定: {report['verdict']}"
+                      " — 本次 run 无部署代码")
+                _record_step_verdict(session, report["verdict"], [str(out_path)])
+                return str(out_path)
             print("  ⚠️  [小明] 未发现系统级测试文件 — 判定 INCOMPLETE (fail-fast)")
             log.warning("No system-level test files found — qualification INCOMPLETE")
             test_results = {

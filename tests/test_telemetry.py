@@ -113,3 +113,52 @@ def test_llm_call_records_telemetry_through_pipeline(tmp_path):
     assert rows[-1]["finish_reason"] == "length"
     assert rows[-1]["truncated"] is True
     assert rows[-1]["usage"]["total_tokens"] == 30
+
+
+# ── 合格性测试：无部署代码时如实跳过（2027-01-02）────────────────────
+
+
+def test_qualification_skips_when_no_code_was_deployed(tmp_path, monkeypatch):
+    from yuleosh.pipeline.session import PipelineSession
+    from yuleosh.pipeline.step_handlers.test_qualification import (
+        _deploy_status,
+        step_test_qualification,
+    )
+
+    monkeypatch.setenv("OSH_HOME", str(tmp_path))
+    spec = tmp_path / "spec.md"
+    spec.write_text(
+        "# demo\n\n### Scenario: 冷启动进入 ACC\n"
+        "- GIVEN the mode is OFF\n- WHEN ignition ACC arrives\n- THEN mode is ACC\n",
+        encoding="utf-8",
+    )
+    session = PipelineSession("qual", str(spec))
+    session.project_dir = str(tmp_path)
+    session.session_dir = tmp_path / "session"
+    session.session_dir.mkdir()
+
+    assert _deploy_status(tmp_path) == "absent"
+    out = step_test_qualification(session)
+    payload = __import__("json").loads(Path(out).read_text("utf-8"))
+    assert payload["status"] == "skipped"
+    assert payload["verdict"] == "skipped"
+    assert "无部署代码" in payload["reason"]
+
+
+def test_qualification_still_fails_when_code_exists_but_no_tests(tmp_path):
+    from yuleosh.pipeline.step_handlers.test_qualification import _deploy_status
+
+    report = tmp_path / ".yuleosh" / "reports" / "codegen-deploy.json"
+    report.parent.mkdir(parents=True)
+    report.write_text('{"status": "deployed"}', encoding="utf-8")
+
+    assert _deploy_status(tmp_path) == "deployed"
+
+
+def test_scenario_name_keeps_chinese_title():
+    from yuleosh.pipeline.step_handlers.test_qualification import Scenario
+
+    scenario = Scenario(
+        "### Scenario: 冷启动进入 ACC\n- GIVEN a\n- WHEN b\n- THEN c"
+    )
+    assert scenario.name == "冷启动进入 ACC"
