@@ -343,6 +343,46 @@ def run_slice_tests(
     return errors[:10], report
 
 
+def _inject_return_ok(source: str) -> tuple[str, str] | None:
+    """在**查询型**接口里把一个 ``return E_OK;`` 改成 ``E_NOT_OK;``。
+
+    为什么必须挑查询型：派生测试只对 Init/Get/Is 这类接口断言 ``E_OK``；命令型
+    与周期入口只校验返回码落在合法枚举内 —— 往它们身上注入根本不会变红，会
+    把"注入点选错"误报成"测试空转"（实测 05-pos / 07-mem）。
+
+    返回 ``(新文本, 注入的函数名)``；找不到可注入点时返回 None。
+    """
+    func_re = re.compile(
+        r"^[A-Za-z_][\w\s\*]*?\b([A-Za-z_]\w*)\s*\([^;]*\)\s*\{", re.MULTILINE
+    )
+    for match in func_re.finditer(source):
+        name = match.group(1)
+        if _is_command_api(name):
+            continue
+        rest = source[match.end():]
+        hit = rest.find("return E_OK;")
+        if hit < 0:
+            continue
+        # 只在当前函数体内注入：截到函数体结束前再判断
+        depth, end = 1, len(rest)
+        for idx, ch in enumerate(rest):
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = idx
+                    break
+        if hit >= end:
+            continue
+        mutated = (
+            source[: match.end()] + rest[:hit] + "return E_NOT_OK;"
+            + rest[hit + len("return E_OK;"):]
+        )
+        return mutated, name
+    return None
+
+
 def fault_injection_selfcheck(
     code_root: Path,
     modules: Sequence[str],
@@ -365,21 +405,23 @@ def fault_injection_selfcheck(
         for module in modules:
             for path in (sandbox / module).glob("*.c"):
                 text = path.read_text(encoding="utf-8", errors="ignore")
-                if "return E_OK;" not in text:
+                injected = _inject_return_ok(text)
+                if injected is None:
                     continue
+                mutated, function = injected
                 restored.append((path, text))
-                path.write_text(
-                    text.replace("return E_OK;", "return E_NOT_OK;", 1),
-                    encoding="utf-8",
-                )
+                path.write_text(mutated, encoding="utf-8")
                 result["injected"] = True
                 result["module"] = module
                 result["file"] = path.name
+                result["function"] = function
                 break
             if result["injected"]:
                 break
         if not result["injected"]:
-            result["reason"] = "实现里没有 return E_OK;（无法注入故障）"
+            result["reason"] = (
+                "实现里没有可注入的查询型接口 return E_OK;（无法注入故障）"
+            )
             return result
 
         errors, _report = run_slice_tests(

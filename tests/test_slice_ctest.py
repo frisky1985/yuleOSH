@@ -211,3 +211,43 @@ def test_periodic_entry_points_are_not_required_to_return_e_ok():
     main_line = next(ln for ln in source.splitlines() if "MainFunction" in ln)
     assert "E_OK || rc_ == E_NOT_OK" in main_line
     assert 'CHECK(ScmCan_Init() == E_OK' in source
+
+
+def test_fault_injection_targets_query_api_not_command_api(tmp_path):
+    """注入点必须是测试严格断言 E_OK 的查询型接口。
+
+    往命令型/周期入口注入不会变红（测试只校验返回码枚举），会把"注入点选错"
+    误报成"测试空转"（实测 05-pos / 07-mem）。
+    """
+    iface = _iface("Calc", [
+        "Std_ReturnType Calc_RequestCrank(void);",
+        "Std_ReturnType Calc_Init(void);",
+    ])
+    _write_header(tmp_path, iface,
+                  "Std_ReturnType Calc_RequestCrank(void);\n"
+                  "Std_ReturnType Calc_Init(void);\n")
+    _write_impl(tmp_path, iface,
+                "Std_ReturnType Calc_RequestCrank(void) { return E_OK; }\n"
+                "Std_ReturnType Calc_Init(void) { return E_OK; }\n")
+    write_slice_tests(tmp_path, [iface], needs_std_types_shim=False)
+
+    outcome = fault_injection_selfcheck(
+        tmp_path, ["Calc"], needs_std_types_shim=False
+    )
+
+    assert outcome["injected"] is True
+    assert outcome["function"] == "Calc_Init"
+    assert outcome["turned_red"] is True, outcome
+
+
+def test_inject_prefers_query_api_in_same_file():
+    from yuleosh.pipeline.slice_ctest import _inject_return_ok
+
+    source = (
+        "Std_ReturnType Calc_RequestCrank(void) { return E_OK; }\n"
+        "Std_ReturnType Calc_Get(uint8_t *v) { return E_OK; }\n"
+    )
+    mutated, function = _inject_return_ok(source)
+
+    assert function == "Calc_Get"
+    assert mutated.count("return E_NOT_OK;") == 1
