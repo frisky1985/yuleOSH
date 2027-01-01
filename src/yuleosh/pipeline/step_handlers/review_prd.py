@@ -84,7 +84,13 @@ def _extract_shalls(spec_content: str) -> list[dict]:
         # 变更记录不是需求 — r21n 误报 3 个假 uncovered，修复于 2026-08-18)。
         # 注意: 只跳版本历史行, 不能跳全部 blockquote — spec 正文用 `>` 表达
         # 真实需求 (接口契约 §1.5 / PRD 全量继承等), 见 spec.md:184-231。
-        if re.match(r"^>\s*(Version:|v\d+\.\d+\.\d+)", stripped):
+        # 2027-01-02: 术语说明行同样不是需求 —— `> Version 1.0 · RFC 2119
+        # （SHALL / SHOULD / MAY）` 曾被当成一条未覆盖的 SHALL，直接判红 PRD。
+        if re.match(
+            r"^>\s*(?:Version\b|版本\b|RFC\s*2119|v\d+\.\d+\.\d+)",
+            stripped,
+            re.IGNORECASE,
+        ):
             continue
         m = _SHALL_RE.match(stripped)
         if m:
@@ -97,6 +103,15 @@ def _extract_shalls(spec_content: str) -> list[dict]:
                 "is_meta": _is_meta_statement(stmt_text),
             })
         else:
+            # 术语枚举行（`SHALL / SHOULD / MAY`、`（SHALL）`）是 RFC 2119 的
+            # 说明，不是可追溯的需求。2027-01-02: 这类行曾被当成一条未覆盖
+            # 的 SHALL，把一份完整 PRD 判红。
+            if re.search(
+                r"\(\s*SHALL\b|SHALL\s*(?:/|／|或)\s*SHOULD",
+                stripped,
+                re.IGNORECASE,
+            ):
+                continue
             # Also catch inline shall statements after list markers
             for match in re.finditer(
                 r'(?P<kind>SHALL\s+NOT|SHALL|SHOULD\s+NOT|SHOULD|MAY)\b(.+?)(?:[.;]\s*|$)',
