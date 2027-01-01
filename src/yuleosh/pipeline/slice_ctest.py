@@ -45,6 +45,9 @@ _PROTO_RE = re.compile(
 _COMMAND_MARKERS = (
     "Request", "Set", "Store", "Recall", "Clear", "Reset",
     "Transmit", "Report", "Trigger", "Start", "Stop",
+    # 周期/事件驱动入口：返回值表示"本轮是否做了事"，没有帧/没有事件时返回
+    # E_NOT_OK 是正确实现（实测 ScmCan_MainFunction 在无报文时返回 E_NOT_OK）。
+    "MainFunction", "Tick", "Process", "Update", "Run",
 )
 _SCALAR_DECL = {
     "uint8_t": "uint8_t {n} = 1u;",
