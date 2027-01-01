@@ -212,3 +212,24 @@ def test_generate_document_falls_back_to_single_shot(tmp_path):
     assert doc.startswith("# 架构")
     assert result["content"] == doc
     assert len(calls) == 3, "规划 + 格式纠正重试 + 回退单次生成"
+
+
+def test_generate_section_raises_budget_on_truncation_retry():
+    """同一预算重试几乎必然再截断（真实模型实测），第二轮必须上调预算。"""
+    budgets: list[int] = []
+
+    def fake(session, system_prompt, user_prompt, **kwargs):
+        budgets.append(kwargs.get("max_tokens", 0))
+        if len(budgets) == 1:
+            return _resp("## 概述\n| 字段 | 值\n")
+        return _resp("## 概述\n\n完整内容。\n")
+
+    sectioned.generate_section(
+        None, "architecture", "sys", "上下文",
+        title="概述", detail="边界", done_titles=[], max_tokens=6000,
+        call_llm=fake,
+    )
+
+    assert budgets[0] == 6000
+    assert budgets[1] > budgets[0]
+    assert budgets[1] <= sectioned.MAX_SECTION_TOKENS
