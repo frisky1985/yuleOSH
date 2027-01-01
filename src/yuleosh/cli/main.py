@@ -244,10 +244,8 @@ def _build_parser() -> argparse.ArgumentParser:
                                    help="Only execute the first N slices")
     p_spec_run_slices.add_argument("--resume", action="store_true",
                                    help="Skip slices already verified in subspec-run.json")
-    p_spec_run_slices.add_argument("--fault-injection", action="store_true",
-                                   help="Inject a known fault per slice; derived tests must turn red")
-    p_spec_run_slices.add_argument("--skip-derived-tests", action="store_true",
-                                   help="Do not derive/run slice tests (escape hatch, weaker evidence)")
+    p_spec_run_slices.add_argument("--fault-injection", action="store_true", help="Derived tests must turn red")
+    p_spec_run_slices.add_argument("--skip-derived-tests", action="store_true", help="Skip derived slice tests")
     # Change Proposal (OpenSpec evolution) — RULES §13
     p_spec_cp = ssub.add_parser("cp", help="Change Proposal (OpenSpec spec evolution)")
     cpsub = p_spec_cp.add_subparsers(dest="cp_sub")
