@@ -1087,12 +1087,74 @@ def verify_architecture(session, doc_path: str) -> dict[str, Any]:
         "no_scope_drift", not drift,
         "" if not drift else "; ".join(item["message"] for item in drift),
     ))
+    _contract_consistency_checks(checks, spec_content, rows)
     return _result(
         checks,
         requirement_ids=sorted(expected),
         design_unit_count=len(des_ids),
         covered_requirement_ids=sorted(covered),
     )
+
+
+def _contract_consistency_checks(
+    checks: list[dict[str, Any]], spec_content: str, rows: list[dict[str, str]]
+) -> None:
+    """架构与 spec 接口契约的一致性（spec 未声明契约时整组跳过）。
+
+    2027-01-02 Phase 2：过去架构可以给模块/头文件随便命名（Module 列写
+    ``Seat``、Interfaces 列写 ``ScmSeat.h``），真正落盘的头文件却由 spec 契约
+    确定性渲染 —— 两份命名各说各话，直到 codegen 链接阶段才炸。这里把
+    「架构声明的模块与头文件必须来自 spec 契约」变成确定性检查。
+
+    只在 spec 声明了带原型的 ``### <Module>.h`` 时生效：纯 SWE 工程、没有
+    接口契约的 spec 不会被凭空判红。
+    """
+    from yuleosh.pipeline.spec_contract import parse_interfaces, parse_ownership
+
+    interfaces = parse_interfaces(spec_content)
+    if not interfaces:
+        return
+
+    declared_modules = {iface.module for iface in interfaces}
+    row_modules = {(row.get("module") or "").strip() for row in rows}
+    row_modules = {m for m in row_modules if m}
+
+    unknown = sorted(row_modules - declared_modules)
+    checks.append(_check(
+        "design_modules_match_contracts", not unknown,
+        "" if not unknown else (
+            f"design units use modules absent from the spec contract: {unknown} "
+            f"(declared: {sorted(declared_modules)})"
+        ),
+    ))
+
+    flat_interfaces = " ".join((row.get("interfaces") or "") for row in rows)
+    unreferenced = sorted(
+        iface.module for iface in interfaces
+        if not re.search(rf"\b{re.escape(iface.module)}\b", flat_interfaces)
+    )
+    checks.append(_check(
+        "contract_headers_referenced", not unreferenced,
+        "" if not unreferenced else (
+            f"contract headers never referenced by any design unit: {unreferenced}"
+        ),
+    ))
+
+    states = parse_ownership(spec_content)
+    if states:
+        missing_owners = sorted(
+            {state.owner for state in states} - declared_modules
+        )
+        undeclared = sorted({state.owner for state in states} - row_modules)
+        problems = []
+        if missing_owners:
+            problems.append(f"owners absent from the spec contract: {missing_owners}")
+        if undeclared:
+            problems.append(f"owners without a design unit: {undeclared}")
+        checks.append(_check(
+            "owned_states_owner_declared", not problems,
+            "" if not problems else "; ".join(problems),
+        ))
 
 
 _PRD_ARCH_VERIFIERS = {

@@ -205,3 +205,70 @@ def test_repair_returns_failure_when_model_unhelpful(tmp_path):
     verdict = repair_architecture_document(session, arch, call_llm=llm)
     assert verdict["status"] == "failed"      # 不写假绿
     assert Path(arch).read_text(encoding="utf-8") == ARCH_MISSING_COVERAGE
+
+
+# ── Phase 2: 补写必须与 spec 契约同名 ─────────────────────────────────
+
+
+def test_normalize_rows_recovers_module_from_contract_headers():
+    rows = _normalize_rows(
+        [
+            ["DES-001", "SeatCtrl", "SCM-Plat-001", "ScmPlatform.h ScmPlatform_Init"],
+            ["DES-002", "未知", "SCM-CAN-001", "ScmCan.h ScmCan_Init"],
+            ["DES-003", "无主", "SCM-CAN-001", "IF-001"],
+            ["DES-004", "SeatCtrl", "SCM-CAN-001", "SeatCtrl.h"],
+        ],
+        ["SCM-PLAT-001", "SCM-CAN-001"],
+        ["ScmPlatform", "ScmCan"],
+    )
+
+    assert rows[0][1] == "ScmPlatform", "Interfaces 里出现的契约模块可复原 Module"
+    assert rows[0][3].startswith("ScmPlatform.h")
+    assert rows[1][1] == "ScmCan"
+    assert "ScmCan.h" in rows[1][3]
+    # 契约里找不到任何依据的行必须丢弃：落盘时没有头文件可编译
+    assert len(rows) == 2
+
+
+def test_repair_prompt_lists_contract_modules(tmp_path):
+    session = _session(tmp_path)
+    session.spec_path = str(tmp_path / "contract-spec.md")
+    Path(session.spec_path).write_text(CONTRACT_SPEC, encoding="utf-8")
+    arch = tmp_path / "architecture.md"
+    arch.write_text(ARCH_MISSING_COVERAGE, encoding="utf-8")
+
+    llm = _FakeLLM(_table_reply([
+        ("DES-001", "ScmPlatform", "SCM-PLAT-001, SCM-CAN-001", "ScmPlatform.h"),
+    ]))
+    repair_architecture_document(session, arch, call_llm=llm)
+
+    assert llm.calls, "补写必须真的请求模型"
+    assert "ScmPlatform → ScmPlatform.h" in llm.calls[0]
+
+
+CONTRACT_SPEC = """# Seat controller
+
+## 需求
+
+### SCM-PLAT-001: 平台模式
+- The system SHALL keep a platform mode state machine
+
+### SCM-CAN-001: CAN
+- The system SHALL decode CAN frames
+
+## 接口契约
+
+### ScmPlatform.h
+
+```c
+// @req SCM-PLAT-001
+Std_ReturnType ScmPlatform_Init(void);
+```
+
+### ScmCan.h
+
+```c
+// @req SCM-CAN-001
+Std_ReturnType ScmCan_Init(void);
+```
+"""

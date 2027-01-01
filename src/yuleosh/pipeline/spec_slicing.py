@@ -153,6 +153,47 @@ def classify_requirements(
     return mapping
 
 
+def render_slice_plan(spec_path: str | Path) -> str:
+    """渲染确定性的切片计划（供架构 prompt 注入，2027-01-02 Phase 2）。
+
+    架构文档过去只看到 spec 原文，Design Units 的模块划分全凭模型即兴；而
+    代码生成阶段是按**切片**跑的，两侧模块命名一旦不一致，架构与实现就各
+    说各话。这里把切片计划（切片 → 需求 → 冻结头 → 拥有状态 → 依赖）以确定
+    性文本喂给架构，让架构按切片组织，而不是事后对齐。
+
+    任何解析失败都返回空串：注入是增强，不是硬依赖。
+    """
+    try:
+        slices, _req_blocks, _scen_blocks = slice_spec(spec_path)
+        raw = Path(spec_path).read_text(encoding="utf-8")
+        from yuleosh.pipeline.spec_contract import (
+            parse_interfaces,
+            parse_ownership,
+            select_contracts,
+        )
+
+        interfaces = parse_interfaces(raw)
+        states = parse_ownership(raw)
+    except Exception as exc:  # noqa: BLE001 — 注入失败不影响架构生成
+        log.warning("切片计划渲染失败（跳过注入）: %s", exc)
+        return ""
+
+    lines: list[str] = []
+    for spec in slices:
+        picked_ifaces, picked_states = select_contracts(
+            interfaces, states, spec.requirement_ids
+        )
+        headers = ", ".join(i.header_name for i in picked_ifaces) or "-"
+        owned = ", ".join(s.state for s in picked_states) or "-"
+        deps = ", ".join(spec.depends_on) or "-"
+        lines.append(
+            f"- {spec.slice_id}「{spec.title}」(kind={spec.kind})："
+            f"需求 {', '.join(spec.requirement_ids)}；"
+            f"冻结头 {headers}；拥有状态 {owned}；依赖 {deps}"
+        )
+    return "\n".join(lines)
+
+
 def build_slices(
     requirements: Sequence[dict], spec_content: str
 ) -> list[SubSpec]:

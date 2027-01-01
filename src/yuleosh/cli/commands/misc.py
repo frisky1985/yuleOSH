@@ -600,6 +600,8 @@ def cmd_spec_run_slices(args) -> None:
             slices_dir=args.slices_dir,
             max_slices=args.max,
             resume=getattr(args, "resume", False),
+            derive_tests=not getattr(args, "skip_derived_tests", False),
+            fault_injection=getattr(args, "fault_injection", False),
         )
     except Exception as e:  # noqa: BLE001
         print(f"❌ Sub-spec execution failed: {e}", file=sys.stderr)
@@ -608,9 +610,20 @@ def cmd_spec_run_slices(args) -> None:
     for entry in summary["slices"]:
         mark = "✅" if entry["status"] == "verified" else (
             "⏭️ " if entry["status"] == "skipped" else "❌")
-        print(f"  {mark} {entry['slice_id']:<16} {len(entry['files'])} 文件")
+        tests = entry.get("tests") or {}
+        test_note = ""
+        if tests.get("modules"):
+            test_note = f"  测试 {len(tests['modules'])} 模块"
+        print(f"  {mark} {entry['slice_id']:<16} {len(entry['files'])} 文件{test_note}")
         for err in entry["errors"][:3]:
             print(f"      {err}")
+    for check in summary.get("fault_injection") or []:
+        if not check.get("injected"):
+            print(f"  ⚪ {check['slice_id']}: 故障注入跳过（{check.get('reason', '')}）")
+            continue
+        mark = "✅" if check.get("turned_red") else "❌"
+        print(f"  {mark} {check['slice_id']}: 注入 {check.get('module')}/"
+              f"{check.get('file')} 后{'变红（测试有牙齿）' if check.get('turned_red') else '仍全绿（测试空转）'}")
     print(f"总体: {summary['overall']} "
           f"({summary['verified']}/{summary['slice_count']} 切片 verified)")
     if summary["overall"] != "verified":

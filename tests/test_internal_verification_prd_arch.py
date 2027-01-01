@@ -310,3 +310,144 @@ def test_project_baseline_detects_bsw(tmp_path):
     assert _project_baseline_is_autosar(
         SimpleNamespace(project_dir=str(plain))
     ) is False
+
+
+# ── 2027-01-02 Phase 2: 架构 ↔ 接口契约一致性 ──────────────────────────
+
+CONTRACT_SPEC = """# Seat controller
+
+## 需求
+
+### SCM-PLAT-001: 平台模式
+- The system SHALL keep a platform mode state machine
+
+### SCM-POS-001: 位置控制
+- The system SHALL drive the slide motor
+
+## 接口契约
+
+### ScmPlatform.h
+
+```c
+// @req SCM-PLAT-001
+Std_ReturnType ScmPlatform_Init(void);
+```
+
+### ScmPosition.h
+
+```c
+// @req SCM-POS-001
+Std_ReturnType ScmPosition_SetTarget(uint16_t target);
+```
+
+## 状态所有权
+
+| 状态 | 类型 | 所有者 | 初值 | 需求 |
+| --- | --- | --- | --- | --- |
+| platform_mode | uint8_t | ScmPlatform | 0 | SCM-PLAT-001 |
+"""
+
+CONTRACT_ARCH = """# Seat controller — Architecture Design
+
+## Project Overview
+Seat controller platform.
+
+## Directory Structure
+| path | purpose |
+|---|---|
+| src/scm | controller |
+
+## Bounded Contexts
+- platform
+
+## Architecture Decision Records
+| id | decision |
+|---|---|
+| ADR-001 | static allocation |
+
+## Key Design Considerations
+- determinism
+
+## Design Units
+| DES-ID | Module | Satisfies | Interfaces |
+|---|---|---|---|
+| DES-001 | ScmPlatform | SCM-PLAT-001 | ScmPlatform.h · ScmPlatform_Init(void) |
+| DES-002 | ScmPosition | SCM-POS-001 | ScmPosition.h · ScmPosition_SetTarget(uint16_t) |
+"""
+
+
+def _contract_session(tmp_path: Path) -> SimpleNamespace:
+    spec = tmp_path / "spec.md"
+    spec.write_text(CONTRACT_SPEC, encoding="utf-8")
+    return SimpleNamespace(spec_path=str(spec), project_dir=str(tmp_path))
+
+
+def _check(result, name):
+    return next(c for c in result["checks"] if c["name"] == name)
+
+
+def test_architecture_accepts_modules_from_spec_contract(tmp_path):
+    session = _contract_session(tmp_path)
+    doc = tmp_path / "architecture.md"
+    doc.write_text(CONTRACT_ARCH, encoding="utf-8")
+
+    result = iv.verify_architecture(session, str(doc))
+
+    assert result["status"] == "passed", [
+        c for c in result["checks"] if not c["passed"]
+    ]
+
+
+def test_architecture_rejects_invented_module(tmp_path):
+    session = _contract_session(tmp_path)
+    doc = tmp_path / "architecture.md"
+    doc.write_text(
+        CONTRACT_ARCH.replace("| ScmPosition | SCM-POS-001 |", "| SeatCtrl | SCM-POS-001 |"),
+        encoding="utf-8",
+    )
+
+    result = iv.verify_architecture(session, str(doc))
+
+    assert result["status"] == "failed"
+    check = _check(result, "design_modules_match_contracts")
+    assert not check["passed"]
+    assert "SeatCtrl" in check["detail"]
+
+
+def test_architecture_rejects_unreferenced_contract_header(tmp_path):
+    session = _contract_session(tmp_path)
+    doc = tmp_path / "architecture.md"
+    doc.write_text(
+        CONTRACT_ARCH.replace(
+            "| ScmPosition.h · ScmPosition_SetTarget(uint16_t) |",
+            "| ScmPosition_SetTarget |",
+        ),
+        encoding="utf-8",
+    )
+
+    result = iv.verify_architecture(session, str(doc))
+
+    check = _check(result, "contract_headers_referenced")
+    assert not check["passed"]
+    assert "ScmPosition" in check["detail"]
+
+
+def test_contract_checks_skipped_without_spec_contract(tmp_path):
+    """没有接口契约的 spec 不应被这套检查凭空判红。"""
+    spec = tmp_path / "spec.md"
+    spec.write_text(
+        "# demo\n\n### SR-001: x\n- The system SHALL do x\n", encoding="utf-8"
+    )
+    doc = tmp_path / "architecture.md"
+    doc.write_text(
+        CONTRACT_ARCH.replace("ScmPlatform.h · ScmPlatform_Init(void)", "IF-001")
+        .replace("ScmPosition.h · ScmPosition_SetTarget(uint16_t)", "IF-002"),
+        encoding="utf-8",
+    )
+    session = SimpleNamespace(spec_path=str(spec), project_dir=str(tmp_path))
+
+    result = iv.verify_architecture(session, str(doc))
+
+    names = {c["name"] for c in result["checks"]}
+    assert "design_modules_match_contracts" not in names
+    assert "contract_headers_referenced" not in names

@@ -68,6 +68,7 @@ class SliceResult:
     status: str  # verified | failed | skipped
     files: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    tests: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -75,6 +76,7 @@ class SliceResult:
             "status": self.status,
             "files": self.files,
             "errors": self.errors,
+            "tests": self.tests,
         }
 
 
@@ -442,6 +444,8 @@ def run_subspecs(
     syntax_check: bool = True,
     resume: bool = False,
     audit_requirements: bool = True,
+    derive_tests: bool = True,
+    fault_injection: bool = False,
 ) -> dict:
     """Execute sub-specs in dependency order, one codegen run per slice."""
     project = Path(project_dir)
@@ -606,12 +610,34 @@ def run_subspecs(
                         + "（生成代码里找不到对应的 `// @req <ID>` 注解，"
                         "该切片尚未实现这些需求，不得判为 verified）"
                     )
+            tests_report: dict = {}
+            if derive_tests and slice_ifaces:
+                # Phase 3: 由冻结接口契约确定性派生测试，编译 + 运行 —— 只过
+                # 语法/链接还不够，"能编过但调不通"必须变红。
+                from yuleosh.pipeline.slice_ctest import (
+                    run_slice_tests,
+                    write_slice_tests,
+                )
+
+                modules = [i.module for i in slice_ifaces]
+                write_slice_tests(
+                    code_root, slice_ifaces,
+                    needs_std_types_shim=not _has_std_types(project),
+                )
+                test_errors, tests_report = run_slice_tests(
+                    code_root, modules,
+                    project_dir=project,
+                    needs_std_types_shim=not _has_std_types(project),
+                )
+                errors.extend(test_errors)
             engine_status = str(getattr(result, "status", "") or "")
             ok = not errors and (
                 engine_status == "verified" if engine_status else bool(files)
             )
             status = "verified" if ok else "failed"
-            entry = SliceResult(slice_id, status, files=files, errors=errors)
+            entry = SliceResult(
+                slice_id, status, files=files, errors=errors, tests=tests_report
+            )
         except Exception as exc:  # noqa: BLE001 — 单片失败要如实记录
             entry = SliceResult(slice_id, "failed", errors=[str(exc)[:500]])
 
@@ -638,6 +664,25 @@ def run_subspecs(
         "slices": [r.to_dict() for r in results],
         "code_root": str(code_root),
     }
+    if fault_injection:
+        # Phase 3 反证：派生测试必须有牙齿。注入故障后仍全绿 = 测试是空转，
+        # 整轮判定不得为 verified。
+        from yuleosh.pipeline.slice_ctest import fault_injection_selfcheck
+
+        checks: list[dict] = []
+        for slice_id in order:
+            slice_ifaces, _states = contracts.get(slice_id, ([], []))
+            if not slice_ifaces:
+                continue
+            outcome = fault_injection_selfcheck(
+                code_root, [i.module for i in slice_ifaces],
+                project_dir=project,
+                needs_std_types_shim=not _has_std_types(project),
+            )
+            checks.append({"slice_id": slice_id, **outcome})
+            if outcome["injected"] and not outcome["turned_red"]:
+                summary["overall"] = "failed"
+        summary["fault_injection"] = checks
     try:
         (code_root.parent / "subspec-run.json").write_text(
             json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
