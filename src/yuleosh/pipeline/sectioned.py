@@ -46,6 +46,10 @@ DEFAULT_MAX_SECTIONS = 10
 DEFAULT_MIN_SECTIONS = 3
 DEFAULT_MIN_COVERAGE = 0.5
 ENV_DISABLE = "YULEOSH_SECTIONED_DOCS"
+#: 单章预算上限（重试时上调到这里为止）。2027-01-02 Phase 5 实测：同一型号
+#: 模型在同一预算下重试几乎必然再次截断（architecture 连续两章截断），
+#: 上调预算比重复同样的请求更有意义。
+MAX_SECTION_TOKENS = 14000
 
 
 def sectioned_enabled() -> bool:
@@ -147,18 +151,23 @@ def generate_section(
     prompt = base
     body = ""
     signals: list[str] = []
+    budget = max_tokens
     for attempt in range(2):
-        result = call_llm(session, system_prompt, prompt, max_tokens=max_tokens)
+        result = call_llm(session, system_prompt, prompt, max_tokens=budget)
         _tally(usage_sink, result)
         body = str((result or {}).get("content", "") or "").strip()
         signals = detect_truncation(body)
         if not signals:
             return body
         if attempt == 0:
+            # 同一预算重试 = 大概率再截断一次；把预算上调后再试（有上限，
+            # 避免一步吃掉整轮时间预算）。
+            raised = min(int(budget * 1.6), MAX_SECTION_TOKENS)
             log.warning(
-                "sectioned '%s': 章节「%s」被截断（%s）— 重试 1/1",
-                step, title, "; ".join(signals),
+                "sectioned '%s': 章节「%s」被截断（%s）— 预算 %d→%d 重试 1/1",
+                step, title, "; ".join(signals), budget, raised,
             )
+            budget = raised
             prompt = base + truncation_retry_suffix(
                 signals,
                 extra_rules=(f"本章必须完整闭合，控制在 {max_lines} 行以内",),
