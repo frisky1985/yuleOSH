@@ -143,6 +143,67 @@ class TestRunTestCaseGen:
         ids2 = {tc["test_id"] for tc in r2["test_cases"]}
         assert ids1 == ids2
 
+    def test_markdown_bullet_scenario_is_parsed(self, tmp_path):
+        """场景写成 Markdown 列表（``- GIVEN``）时也必须被解析到。"""
+        spec = tmp_path / "bullet.md"
+        spec.write_text(
+            "# Spec\n\n### SCM-PLAT-001: 平台模式状态机\n\n"
+            "#### Scenario: 冷启动进入 ACC\n\n"
+            "- GIVEN 系统处于 OFF 模式\n"
+            "- WHEN 收到有效的点火 ACC 请求\n"
+            "- THEN 系统在 100ms 内进入 ACC 模式\n",
+            encoding="utf-8",
+        )
+        result = run_test_case_gen(str(spec))
+        assert result["test_count"] == 1
+        tc = result["test_cases"][0]
+        assert tc["req_id"] == "SCM-PLAT-001"
+        assert tc["test_id"].startswith("SCM-PLAT-001::SC-")
+        assert "GIVEN" not in tc["preconditions"][0]
+
+    def test_scenario_block_backtracks_to_nearest_requirement(self, tmp_path):
+        """场景块自身无需求 ID → 回溯到它前面最近的需求标题。"""
+        spec = tmp_path / "backtrack.md"
+        spec.write_text(
+            "# Spec\n\n"
+            "### SCM-PWR-001: 电源模式管理\n\n"
+            "系统 SHALL 支持低压降级。\n\n"
+            "### SCM-SAF-001: 安全联锁\n\n"
+            "#### Scenario: 行驶中禁止调节\n\n"
+            "GIVEN 车速大于 5km/h\n"
+            "WHEN 收到位置调节命令\n"
+            "THEN 拒绝执行\n",
+            encoding="utf-8",
+        )
+        result = run_test_case_gen(str(spec))
+        assert result["test_count"] == 1
+        assert result["test_cases"][0]["req_id"] == "SCM-SAF-001"
+
+    def test_multi_segment_req_id_inside_block(self, tmp_path):
+        """块内显式引用的多段需求 ID（SCM-DIAG-001）也要被识别。"""
+        spec = tmp_path / "multiseg.md"
+        spec.write_text(
+            "# Spec\n\n"
+            "### SCM-DIAG-001: 诊断服务\n\n"
+            "#### Scenario: 读 DTC\n\n"
+            "GIVEN 诊断会话已建立\n"
+            "WHEN 收到 0x19 服务（@req SCM-DIAG-001）\n"
+            "THEN 返回 DTC 列表\n",
+            encoding="utf-8",
+        )
+        result = run_test_case_gen(str(spec))
+        assert result["test_cases"][0]["req_ids"] == ["SCM-DIAG-001"]
+
+    def test_no_requirement_heading_keeps_unknown(self, tmp_path):
+        """整个 spec 没有需求标题时仍回退 REQ-UNKNOWN（不臆造需求）。"""
+        spec = tmp_path / "noreq.md"
+        spec.write_text(
+            "# Spec\n\nGIVEN a system\nWHEN it boots\nTHEN it works\n",
+            encoding="utf-8",
+        )
+        result = run_test_case_gen(str(spec))
+        assert result["test_cases"][0]["req_id"] == "REQ-UNKNOWN"
+
 
 # ── Tests: step_test_case_gen ─────────────────────────────────────────────────
 

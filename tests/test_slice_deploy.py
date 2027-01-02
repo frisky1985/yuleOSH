@@ -77,6 +77,20 @@ def test_report_carries_slice_verification_facts(tmp_path):
     assert len(report["slices"]["details"]) == 2
 
 
+def test_report_carries_contract_gaps(tmp_path):
+    """实现自述缺失接口要随部署报告一起进证据链（契约不完整的根因）。"""
+    session = _project(tmp_path)
+    summary_path = tmp_path / "artifacts" / "generated-code" / "subspec-run.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["contract_gaps"] = ["ScmPosition_PeriodicControlEntry"]
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+
+    report = deploy_slice_code(tmp_path, session)
+
+    assert report["slices"]["contract_gaps"] == [
+        "ScmPosition_PeriodicControlEntry"]
+
+
 def test_no_deploy_when_slices_not_all_verified(tmp_path):
     session = _project(tmp_path, overall="failed", verified=1, total=2)
 

@@ -42,6 +42,9 @@ BUILD_DIR = "build-tests"
 MAX_REPAIR_ROUNDS = 2
 _MAX_SOURCE_CHARS = 40000
 _MAX_REQUIREMENTS = 40
+_MAX_HEADERS = 40
+_EXCLUDED_DIRS = {"tests", "node_modules", "third_party", "third-party",
+                  "vendor", "external", "artifacts", ".yuleosh"}
 _WIRING_MARKER = "# --- yuleOSH test wiring"
 _REQ_ANNOTATION_RE = re.compile(r"@req\s+([A-Za-z][\w.-]*(?:\s*,\s*[\w.-]+)*)")
 
@@ -66,13 +69,14 @@ def _spec_text(session: PipelineSession) -> str:
 
 def _requirements(session: PipelineSession) -> list[tuple[str, str]]:
     """spec 需求 ``[(ID, 语句)]``（确定性解析，最多 40 条）。"""
+    spec_text = _spec_text(session)
     try:
         from yuleosh.spec.ssot import extract_requirements
 
-        reqs = extract_requirements(_spec_text(session))
+        reqs = extract_requirements(spec_text)
     except Exception as exc:  # noqa: BLE001 — 解析失败按空集降级
         log.warning("test-codegen: spec parse failed: %s", exc)
-        return []
+        reqs = []
     out: list[tuple[str, str]] = []
     seen: set[str] = set()
     for req in reqs:
@@ -81,6 +85,41 @@ def _requirements(session: PipelineSession) -> list[tuple[str, str]]:
             continue
         seen.add(rid)
         out.append((rid, (req.statement or "").strip()))
+        if len(out) >= _MAX_REQUIREMENTS:
+            break
+    if not out:
+        out = _requirements_from_headings(spec_text)
+    return out
+
+
+def _requirements_from_headings(spec_text: str) -> list[tuple[str, str]]:
+    """按需求标题兜底抽取 ``[(ID, SHALL 陈述)]``。
+
+    ``spec.ssot.extract_requirements`` 刻意只认 ASPICE 窄词汇
+    （SR/SWR/RS/SYS/REQ-SYS）；spec-first 工程普遍用域前缀 ID
+    （``SCM-PLAT-001``），抽取结果为空会让本步骤直接以"tests cannot be
+    traced"跳过 —— SWE.4 证据链整段消失，verify-loop 必然 0/N 覆盖。
+    这里按标题 + 紧随的 SHALL 行兜底，只影响"窄口径抽不到"的工程。
+    """
+    from yuleosh.pipeline.spec_slicing import requirement_headings
+
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for pos, rid in requirement_headings(spec_text):
+        if rid in seen:
+            continue
+        seen.add(rid)
+        body: list[str] = []
+        for line in spec_text[pos:].splitlines()[1:]:
+            if re.match(r"^#{1,6}\s", line):
+                break  # 下一个标题 → 本节结束
+            if line.strip():
+                body.append(line.strip())
+        statement = next(
+            (line for line in body if "SHALL" in line.upper()),
+            body[0] if body else "",
+        )
+        out.append((rid, statement[:300]))
         if len(out) >= _MAX_REQUIREMENTS:
             break
     return out
@@ -146,18 +185,50 @@ def _scenarios(session: PipelineSession) -> list[tuple[str, str]]:
 
 
 def _header_texts(project_dir: Path) -> list[tuple[str, str]]:
-    """公开头文件（接口契约）——测试只能依赖这些。"""
+    """公开头文件（接口契约）——测试只能依赖这些。
+
+    2027-01-02: 以前只认 ``src/include/*.h``。spec-first 流程（切片产物回灌
+    后源码落在 ``src/<Module>/``）里没有任何头文件在 ``src/include``，
+    模型拿不到 API 契约只能猜 → 生成的测试必然编译失败。改为扫描
+    ``src/**/*.h``（跳过测试/构建/第三方目录），保持"只喂契约、不喂实现"。
+    """
     out: list[tuple[str, str]] = []
-    inc = project_dir / "src" / "include"
-    if not inc.is_dir():
+    sroot = project_dir / "src"
+    if not sroot.is_dir():
         return out
-    for path in sorted(inc.glob("*.h")):
+    for path in sorted(sroot.rglob("*.h")):
+        rel = path.relative_to(project_dir)
+        if _is_excluded(rel):
+            continue
         try:
-            out.append((str(path.relative_to(project_dir)),
-                        path.read_text(encoding="utf-8", errors="replace")))
+            out.append((str(rel), path.read_text(encoding="utf-8", errors="replace")))
         except OSError:
             continue
+        if len(out) >= _MAX_HEADERS:
+            break
     return out
+
+
+def _is_excluded(rel: Path) -> bool:
+    """测试/构建/第三方目录里的文件不进契约上下文。"""
+    return any(part in _EXCLUDED_DIRS or part.startswith("build")
+               for part in rel.parts)
+
+
+def _test_include_dirs(project_dir: Path) -> list[str]:
+    """被测源码与测试的 include 目录（``src/include`` 优先，再补头文件所在目录）。"""
+    dirs: list[Path] = []
+    inc = project_dir / "src" / "include"
+    if inc.is_dir():
+        dirs.append(inc)
+    sroot = project_dir / "src"
+    if sroot.is_dir():
+        for path in sorted(sroot.rglob("*.h")):
+            rel = path.relative_to(project_dir)
+            if _is_excluded(rel) or path.parent in dirs:
+                continue
+            dirs.append(path.parent)
+    return [d.as_posix() for d in dirs] or [(project_dir / "src").as_posix()]
 
 
 def _harness_texts(project_dir: Path) -> list[tuple[str, str]]:
@@ -218,10 +289,38 @@ def _ensure_test_wiring(text: str) -> str:
     )
 
 
+def _bootstrap_root_cmake(project_dir: Path) -> Path:
+    """工程没有构建系统时补一份最小根 CMakeLists（只在缺失时新建）。
+
+    spec-first 流程（``yuleosh pipeline run docs/spec.md``）与切片回灌得到的
+    工程没有任何构建定义，此前本步骤直接以 "no root CMakeLists.txt" 跳过 →
+    SWE.4 没有证据、覆盖率 0%、verify-loop 报 0/N SHALL 覆盖，一条"全绿"
+    流水线其实什么都没验。这里补最小骨架（project + C99），被测库与测试
+    可执行文件全部由 ``tests/CMakeLists.txt`` 提供，不与工程自有 target 冲突。
+    """
+    root = project_dir / "CMakeLists.txt"
+    if root.is_file():
+        return root
+    name = re.sub(r"[^A-Za-z0-9_]", "_", project_dir.name) or "osh_project"
+    if name[0].isdigit():
+        name = "osh_" + name
+    root.write_text(
+        "# Auto-generated by yuleOSH test-codegen — no build system was "
+        "present in this project.\n"
+        "cmake_minimum_required(VERSION 3.16)\n"
+        f"project({name} C)\n"
+        "set(CMAKE_C_STANDARD 99)\n"
+        "set(CMAKE_C_STANDARD_REQUIRED ON)\n",
+        encoding="utf-8",
+    )
+    log.info("test-codegen: bootstrapped minimal root CMakeLists.txt")
+    return root
+
+
 def _write_tests_cmake(project_dir: Path, tests: list[Path],
                        app_sources: list[Path]) -> Path:
     """生成 ``tests/CMakeLists.txt``：被测源码打成静态库，每个测试一个可执行。"""
-    inc_dir = project_dir / "src" / "include"
+    include_dirs = " ".join(f'"{d}"' for d in _test_include_dirs(project_dir))
     lines = [
         "# Auto-generated by yuleOSH test-codegen — do not edit by hand.",
         "set(OSH_APP_SRCS",
@@ -231,7 +330,7 @@ def _write_tests_cmake(project_dir: Path, tests: list[Path],
     lines += [
         ")",
         "add_library(osh_app_under_test STATIC ${OSH_APP_SRCS})",
-        f'target_include_directories(osh_app_under_test PUBLIC "{inc_dir.as_posix()}")',
+        f"target_include_directories(osh_app_under_test PUBLIC {include_dirs})",
         "",
     ]
     for test in tests:
@@ -240,7 +339,7 @@ def _write_tests_cmake(project_dir: Path, tests: list[Path],
             f'add_executable({name} "{test.as_posix()}")',
             f"target_link_libraries({name} PRIVATE osh_app_under_test)",
             f"target_include_directories({name} PRIVATE "
-            f"\"{inc_dir.as_posix()}\" \"{test.parent.as_posix()}\")",
+            f"{include_dirs} \"{test.parent.as_posix()}\")",
             f"add_test(NAME {name} COMMAND {name})",
             "",
         ]
@@ -469,8 +568,8 @@ def step_test_codegen(session: PipelineSession) -> str:
     skip_reason = ""
     if getattr(session, "mock_mode", None) is True:
         skip_reason = "mock mode — no real code to test"
-    elif not has_cmake:
-        skip_reason = "no root CMakeLists.txt — C build not applicable"
+    elif not has_cmake and not sources:
+        skip_reason = "no root CMakeLists.txt and no C sources — C build not applicable"
     elif not sources:
         skip_reason = "no C sources under src/ — nothing to test"
     elif not requirements:
@@ -487,6 +586,11 @@ def step_test_codegen(session: PipelineSession) -> str:
         print(f"  ⏭️  [test-codegen] 跳过: {skip_reason}")
         log.info("test-codegen skipped: %s", skip_reason)
         return str(path)
+
+    # 有源码但没有构建系统（spec-first / 切片回灌工程）→ 补最小骨架，
+    # 否则 cmake 无从配置，单元测试无法真正执行。
+    if not has_cmake:
+        _bootstrap_root_cmake(project_dir)
 
     # 已有测试（上一轮生成/返工后）：先原地重跑。返工修好实现后应在这里
     # 变绿，而不是重新生成一套"迁就实现"的测试。SPEC 含场景时还要求

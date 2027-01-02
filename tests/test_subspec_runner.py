@@ -69,6 +69,28 @@ def test_interface_digest_collects_declarations(tmp_path):
     assert "Seat_Init" in digest
 
 
+def test_contract_gaps_surfaces_needs_markers(tmp_path):
+    """实现自述缺失的接口要成为结构化证据（契约不完整的根因）。"""
+    code_root = tmp_path / "code"
+    (code_root / "ScmPosition").mkdir(parents=True)
+    (code_root / "ScmPosition" / "ScmPosition.c").write_text(
+        "// NEEDS: ScmPosition_ReadSensorPosition\n"
+        "// NEEDS: ScmPosition_PeriodicControlEntry\n"
+        "// NEEDS: ScmPosition_ReadSensorPosition\n"
+        "// @req SCM-POS-001\n"
+        "int ScmPosition_Init(void) { return 0; }\n",
+        encoding="utf-8",
+    )
+    (code_root / "ScmPosition" / "ScmPosition.h").write_text(
+        "int ScmPosition_Init(void);\n", encoding="utf-8")
+
+    gaps = subspec_runner._contract_gaps(
+        code_root, ["ScmPosition/ScmPosition.c"])
+
+    assert gaps == ["ScmPosition_ReadSensorPosition",
+                    "ScmPosition_PeriodicControlEntry"]
+
+
 def test_run_subspecs_injects_prior_interfaces(tmp_path):
     _prepare(tmp_path)
     prompts: list[str] = []
