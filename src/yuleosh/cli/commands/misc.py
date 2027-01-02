@@ -918,7 +918,9 @@ def _prepare_slices(spec_path: str, project_dir: str) -> bool:
             return False
         print(f"🧩 切片完成：{index['slice_count']} 个切片 / "
               f"{index['requirement_count']} 条需求")
-    summary = run_subspecs(project_dir, resume=True)
+    # fault_injection=True：resume 会重写 subspec-run.json，若不再跑一次注入，
+    # 上一次的注入证据就被抹掉，回灌报告里"测试有牙齿"的证据凭空消失。
+    summary = run_subspecs(project_dir, resume=True, fault_injection=True)
     verified, total = summary["verified"], summary["slice_count"]
     print(f"🧪 切片执行: {verified}/{total} verified "
           f"(overall={summary['overall']})")
