@@ -79,6 +79,7 @@ def _synthesize_unity_test_cases(test_source_files: list[Path]) -> list[dict]:
 
 from yuleosh.pipeline.session import PipelineSession, PipelineStepError
 from yuleosh.pipeline.stages import timed_step, _call_llm, _parse_spec, _try_parse_hermes_json
+from yuleosh.llm.budget import resolve_max_tokens
 from yuleosh.pipeline.prompts import _inject_spec, SPEC_INJECT_LIMIT
 
 log = logging.getLogger("pipeline.step_handlers.review_selftest")
@@ -1285,7 +1286,9 @@ def step_review_selftest(session: PipelineSession) -> str:
         }
 
         try:
-            llm_result = _call_llm(session, system_prompt, user_prompt, max_tokens=4096)
+            llm_result = _call_llm(
+                session, system_prompt, user_prompt,
+                max_tokens=resolve_max_tokens("self-test-review", 12000))
             llm_degradation["llm_succeeded"] = True
             result = llm_result
         except Exception as e:

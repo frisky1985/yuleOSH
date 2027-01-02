@@ -102,6 +102,13 @@ def _prd_truncation_retry_prompt(original_user_prompt: str,
     )
 
 
+#: PRD 验收用例编号：``AC-001`` 与域前缀写法 ``AC-PLAT-01`` / ``AC-SCM-PLAT-001``。
+#: 2027-01-02 真跑：模型按需求 ID 风格输出 ``AC-PLAT-01``，只认 ``AC-\d+`` 的
+#: 旧规则数出 0 条 AC → 判"AC 章节被截断"，重试 3 次后 prd.verify 假红、
+#: 整条流水线在第 9 步中断。域前缀是合法写法，检测规则必须覆盖。
+_PRD_AC_ID_RE = re.compile(r"\bAC(?:-[A-Za-z0-9]+)*-\d+(?:\.\d+)*\b")
+
+
 def _detect_prd_truncation(prd_content: str, scenario_count: int) -> list[str]:
     """Detect PRD truncation/incompleteness signals (2026-08-16).
 
@@ -119,7 +126,7 @@ def _detect_prd_truncation(prd_content: str, scenario_count: int) -> list[str]:
     if not prd_content or not prd_content.strip():
         return ["PRD 输出为空"]
 
-    ac_count = len(re.findall(r"\bAC-\d+\b", prd_content))
+    ac_count = len(re.findall(_PRD_AC_ID_RE, prd_content))
     if scenario_count > 0 and ac_count < scenario_count:
         signals.append(
             f"Acceptance Criteria 数量 ({ac_count}) 少于 spec 验收场景数 "

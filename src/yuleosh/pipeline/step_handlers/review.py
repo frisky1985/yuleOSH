@@ -25,6 +25,7 @@ from yuleosh.pipeline.prompts import (
     build_final_report_prompt,
 )
 
+from yuleosh.llm.budget import resolve_max_tokens
 from yuleosh.pipeline.step_handlers.audit_utils import record_step_verdict
 
 log = logging.getLogger("pipeline.step_handlers.review")
@@ -130,7 +131,9 @@ def step_hermes_review(session: PipelineSession) -> str:
         )
 
         try:
-            result = _call_llm(session, system_prompt, user_prompt, max_tokens=6144)
+            result = _call_llm(
+                session, system_prompt, user_prompt,
+                max_tokens=resolve_max_tokens("code-review", 16000))
         except Exception as e:
             log.error(f"LLM call failed during code review: {e}")
             raise PipelineStepError(
@@ -227,7 +230,9 @@ def step_final_report(session: PipelineSession) -> str:
         )
 
         try:
-            result = _call_llm(session, system_prompt, user_prompt, max_tokens=6144)
+            result = _call_llm(
+                session, system_prompt, user_prompt,
+                max_tokens=resolve_max_tokens("code-review", 16000))
             llm_report = result["content"]
             usage = result.get("usage", {})
             log.info(

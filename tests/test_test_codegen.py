@@ -173,7 +173,57 @@ class TestRequirementFallback:
             "SCM-PLAT-001", "SCM-SAF-002"]
 
 
+class TestCoverageGap:
+    """覆盖率缺口驱动补测（分支覆盖不达标时 SWE.4 必须继续补）。"""
+
+    def _report(self, tmp_path, branches):
+        import json as _json
+
+        reports = tmp_path / ".yuleosh" / "reports"
+        reports.mkdir(parents=True)
+        (reports / "c-coverage.json").write_text(_json.dumps({
+            "files": [{
+                "file": "src/demo/demo.c",
+                "lines": [{
+                    "line_number": n, "count": 1 if hit else 0,
+                    "branches": [{"line_number": n, "count": 1 if hit else 0}],
+                } for n, hit in branches],
+            }],
+        }), encoding="utf-8")
+
+    def test_returns_none_without_report(self, tmp_path):
+        from yuleosh.pipeline.step_handlers.test_codegen import _coverage_gap
+
+        assert _coverage_gap(tmp_path) is None
+
+    def test_reports_uncovered_branch_lines(self, tmp_path):
+        from yuleosh.pipeline.step_handlers.test_codegen import _coverage_gap
+
+        self._report(tmp_path, [(10, True), (20, False), (30, False)])
+
+        gap = _coverage_gap(tmp_path)
+        assert gap is not None
+        assert gap["branch_rate"] < gap["threshold"]
+        assert gap["files"][0]["file"] == "src/demo/demo.c"
+        assert gap["files"][0]["lines"] == [20, 30]
+
+    def test_returns_none_when_threshold_met(self, tmp_path):
+        from yuleosh.pipeline.step_handlers.test_codegen import _coverage_gap
+
+        self._report(tmp_path, [(n, True) for n in range(10)])
+
+        assert _coverage_gap(tmp_path) is None
+
+
 class TestGeneration:
+    def test_strips_stray_code_fence(self):
+        """多一层/重复围栏不能写进 .c（否则 gcc 报 stray '`'）。"""
+        from yuleosh.pipeline.step_handlers.test_codegen import _strip_fence
+
+        assert _strip_fence("```c\nint main(void) { return 0; }\n```") == (
+            "int main(void) { return 0; }\n")
+        assert _strip_fence("int x;\n```\n") == "int x;\n"
+
     def test_generates_builds_and_passes(self, tmp_path):
         project = _project(tmp_path)
         llm, calls = _llm_returning(_wrap_c("tests/test_demo.c", GOOD_TEST))
@@ -221,7 +271,7 @@ class TestGeneration:
         session = _session(project, llm)
         with pytest.raises(PipelineStepError):
             step_test_codegen(session)
-        assert calls["n"] == 3  # 1 次生成 + 2 次修复
+        assert calls["n"] == 4  # 1 次生成 + 3 次修复（每次只修一个失败文件）
 
     def test_bootstraps_build_system_when_missing(self, tmp_path):
         """有源码但工程没有构建系统（spec-first / 切片回灌）→ 自动补骨架。"""
@@ -254,3 +304,40 @@ class TestGeneration:
         assert report["status"] == "passed"
         wiring = (project / "tests" / "CMakeLists.txt").read_text()
         assert "src/demo_mod" in wiring
+
+    def test_repair_round_only_rewrites_failed_files(self, tmp_path):
+        """返修轮只重写失败文件，已通过的测试不能被改坏。
+
+        2027-01-02 真跑：第 1 轮 11/12 通过，返修轮重写全部文件后把通过的
+        改成语法错误（`return 1` 缺分号、对 void 接口比 E_OK），三轮预算
+        全耗在自伤上，SWE.4 假红。
+        """
+        project = _project(tmp_path)
+        failing = _wrap_c(
+            "tests/test_a.c",
+            "// @req RS-001\n#include <stdio.h>\n"
+            "int main(void) { printf(\"FAIL a\\n\"); return 1; }\n",
+        )
+        idiomatic = _wrap_c(
+            "tests/test_b.c",
+            "// @req RS-001\n#include <stdio.h>\n"
+            "int main(void) { printf(\"PASS b\\n\"); return 0; }\n",
+        )
+        # 第 2 轮试图把"已通过"的 test_b.c 也改坏 —— 必须被丢弃
+        broken_b = _wrap_c(
+            "tests/test_b.c",
+            "// @req RS-001\n#include <stdio.h>\n"
+            "int main(void) { return 0 }\n",
+        )
+        fixed_a = _wrap_c("tests/test_a.c", GOOD_TEST.replace("test_demo", "test_a"))
+        llm, calls = _llm_returning(
+            failing + idiomatic, broken_b + fixed_a, fixed_a + broken_b)
+        session = _session(project, llm)
+
+        step_test_codegen(session)
+
+        assert calls["n"] >= 2
+        content_b = (project / "tests" / "test_b.c").read_text()
+        # 未被"改坏版本"（缺分号）覆盖，仍是原来那份通过的测试
+        assert "return 0 }" not in content_b
+        assert "PASS b" in content_b
