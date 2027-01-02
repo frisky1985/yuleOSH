@@ -35,6 +35,24 @@ from yuleosh.pipeline.session import PipelineSession, PipelineStepError
 log = logging.getLogger("pipeline.step_handlers.c_coverage_gate")
 
 
+def _gcovr_cmd_prefix() -> list[str]:
+    """定位 gcovr：PATH 上没有时退回当前解释器的 ``-m gcovr``。
+
+    2027-01-02 真跑：``pip install gcovr`` 后可执行文件在 venv/bin，不在 CI 的
+    PATH 上，裸 ``gcovr`` 直接 "No such file" → c-coverage-gate 硬失败 →
+    qemu-verify 中断整条流水线（覆盖率门禁根本没跑）。
+    """
+    exe = shutil.which("gcovr")
+    if exe:
+        return [exe]
+    try:
+        import gcovr  # noqa: F401
+
+        return [sys.executable, "-m", "gcovr"]
+    except ImportError:
+        return ["gcovr"]
+
+
 def _resolve_coverage_project_dir(session: PipelineSession) -> str:
     """Resolve the C project directory for the coverage gate.
 
@@ -544,7 +562,7 @@ def _phase_run_gcovr(project_dir: str, results: dict) -> dict:
                 src_dirs.append(root)
 
         gcovr_cmd = [
-            "gcovr",
+            *_gcovr_cmd_prefix(),
             "--root", project_dir,
             "--object-directory", build_dir,
             "--filter", "src/.*",

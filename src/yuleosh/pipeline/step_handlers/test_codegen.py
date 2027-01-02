@@ -39,10 +39,12 @@ __all__ = ["step_test_codegen"]
 
 TESTS_DIR = "tests"
 BUILD_DIR = "build-tests"
-MAX_REPAIR_ROUNDS = 2
+MAX_REPAIR_ROUNDS = 3
 _MAX_SOURCE_CHARS = 40000
 _MAX_REQUIREMENTS = 40
 _MAX_HEADERS = 40
+#: 首轮分批生成时每批需求数（每批约 3~6 个 C 文件，输出不会被截断）
+_REQ_BATCH = 3
 _EXCLUDED_DIRS = {"tests", "node_modules", "third_party", "third-party",
                   "vendor", "external", "artifacts", ".yuleosh"}
 _WIRING_MARKER = "# --- yuleOSH test wiring"
@@ -382,7 +384,9 @@ def _build_prompt(session: PipelineSession, requirements: list[tuple[str, str]],
                   headers: list[tuple[str, str]],
                   harness: list[tuple[str, str]],
                   sources: list[Path], repair_note: str = "",
-                  scenario_only: bool = False) -> tuple[str, str]:
+                  scenario_only: bool = False,
+                  repair_only: list[Path] | None = None,
+                  batch_label: str = "") -> tuple[str, str]:
     system_prompt = (
         "You are a senior embedded test engineer. Write executable C99 unit "
         "tests that prove the specification is met.\n"
@@ -419,6 +423,13 @@ def _build_prompt(session: PipelineSession, requirements: list[tuple[str, str]],
         "full scenario text (GIVEN/WHEN/THEN lines) in a leading block "
         "comment, so qualification coverage can match it. Scenario tests also "
         "start with `// @req` and are otherwise plain C `main()` programs.\n"
+        "10. Predicate APIs returning `Std_ReturnType` (`Is*`, `Has*`, "
+        "`*_IsValid`) use `E_OK` for true and `E_NOT_OK` for false. Never "
+        "compare a `Std_ReturnType` against `TRUE`/`FALSE` or `1`/`0` — that "
+        "inverts the check whenever `E_OK != 0`.\n"
+        "11. Assert only what the requirement text states. Do not invent "
+        "stricter boundary probes (e.g. splitting a period into "
+        "`Task(19)`+`Task(1)`) unless the requirement spells that split out.\n"
     )
     scenario_block = "\n\n".join(text for _, text in scenarios)
     req_lines = "\n".join(f"- {rid}: {text}" for rid, text in requirements)
@@ -440,12 +451,25 @@ def _build_prompt(session: PipelineSession, requirements: list[tuple[str, str]],
         "\n\n## Source files under test\n" + (src_list or "(none)") +
         "\n\n## Task\n"
     )
+    if batch_label:
+        user_prompt += (
+            f"This is requirement batch {batch_label}. Emit at most 6 files, "
+            "one per module under test; keep each file under 80 lines so the "
+            "output is never truncated.\n")
     if scenario_only:
         user_prompt += (
             "Unit tests already exist and pass. Emit ONLY the SWE.6 system "
             "tests: one `tests/system/test_scenario_<slug>.c` per scenario "
             "listed above, each embedding the full GIVEN/WHEN/THEN text in a "
             "leading comment. Every file still starts with `// @req`.\n")
+    elif repair_only:
+        names = ", ".join(f"`{p.name}`" for p in repair_only)
+        user_prompt += (
+            "ONLY these test files failed and may be rewritten: " + names + ".\n"
+            "Every other file under `tests/` already passes and MUST NOT be "
+            "emitted — emitting them is discarded. Keep the file name, keep "
+            "`// @req`, fix the failing assertions against the requirement "
+            "text above (do not loosen the requirement to match the code).\n")
     else:
         user_prompt += (
             "Write `tests/*.c` files that verify the requirements above "
@@ -458,8 +482,185 @@ def _build_prompt(session: PipelineSession, requirements: list[tuple[str, str]],
     return system_prompt, user_prompt
 
 
-def _write_test_files(project_dir: Path, content: str) -> list[Path]:
-    """解析 LLM 输出并写入 tests/（只接受 tests/ 下的 .c 文件）。"""
+def _batches(requirements: list[tuple[str, str]],
+             size: int = _REQ_BATCH) -> list[list[tuple[str, str]]]:
+    """把需求切成小批（每批 ≤``size`` 条），用于分批生成测试。
+
+    真跑证据：一次要求 12 个 C 文件时模型输出被截断，只有 4 个文件落盘，
+    剩下的靠返修轮一轮一个文件地补 —— 预算全烧在补残缺文件上。
+    """
+    return [requirements[i:i + size]
+            for i in range(0, len(requirements), size)] or [[]]
+
+
+def _coverage_gap(project_dir: Path) -> dict | None:
+    """读取上一次覆盖率报告，返回"分支缺口"（无缺口返回 None）。
+
+    真跑 2027-01-02：单元测试 12/12 全绿，但分支覆盖 67.2% < QM 70%，覆盖率
+    门禁在第 26 步硬失败。SWE.4 若只以"测试通过"收工，缺口永远没人补。
+    """
+    path = project_dir / ".yuleosh" / "reports" / "c-coverage.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    files = data.get("files") or []
+    if isinstance(files, dict):
+        files = list(files.values())
+    total = hit = 0
+    line_found = line_hit = 0
+    hot: list[dict] = []
+    for entry in files:
+        if not isinstance(entry, dict):
+            continue
+        rel = str(entry.get("file") or "").replace("\\", "/")
+        if not rel.startswith("src/") or "/tests/" in rel:
+            continue
+        missed: list[int] = []
+        for line in entry.get("lines") or []:
+            if not isinstance(line, dict):
+                continue
+            line_found += 1
+            if line.get("count", 0) > 0:
+                line_hit += 1
+            for branch in line.get("branches") or []:
+                total += 1
+                if isinstance(branch, dict) and branch.get("count", 0) > 0:
+                    hit += 1
+                elif isinstance(branch, dict):
+                    missed.append(int(branch.get("line_number")
+                                      or line.get("line_number") or 0))
+        if missed:
+            hot.append({"file": rel, "lines": sorted(set(missed))[:12]})
+    if total == 0:
+        return None
+    threshold = _branch_threshold(project_dir)
+    branch_rate = round(100.0 * hit / total, 2)
+    if branch_rate >= threshold:
+        return None
+    hot.sort(key=lambda item: -len(item["lines"]))
+    return {
+        "branch_rate": branch_rate,
+        "line_rate": round(100.0 * line_hit / line_found, 2) if line_found else 0.0,
+        "threshold": threshold,
+        "branch_total": total,
+        "branch_hit": hit,
+        "files": hot[:5],
+    }
+
+
+def _branch_threshold(project_dir: Path) -> float:
+    """分支覆盖阈值：ci-config 的 ``c_fail_under_branch``，缺省按 QM 70%。"""
+    try:
+        from yuleosh.ci.config import _get_ci_config
+
+        cfg = _get_ci_config(str(project_dir))
+        value = getattr(getattr(cfg, "coverage", None),
+                        "c_fail_under_branch", None) if cfg else None
+        if isinstance(value, (int, float)):
+            return float(value)
+    except Exception:  # noqa: BLE001 — 配置不可读时用工程默认
+        pass
+    return 70.0
+
+
+def _refresh_coverage(project_dir: Path) -> bool:
+    """用覆盖率构建重跑测试并重算 gcovr 报告（供缺口判断进入下一轮）。"""
+    try:
+        from yuleosh.pipeline.step_handlers.c_coverage_gate import (
+            _phase_build_coverage, _phase_run_gcovr, _phase_run_tests,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("coverage refresh unavailable: %s", exc)
+        return False
+    results: dict = {"phases": {}, "errors": [], "warnings": []}
+    # 各阶段通过 results["phases"] 传递 build_dir —— 必须写回，否则
+    # _phase_run_tests 报 "No build directory from phase 1"（实测）。
+    results["phases"]["build"] = _phase_build_coverage(str(project_dir), results)
+    if not results["phases"]["build"].get("success"):
+        log.warning("coverage refresh: build failed: %s",
+                    results["phases"]["build"].get("error"))
+        return False
+    results["phases"]["test"] = _phase_run_tests(str(project_dir), results)
+    results["phases"]["gcovr"] = _phase_run_gcovr(str(project_dir), results)
+    ok = bool(results["phases"]["gcovr"].get("success"))
+    if not ok:
+        log.warning("coverage refresh: gcovr failed: %s",
+                    results["phases"]["gcovr"].get("error"))
+    return ok
+
+
+def _augment_branch_tests(session: PipelineSession, project_dir: Path,
+                          gap: dict) -> list[Path]:
+    """按覆盖率缺口补一个"分支测试"文件（一次只针对一个热点文件）。"""
+    from yuleosh.pipeline.stages import _call_llm
+
+    headers = _header_texts(project_dir)
+    if not headers or not gap.get("files"):
+        return []
+    target = gap["files"][0]
+    header_block = "\n\n".join(
+        f"### HEADER {path}\n```c\n{body[:_MAX_SOURCE_CHARS]}\n```"
+        for path, body in headers)
+    system_prompt = (
+        "You are a senior C test engineer closing a branch-coverage gap in an "
+        "embedded AUTOSAR-style project. Emit exactly ONE complete C test file "
+        "with a `main()` that returns 0 on success and 1 on failure. "
+        "Output format: `### FILE: tests/test_branch_coverage.c` followed by a "
+        "```c fenced block. No prose, no CMake.")
+    user_prompt = (
+        f"Branch coverage is {gap['branch_rate']}% and the gate requires "
+        f"{gap['threshold']}%.\n\n## Uncovered branches to hit\n"
+        f"- {target['file']}: lines {target['lines']}\n\n"
+        f"## Public headers (API contract)\n{header_block}\n\n## Task\n"
+        "Write `tests/test_branch_coverage.c` (AT MOST 60 lines, one closing "
+        "brace per function) that calls the public API of the module above so "
+        "those branches are exercised: invalid arguments, NULL pointers, "
+        "out-of-range values, boundary values and error paths. Start with "
+        "`// @req <id>` lines. Never compare a `Std_ReturnType` against "
+        "TRUE/FALSE — use `E_OK` for true.\n")
+    result = _call_llm(session, system_prompt, user_prompt,
+                       max_tokens=resolve_max_tokens("test-codegen", 20000))
+    content = (result or {}).get("content", "") \
+        if isinstance(result, dict) else str(result or "")
+    written = [p for p in _write_test_files(project_dir, content)
+               if p.name == "test_branch_coverage.c"]
+    if not written:
+        log.warning("test-codegen: branch top-up produced no test_branch_coverage.c")
+        return []
+    _write_tests_cmake(project_dir, _existing_tests(project_dir),
+                       _app_sources(project_dir))
+    print(f"  🌿 [test-codegen] 分支补测: {gap['branch_rate']}% → 目标 "
+          f"{gap['threshold']}%（{target['file']}）")
+    return written
+
+
+def _strip_fence(text: str) -> str:
+    """去掉 LLM 输出里残留的代码围栏行。
+
+    2027-01-02 真跑：返修轮把结束的 ```` ``` ```` 也写进了文件，gcc 直接报
+    ``stray '`' in program``，一个语法噪音就把整轮预算烧光。解析器已按
+    ```` ```c ```` 切块，这里只兜住"多一层/重复围栏"的退化输出。
+    """
+    lines = text.splitlines()
+    while lines and lines[0].strip().startswith("```"):
+        lines.pop(0)
+    while lines and lines[-1].strip().startswith("```"):
+        lines.pop()
+    body = "\n".join(lines)
+    return body if body.endswith("\n") else body + "\n"
+
+
+def _write_test_files(project_dir: Path, content: str,
+                      allowed: set[Path] | None = None) -> list[Path]:
+    """解析 LLM 输出并写入 tests/（只接受 tests/ 下的 .c 文件）。
+
+    ``allowed`` 非空时只允许重写这些文件 —— 返修轮必须**只动失败文件**：
+    实测第 1 轮 11/12 用例已通过，模型重写全部文件后把通过的改成语法错误
+    （``return 1`` 缺分号、对 void 接口比较 E_OK），三轮预算全耗在自伤上。
+    """
     from yuleosh.codegen.engine import parse_generated_files
 
     written: list[Path] = []
@@ -470,8 +671,11 @@ def _write_test_files(project_dir: Path, content: str) -> list[Path]:
         if not rel.startswith(TESTS_DIR + "/"):
             rel = f"{TESTS_DIR}/{Path(rel).name}"
         target = project_dir / rel
+        if allowed is not None and target not in allowed:
+            log.info("test-codegen: 返修轮忽略未失败文件 %s", rel)
+            continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(gf.content, encoding="utf-8")
+        target.write_text(_strip_fence(gf.content), encoding="utf-8")
         written.append(target)
     return written
 
@@ -520,6 +724,31 @@ def _prior_report_passed(session: PipelineSession) -> bool:
         if body.get("status") == "passed":
             return True
     return False
+
+
+_CTEST_FAILED_RE = re.compile(r"^\s*\d+\s*-\s*(?P<name>\S+)\s+\(Failed\)\s*$",
+                              re.MULTILINE)
+#: 编译错误里的测试文件路径（绝对路径 ``/proj/tests/x.c`` 与相对 ``tests/x.c`` 都认）
+_ERROR_FILE_RE = re.compile(r"(?:^|[\s(/])(tests/[\w./ -]*\.c)\b", re.MULTILINE)
+
+
+def _failed_test_files(project_dir: Path, output: str) -> list[Path]:
+    """从 ctest / 编译输出里定位**需要返修**的测试文件。
+
+    ctest 的测试名就是文件 stem（``add_test(NAME <stem>)``），编译错误则直接
+    带路径。两者都识别不出（例如链接错误）时返回空列表，调用方回退到"允许
+    重写全部"的旧行为，避免卡死在无法归因的构建失败上。
+    """
+    found: list[Path] = []
+    for match in _CTEST_FAILED_RE.finditer(output or ""):
+        path = project_dir / TESTS_DIR / f"{match.group('name')}.c"
+        if path.is_file():
+            found.append(path)
+    for match in _ERROR_FILE_RE.finditer(output or ""):
+        path = project_dir / match.group(1).replace(" ", "")
+        if path.is_file():
+            found.append(path)
+    return sorted(set(found))
 
 
 def _failed_test_findings(output: str) -> list[dict]:
@@ -575,7 +804,9 @@ def step_test_codegen(session: PipelineSession) -> str:
     elif not requirements:
         skip_reason = "no requirement IDs parsed from spec — tests cannot be traced"
     elif (_existing_tests(project_dir) and _prior_report_passed(session)
-          and (not scenarios or _system_tests(project_dir))):
+          and (not scenarios or _system_tests(project_dir))
+          and _coverage_gap(project_dir) is None):
+        # 覆盖率缺口存在时不跳：测试通过≠门禁通过，必须补分支覆盖。
         skip_reason = ("tests/*.c already present and passing — keeping "
                        "existing suite (idempotent, no regeneration)")
 
@@ -599,6 +830,30 @@ def step_test_codegen(session: PipelineSession) -> str:
     if existing and (not scenarios or _system_tests(project_dir)):
         print(f"  🔁 [test-codegen] 发现已有 {len(existing)} 个测试文件，先重跑...")
         ok, output = _build_and_run(project_dir)
+        if ok:
+            # 测试全绿不等于门禁能过：ASIL/QM 还要求分支覆盖达标。真跑
+            # 2027-01-02：行覆盖 83%、分支 67.2%，覆盖率门禁在第 26 步硬失败，
+            # 而 SWE.4 这一步却因"既有测试通过"直接收工 —— 缺口没有人补。
+            # 先自己算一次覆盖率（不依赖可能缺失/过期的历史报告）。
+            if _refresh_coverage(project_dir):
+                # 一轮只补一个热点文件的未覆盖分支，补完重算再决定下一轮：
+                # 一次要求覆盖 5 个文件时模型写出 298 行并被截断（实测）。
+                for _ in range(3):
+                    gap = _coverage_gap(project_dir)
+                    if not gap:
+                        break
+                    added = _augment_branch_tests(session, project_dir, gap)
+                    if not added:
+                        break
+                    ok, output = _build_and_run(project_dir)
+                    if not ok:
+                        break
+                    if not _refresh_coverage(project_dir):
+                        break
+                    existing = _existing_tests(project_dir)
+            else:
+                log.warning("test-codegen: coverage refresh unavailable — "
+                            "branch gap not evaluated")
         if ok:
             ids, unannotated = _annotation_coverage(existing)
             covered = {rid for rid, _ in requirements} & ids
@@ -626,24 +881,71 @@ def step_test_codegen(session: PipelineSession) -> str:
     # 保留已存在的单元测试：本次只补 SWE.6 系统级场景测试。
     tests: list[Path] = list(existing)
     last_output = ""
+    # 返修轮只重写"真的失败"的文件（首轮为空 → 允许全量生成）。
+    repair_only: list[Path] = []
+
+    if not existing:
+        # 首轮按需求分批生成：一次要 12 个 C 文件时模型必然写到一半被截断
+        # （实测只剩 4 个文件落盘、其余丢失，随后每轮都在补残缺文件）。
+        # 每批 ≤_REQ_BATCH 条需求，输出短、可解析；场景测试单独一批。
+        batches = _batches(requirements)
+        for index, batch in enumerate(batches):
+            system_prompt, user_prompt = _build_prompt(
+                session, batch, [], headers, harness, sources, "",
+                batch_label=f"{index + 1}/{len(batches)}")
+            result = _call_llm(
+                session, system_prompt, user_prompt,
+                max_tokens=resolve_max_tokens("test-codegen", 20000))
+            content = (result or {}).get("content", "") \
+                if isinstance(result, dict) else str(result or "")
+            written = _write_test_files(project_dir, content)
+            tests = _existing_tests(project_dir)
+            print(f"  📦 [test-codegen] 需求批次 {index + 1}/{len(batches)}: "
+                  f"{len(batch)} 条需求 → {len(written)} 个测试文件")
+        if scenarios:
+            system_prompt, user_prompt = _build_prompt(
+                session, requirements, scenarios, headers, harness, sources, "",
+                scenario_only=True)
+            result = _call_llm(
+                session, system_prompt, user_prompt,
+                max_tokens=resolve_max_tokens("test-codegen", 20000))
+            content = (result or {}).get("content", "") \
+                if isinstance(result, dict) else str(result or "")
+            written = _write_test_files(project_dir, content)
+            tests = _existing_tests(project_dir)
+            print(f"  📦 [test-codegen] 场景批次: {len(scenarios)} 个场景 → "
+                  f"{len(written)} 个系统级测试")
 
     for attempt in range(MAX_REPAIR_ROUNDS + 1):
-        system_prompt, user_prompt = _build_prompt(
-            session, requirements, scenarios, headers, harness, sources,
-            repair_note, scenario_only=bool(existing))
-        # max_tokens 默认 20000（可用 YULEOSH_LLM_MAX_TOKENS_TEST_CODEGEN 覆盖）：
-        # doubao-seed-2-2 的 C 测试输出更长，避免测试文件被截断。
-        result = _call_llm(session, system_prompt, user_prompt,
-                           max_tokens=resolve_max_tokens("test-codegen", 20000))
-        content = (result or {}).get("content", "") if isinstance(result, dict) \
-            else str(result or "")
-        written = _write_test_files(project_dir, content)
-        if written:
+        # 返修轮**一次只修一个**文件：一次要求输出多个文件时模型常写到一半被
+        # 截断（实测同一份 `tests/system/xxx.c` 连挂两轮，`ScmPwr_Task(1U`
+        # 括号都没闭合）。单文件输出短、可控，且强制聚焦到真正的失败点。
+        # 第 0 轮只构建验证（首轮测试刚生成完），失败后再算"该修哪个文件"。
+        repairing = repair_only[:1]
+        if repairing:
+            system_prompt, user_prompt = _build_prompt(
+                session, requirements, scenarios, headers, harness, sources,
+                repair_note, repair_only=repairing)
+            result = _call_llm(
+                session, system_prompt, user_prompt,
+                max_tokens=resolve_max_tokens("test-codegen", 20000))
+            content = (result or {}).get("content", "") \
+                if isinstance(result, dict) else str(result or "")
+            written = _write_test_files(project_dir, content,
+                                        allowed=set(repairing))
+            if not written:
+                rel = repairing[0].relative_to(project_dir).as_posix()
+                repair_note = (
+                    f"Your output contained no parseable `### FILE: {rel}` "
+                    "block — it was likely truncated. Emit exactly ONE "
+                    "complete file, ending with a closing brace.")
+                continue
             tests = sorted(set(tests) | set(written))
+
         if not tests:
-            repair_note = ("No parseable `### FILE: tests/<name>.c` blocks in "
-                           "your output. Emit complete files with that marker.")
-            continue
+            raise PipelineStepError(
+                "test-codegen: no parseable `tests/**/*.c` output from the "
+                "model — SWE.4 evidence cannot be produced")
 
         _write_tests_cmake(project_dir, tests, sources)
         root = project_dir / "CMakeLists.txt"
@@ -673,6 +975,7 @@ def step_test_codegen(session: PipelineSession) -> str:
             return str(path)
 
         repair_note = last_output
+        repair_only = _failed_test_files(project_dir, last_output)
         log.warning("test-codegen attempt %d failed: %s", attempt + 1,
                     last_output[-800:])
 

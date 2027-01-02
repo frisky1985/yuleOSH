@@ -27,6 +27,7 @@ from yuleosh.pipeline.prompts import (
     SPEC_INJECT_LIMIT,
     _trunc_ref,
 )
+from yuleosh.llm.budget import resolve_max_tokens
 from yuleosh.pipeline.review_guard import numbered_source, validate_review_findings
 from yuleosh.pipeline.step_handlers.audit_utils import record_step_verdict
 
@@ -116,7 +117,9 @@ def step_review_code(session: PipelineSession) -> str:
         )
 
         try:
-            result = _call_llm(session, system_prompt, user_prompt, max_tokens=6144)
+            result = _call_llm(
+                session, system_prompt, user_prompt,
+                max_tokens=resolve_max_tokens("code-review", 16000))
         except Exception as e:
             log.error(f"LLM call failed during code review: {e}")
             raise PipelineStepError(

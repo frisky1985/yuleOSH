@@ -143,6 +143,23 @@ class TestDetectPrdTruncation:
         signals = _detect_prd_truncation(prd, 4)
         assert any("Out of Scope" in s for s in signals)
 
+    def test_domain_prefixed_ac_ids_are_counted(self):
+        """``AC-PLAT-01`` 这类域前缀 AC 编号必须计入，否则整条流水线假红。
+
+        2027-01-02 真跑：PRD 输出 32 条 ``AC-<域>-NN``，旧规则只认 ``AC-\\d+``
+        数出 0 条 → 判"AC 章节被截断" → 3 次重试后 prd.verify failed，
+        流水线在第 9 步（PRD）中断。
+        """
+        prd = (
+            "# PRD\n"
+            "## Acceptance Criteria\n"
+            "| AC-PLAT-01 | FR-001 | a |\n"
+            "| AC-CAN-02 | FR-007 | b |\n"
+            "| AC-SAF-001 | FR-030 | c |\n\n"
+            "## Out of Scope\n- nothing\n"
+        )
+        assert _detect_prd_truncation(prd, 3) == []
+
     def test_retry_prompt_mentions_truncation(self):
         p = _prd_truncation_retry_prompt("BASE", ["sig-a", "sig-b"])
         assert "BASE" in p
