@@ -899,6 +899,32 @@ def _cmd_spec_cp_review(project_dir: str) -> None:
     print(_json.dumps(_json.loads(_Path(out).read_text(encoding="utf-8")), indent=2, ensure_ascii=False))
 
 
+def _prepare_slices(spec_path: str, project_dir: str) -> bool:
+    """``pipeline run --slices`` 前置：切片 → 逐片生成 → 派生测试。
+
+    返回 True 表示全部切片 verified（可以带着这份已部署代码继续跑流水线）；
+    False 表示切片链没通过 —— 此时**不**继续跑流水线，否则后面的
+    qualification / coverage 会基于不完整代码给出误导性的绿色。
+    """
+    from yuleosh.pipeline.spec_slicing import write_subspecs
+    from yuleosh.pipeline.subspec_runner import run_subspecs
+
+    root = Path(project_dir)
+    if not (root / "subspecs" / "index.json").exists():
+        try:
+            index = write_subspecs(project_dir, spec_path)
+        except Exception as exc:  # noqa: BLE001 — CLI 边界统一汇报
+            print(f"❌ Spec slicing failed: {exc}", file=sys.stderr)
+            return False
+        print(f"🧩 切片完成：{index['slice_count']} 个切片 / "
+              f"{index['requirement_count']} 条需求")
+    summary = run_subspecs(project_dir, resume=True)
+    verified, total = summary["verified"], summary["slice_count"]
+    print(f"🧪 切片执行: {verified}/{total} verified "
+          f"(overall={summary['overall']})")
+    return summary["overall"] == "verified"
+
+
 def cmd_pipeline_run(
     spec_path: str,
     mock: bool = False,
@@ -911,6 +937,7 @@ def cmd_pipeline_run(
     approved_by: str = None,
     dry_run: bool = False,
     strict_audit: bool = False,
+    slices: bool = False,
 ):
     if dry_run:
         from yuleosh.pipeline.run_plan import (
@@ -930,6 +957,18 @@ def cmd_pipeline_run(
             sys.exit(2)
         print(render_run_plan(plan))
         sys.exit(0)
+
+    if slices:
+        # 切片链先行：它的产物就是本次 run 的部署代码（冻结头 + 派生测试 +
+        # 故障注入），比整篇 codegen 的证据强，也避免同一次 run 出两份代码。
+        project_dir = os.environ.get("OSH_HOME") or str(
+            Path(spec_path).resolve().parent
+        )
+        if not _prepare_slices(spec_path, project_dir):
+            print("❌ 切片链未全部 verified — 中止流水线"
+                  "（不带未验证代码继续跑，避免下游门禁假绿）", file=sys.stderr)
+            sys.exit(1)
+        os.environ["OSH_PIPELINE_SLICE_SOURCE"] = "1"
 
     from yuleosh.pipeline.run import run_pipeline
 

@@ -150,4 +150,5 @@ def test_cli_dispatch_forwards_plan_arguments(main_module=None):
         "spec.md", mock=False, from_step=0, profile="safety",
         only=["G1"], skip=["prd-review"], not_applicable=None,
         reason="focused preview", approved_by=None, dry_run=True,
+        strict_audit=False, slices=False,
     )

@@ -695,6 +695,23 @@ def step_codegen_deploy(session: PipelineSession) -> str:
     except Exception:
         gen_dir = project_dir / "artifacts" / "generated-code" / session.name
 
+    # 2027-01-02：``pipeline run --slices`` 时，已验证的切片产物就是本次 run
+    # 的部署代码 —— 否则下游 test-qualification / coverage / TRACE 没有代码可
+    # 评估，只能记 skipped，一条"全绿"的流水线其实什么都没验。
+    try:
+        from yuleosh.pipeline.slice_deploy import deploy_slice_code, slice_source_enabled
+
+        if slice_source_enabled():
+            slice_report = deploy_slice_code(project_dir, session)
+            if slice_report is not None:
+                report_path.write_text(
+                    json.dumps(slice_report, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                return str(report_path)
+    except Exception as e:  # noqa: BLE001 — 回灌失败不得掩盖主流程
+        log.warning("slice-deploy 回灌跳过（非致命）: %s", e)
+
     if not gen_dir.exists() or not (gen_dir / "src").exists():
         print("  ⏭️  [小明] codegen-deploy: no generated src/ artifacts — skipped")
         report = {"status": "skipped", "deployed": [], "skipped_empty": []}

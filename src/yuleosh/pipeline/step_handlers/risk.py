@@ -67,10 +67,10 @@ def _cell(text: object) -> str:
 
 
 def _write_doc(session: PipelineSession, rel_path: str, content: str) -> Path:
-    target = Path(session.project_dir) / rel_path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-    return target
+    # 2027-01-02：与 SYS 交付物同一套覆盖保护（禁止静默降级覆盖更高基线）。
+    from yuleosh.pipeline.doc_guard import guarded_write
+
+    return guarded_write(session, Path(session.project_dir) / rel_path, content)
 
 
 # ── 风险识别 ──────────────────────────────────────────────────────────

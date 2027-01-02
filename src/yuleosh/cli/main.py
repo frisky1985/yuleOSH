@@ -297,8 +297,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pipe_run.add_argument("--approved-by", default=None, help="Approver for N-A decisions")
     p_pipe_run.add_argument("--dry-run", action="store_true",
                             help="Preview the RunPlan without creating a session or executing steps")
-    p_pipe_run.add_argument("--strict-audit", action="store_true",
-                            help="Strict LLM provenance: fix greedy params and fail a step when evidence is missing")
+    p_pipe_run.add_argument("--strict-audit", action="store_true", help="Strict LLM provenance: fail on missing evidence")
+    p_pipe_run.add_argument("--slices", action="store_true", help="Deploy verified slice output as code")
     p_pipe_run.add_argument("spec", help="Specification file path")
     p_pipe_status = psub.add_parser("status", help="Show pipeline status")
     p_pipe_status.add_argument("name", nargs="?", help="Pipeline session name")
@@ -849,6 +849,7 @@ def main():
                 not_applicable=args.not_applicable, reason=args.reason,
                 approved_by=args.approved_by, dry_run=args.dry_run,
                 strict_audit=getattr(args, "strict_audit", False),
+                slices=getattr(args, "slices", False),
             )
         elif args.pipeline_sub == "status":
             cmd_pipeline_status(args.name)

@@ -75,10 +75,10 @@ def _slug(text: str) -> str:
 
 
 def _write_doc(session: PipelineSession, rel_path: str, content: str) -> Path:
-    target = Path(session.project_dir) / rel_path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-    return target
+    # 2027-01-02：受控文档统一走 doc_guard（禁止静默降级覆盖更高基线）。
+    from yuleosh.pipeline.doc_guard import guarded_write
+
+    return guarded_write(session, Path(session.project_dir) / rel_path, content)
 
 
 def _load_yaml(project_dir: str, rel_path: str) -> dict:
