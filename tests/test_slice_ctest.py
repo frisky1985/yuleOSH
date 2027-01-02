@@ -189,16 +189,35 @@ def test_command_apis_do_not_require_e_ok():
     """Request/Set 一类接口的前置条件不满足时返回 E_NOT_OK 是正确的。
 
     实测 ScmPlatform_RequestCrank() 在非 ACC 档返回 E_NOT_OK —— 断言 E_OK
-    会把正确实现判红。命令型只校验返回码在合法枚举内，查询型才要求 E_OK。
+    会把正确实现判红。命令型只校验返回码在合法枚举内。
     """
     source = derive_test_source(_iface("ScmPlatform", [
         "Std_ReturnType ScmPlatform_RequestCrank(void);",
-        "Std_ReturnType ScmPlatform_GetMode(uint8_t *mode);",
+        "Std_ReturnType ScmPlatform_Init(void);",
     ]))
 
     command_line = next(ln for ln in source.splitlines() if "RequestCrank" in ln)
     assert "E_OK || rc_ == E_NOT_OK" in command_line
-    assert 'CHECK(ScmPlatform_GetMode(&arg1_0) == E_OK' in source
+    assert 'CHECK(ScmPlatform_Init() == E_OK' in source
+
+
+def test_queries_with_preconditions_do_not_require_e_ok():
+    """有前置条件的查询型接口同样不能断言 E_OK。
+
+    实测 ScmCan_GetLastCommand（从未提交命令）、ScmCan_IsTimeout（未到
+    200 ms）、ScmDiag_GetDtcByIndex（DTC 列表为空）按需求就该返回 E_NOT_OK，
+    断言 E_OK 会把正确实现判红，连带阻断依赖它们的 4 个切片。
+    """
+    source = derive_test_source(_iface("ScmCan", [
+        "Std_ReturnType ScmCan_GetLastCommand(uint8_t *command);",
+        "Std_ReturnType ScmCan_IsTimeout(void);",
+        "Std_ReturnType ScmCan_Init(void);",
+    ]))
+
+    for name in ("ScmCan_GetLastCommand", "ScmCan_IsTimeout"):
+        line = next(ln for ln in source.splitlines() if name in ln)
+        assert "E_OK || rc_ == E_NOT_OK" in line, line
+    assert 'CHECK(ScmCan_Init() == E_OK' in source
 
 
 def test_periodic_entry_points_are_not_required_to_return_e_ok():

@@ -133,6 +133,21 @@ def _is_command_api(name: str) -> bool:
     return any(marker in name for marker in _COMMAND_MARKERS)
 
 
+def _requires_e_ok(name: str) -> bool:
+    """只有**没有前置条件**的接口才要求 ``E_OK``。
+
+    2027-01-02 真跑复盘：派生测试原来把 ``Get``/``Is`` 一律当"无前置条件"，
+    于是 ``ScmCan_GetLastCommand``（从未提交命令）、``ScmCan_IsTimeout``
+    （未到 200ms）、``ScmDiag_GetDtcByIndex``（DTC 列表为空）这些**按需求就该
+    返回 E_NOT_OK** 的正确实现被判红，8 个切片里 2 个假失败、4 个被依赖阻断。
+
+    ``Init`` 系列没有前置状态，失败即实现有问题，仍然严格断言 ``E_OK``；
+    其余接口只校验"返回码落在合法枚举内"（野返回值/未跑起来照样抓得住），
+    值语义由 SWE.4 的 spec 级用例负责。
+    """
+    return "Init" in name and not _is_command_api(name)
+
+
 def derive_test_source(
     iface: Interface, *, needs_std_types_shim: bool = False
 ) -> str:
@@ -140,7 +155,8 @@ def derive_test_source(
     lines = [
         "/* 由 yuleosh 依据 spec 的接口契约确定性派生，禁止手改。",
         " * 覆盖：本模块头文件里的每个原型至少调用一次；",
-        " * 返回 Std_ReturnType 的接口必须返回 E_OK。 */",
+        " * Init 系列必须返回 E_OK，其余 Std_ReturnType 接口的返回码必须落在",
+        " * {E_OK, E_NOT_OK} 内（前置条件不满足时返回 E_NOT_OK 是正确实现）。 */",
         "#include <stdio.h>",
     ]
     if needs_std_types_shim:
@@ -169,15 +185,15 @@ def derive_test_source(
         for decl in decls:
             lines.append(f"    {decl}")
         if "Std_ReturnType" in proto.split(name)[0]:
-            if _is_command_api(name):
-                # 命令型：返回码必须落在合法枚举内（能抓住未初始化/野返回值
-                # 与崩溃，又不把"前置条件不满足"的正确实现误判为红）。
+            if _requires_e_ok(name):
+                lines.append(f'    CHECK({call} == E_OK, "{name}");')
+            else:
+                # 命令型/有前置条件的查询型：返回码必须落在合法枚举内（能抓住
+                # 未初始化/野返回值与崩溃，又不把"前置条件不满足"判成红）。
                 lines.append(
                     f"    {{ Std_ReturnType rc_ = {call}; "
                     f'CHECK(rc_ == E_OK || rc_ == E_NOT_OK, "{name}"); }}'
                 )
-            else:
-                lines.append(f'    CHECK({call} == E_OK, "{name}");')
         else:
             lines.append(f"    {call};")
             lines.append(f'    CHECK(1, "{name}");')
