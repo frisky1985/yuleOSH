@@ -189,7 +189,11 @@ class TestPromptBuilders:
         assert "src/main.py" in user
 
     def test_build_code_review_truncated(self):
-        """More than 12 source files gets truncated (threshold aligned 2026-08-20)."""
+        """超出注入上限时截断，并显式列出未注入文件（禁止对其下结论）。
+
+        2027-01-02 真跑：22 个文件被硬截到 12 个，`ScmPosition.h` 之后的
+        ScmCan/ScmHeating/ScmDiag 完全不可见，审查只能写"无法验证"。
+        """
         system, user = build_code_review_prompt(
             spec_content="# S",
             spec_name="s.md",
@@ -197,11 +201,14 @@ class TestPromptBuilders:
             artifact_contents={},
             source_files=[
                 {"path": f"src/file{i}.py", "lines": 10, "content": "pass"}
-                for i in range(13)
+                for i in range(30)
             ],
             timestamp="T",
         )
-        assert "truncated" in user
+        assert "禁止对其下结论" in user
+        # 前 24 个注入，后面的必须点名
+        assert "src/file29.py" in user
+        assert "src/file0.py" not in user.split("禁止对其下结论")[1]
 
     def test_build_final_report_prompt(self):
         system, user = build_final_report_prompt(
