@@ -110,11 +110,15 @@ def _extract_functional_areas(spec_text: str) -> list[str]:
 
 
 def _write_doc(session: PipelineSession, rel_path: str, content: str) -> Path:
-    """写入一份 SYS 交付物并返回其绝对路径。"""
+    """写入一份 SYS 交付物并返回其绝对路径。
+
+    2027-01-02：走 ``doc_guard`` —— 不得用"更穷"的产物静默覆盖更高基线的
+    受控文档（dogfood 实测把仓库里 34 条系统需求覆盖成 1 条）。
+    """
+    from yuleosh.pipeline.doc_guard import guarded_write
+
     target = Path(session.project_dir) / rel_path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-    return target
+    return guarded_write(session, target, content)
 
 
 def _parse_stakeholder_requirements(project_dir: str) -> list[tuple[str, str]]:
