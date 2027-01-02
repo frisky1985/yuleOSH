@@ -240,7 +240,11 @@ def _camel_to_dir(module: str) -> str:
 def render_header(iface: Interface, *, include_std_types: bool = True) -> str:
     """按原型表渲染头文件（确定性，逐字节可复现）。"""
     guard = _guard_name(iface.module)
-    includes = ["#include <stdint.h>"]
+    # ``<stddef.h>``：生成实现里 ``ptr == NULL`` 是最自然的写法，而 ``NULL``
+    # 由 stddef/stdio 提供 —— 契约头只 include <stdint.h> 时，一份正确实现会
+    # 直接编译失败（实测 ScmPwr.c: `'NULL' undeclared`，还连带阻断依赖它的
+    # 4 个切片）。契约头负责把"写代码必需的基础定义"带齐。
+    includes = ["#include <stdint.h>", "#include <stddef.h>"]
     if include_std_types:
         includes.append('#include "Std_Types.h"')
     body: list[str] = [

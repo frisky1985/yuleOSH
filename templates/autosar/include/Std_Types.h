@@ -50,5 +50,12 @@ typedef uint8     Std_ReturnType;
 
 /* ─── Invalid / null handles ────────────────────────────────── */
 #define NULL_PTR ((void *)0)
+/* 2027-01-02: 生成代码常写 `ptr == NULL`（C 习惯写法）。AUTOSAR 体系用
+ * NULL_PTR，但最小 stub 若不给 NULL，一份正确实现会编不过
+ * （实测 ScmPwr.c: `'NULL' undeclared`，连带阻断依赖切片）。带保护，
+ * 已包含 stddef.h 的工程不会被覆盖。 */
+#ifndef NULL
+#define NULL ((void *)0)
+#endif
 
 #endif /* STD_TYPES_H */
