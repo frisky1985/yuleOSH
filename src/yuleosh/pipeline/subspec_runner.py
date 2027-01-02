@@ -60,6 +60,8 @@ _SLICE_REQ_RE = re.compile(
     r"^#{2,4}\s+(?P<id>[A-Za-z]{2,8}(?:-[A-Za-z]{2,8})?-\d+(?:\.\d+)?)\b",
     re.MULTILINE,
 )
+#: 生成代码自述"契约里拿不到的外部入口"：``// NEEDS: ScmPosition_ReadSensor``
+_NEEDS_RE = re.compile(r"//\s*NEEDS:\s*([A-Za-z_]\w*)")
 
 
 @dataclass
@@ -69,6 +71,8 @@ class SliceResult:
     files: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     tests: dict = field(default_factory=dict)
+    #: 实现自述缺失的接口（``// NEEDS:``）—— 契约不完整的直接证据
+    contract_gaps: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -77,7 +81,32 @@ class SliceResult:
             "files": self.files,
             "errors": self.errors,
             "tests": self.tests,
+            "contract_gaps": self.contract_gaps,
         }
+
+
+def _contract_gaps(code_root: Path, files: list[str]) -> list[str]:
+    """收集实现自述缺失的接口（``// NEEDS: <name>``）。
+
+    为什么单列一项证据（2027-01-02 真跑复盘）：切片实现拿不到冻结头里没有
+    的入口时（例：位置模块缺"读传感器/周期控制"入口），只能在注释里写
+    ``// NEEDS: ScmPosition_ReadSensorPosition``，把移动逻辑留在外面。派生
+    测试照样全绿、切片照样记 verified —— 但 spec 级用例要求"下发目标后位置
+    真的到位"，到 SWE.4 才集体变红，根因埋在注释里。这里把自述缺失的接口
+    提取成结构化证据，让"契约不完整"在切片阶段就可见；不直接判 failed，
+    因为补哪个入口必须由契约作者决定，不能由实现单方面扩接口。
+    """
+    gaps: list[str] = []
+    for rel in files:
+        path = code_root / rel
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for name in _NEEDS_RE.findall(text):
+            if name not in gaps:
+                gaps.append(name)
+    return gaps
 
 
 def interface_digest(code_root: Path, *, max_lines: int = 200) -> str:
@@ -655,8 +684,13 @@ def run_subspecs(
                 engine_status == "verified" if engine_status else bool(files)
             )
             status = "verified" if ok else "failed"
+            gaps = _contract_gaps(code_root, new_files)
+            if gaps:
+                print(f"  ⚠️  [切片 {slice_id}] 实现自述缺失接口: "
+                      f"{', '.join(gaps)}（契约冻结不完整，spec 级用例可能无法满足）")
             entry = SliceResult(
-                slice_id, status, files=files, errors=errors, tests=tests_report
+                slice_id, status, files=files, errors=errors,
+                tests=tests_report, contract_gaps=gaps,
             )
         except Exception as exc:  # noqa: BLE001 — 单片失败要如实记录
             entry = SliceResult(slice_id, "failed", errors=[str(exc)[:500]])
@@ -677,11 +711,13 @@ def run_subspecs(
             r.files = list(cumulative_now)
 
     overall = "verified" if all(r.status == "verified" for r in results) else "failed"
+    all_gaps = sorted({gap for r in results for gap in r.contract_gaps})
     summary = {
         "overall": overall,
         "slice_count": len(results),
         "verified": sum(1 for r in results if r.status == "verified"),
         "slices": [r.to_dict() for r in results],
+        "contract_gaps": all_gaps,
         "code_root": str(code_root),
     }
     if fault_injection:

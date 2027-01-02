@@ -28,6 +28,9 @@ from pathlib import Path
 from typing import Any
 
 from yuleosh.pipeline.session import PipelineSession, PipelineStepError
+# 与切片阶段共用同一份需求标题正则，避免两处对 "### SCM-PLAT-001:" 的
+# 识别口径漂移（切片认为它是需求、用例生成却不认 → 用例追溯不到需求）。
+from yuleosh.pipeline.spec_slicing import requirement_headings
 
 log = logging.getLogger("pipeline.step_handlers.test_case_gen")
 
@@ -48,26 +51,44 @@ class _ScenarioParser:
     """Parse GIVEN/WHEN/THEN blocks from a spec text."""
 
     _BLOCK_SEP = re.compile(r'\n(?=#{2,4}\s)')
-    _GIVEN = re.compile(r'(?i)GIVEN\s*[:\-]?\s*(.*)')
-    _WHEN = re.compile(r'(?i)WHEN\s*[:\-]?\s*(.*)')
-    _THEN = re.compile(r'(?i)THEN\s*[:\-]?\s*(.*)')
+    # 2027-01-02：spec 里的场景条目普遍写成 Markdown 列表
+    # （``- GIVEN ... / - WHEN ... / - THEN ...``），旧正则用 ``.match()``
+    # 要求 GIVEN 出现在行首 → 一条场景都抽不到（实测 test-cases.json 0 条，
+    # 下游 verify-loop 报 0/27 SHALL 覆盖）。这里允许列表符号前缀。
+    _BULLET = r'(?i)^\s*(?:[-*+]\s*)?'
+    _GIVEN = re.compile(_BULLET + r'GIVEN\s*[:\-]?\s*(.*)')
+    _WHEN = re.compile(_BULLET + r'WHEN\s*[:\-]?\s*(.*)')
+    _THEN = re.compile(_BULLET + r'THEN\s*[:\-]?\s*(.*)')
 
     def parse(self, text: str) -> list[dict[str, Any]]:
         scenarios = []
-        blocks = self._BLOCK_SEP.split(text)
-        if len(blocks) <= 1:
-            # flat text — split on blank lines
-            blocks = re.split(r'\n\s*\n', text)
-
-        for block in blocks:
+        for offset, block in self._iter_blocks(text):
             if not re.search(r'(?i)GIVEN', block):
                 continue
             if not re.search(r'(?i)WHEN', block):
                 continue
             scenario = self._parse_block(block.strip())
             if scenario:
+                # 记下块在原文中的起点：场景块本身往往不含需求 ID
+                # （"### Scenario: ..."），需要靠它回溯最近的需求标题。
+                scenario["offset"] = offset
                 scenarios.append(scenario)
         return scenarios
+
+    def _iter_blocks(self, text: str) -> list[tuple[int, str]]:
+        """按标题边界切块，并保留每块的原文偏移。"""
+        starts = [m.start() for m in self._BLOCK_SEP.finditer(text)]
+        if not starts:
+            # flat text — split on blank lines
+            blocks, offset = [], 0
+            for chunk in re.split(r'(\n\s*\n)', text):
+                if chunk.strip() and not re.fullmatch(r'\s*\n\s*', chunk):
+                    blocks.append((offset, chunk))
+                offset += len(chunk)
+            return blocks
+        bounds = [0, *starts, len(text)]
+        return [(bounds[i], text[bounds[i]:bounds[i + 1]])
+                for i in range(len(bounds) - 1)]
 
     def _parse_block(self, block: str) -> dict[str, Any] | None:
         given, when, then = [], "", []
@@ -106,9 +127,39 @@ class _ScenarioParser:
         return {"given": given, "when": when, "then": then, "raw_block": block}
 
 
-def _extract_req_ids(text: str) -> list[str]:
-    """Extract requirement IDs referenced in a block."""
-    return list(dict.fromkeys(m.upper() for m in _SHALL_RE.findall(text)))
+def _requirement_headings(text: str) -> list[tuple[int, str]]:
+    """``[(原文偏移, 需求 ID)]``（与切片阶段同一口径，见 spec_slicing）。"""
+    return requirement_headings(text)
+
+
+def _nearest_requirement_id(
+    headings: list[tuple[int, str]],
+    offset: int,
+) -> str:
+    """取 ``offset`` 之前最近的一个需求标题 ID（回溯归属）。"""
+    nearest = ""
+    for pos, req_id in headings:
+        if pos > offset:
+            break
+        nearest = req_id
+    return nearest
+
+
+def _extract_req_ids(text: str, known_ids: list[str] | None = None) -> list[str]:
+    """Extract requirement IDs referenced in a block.
+
+    ``known_ids`` 非空时只接受"spec 里真实声明过"的 ID（整词匹配）。这样
+    ``SCM-DIAG-001`` 这类多段 ID 可以被识别，同时不会把 ``ISO-26262`` 之类
+    的编号误判成需求。
+    """
+    if not known_ids:
+        return list(dict.fromkeys(m.upper() for m in _SHALL_RE.findall(text)))
+    found = []
+    for req_id in known_ids:
+        pattern = r'(?<![\w-])' + re.escape(req_id) + r'(?![\w-])'
+        if re.search(pattern, text, re.IGNORECASE):
+            found.append(req_id)
+    return list(dict.fromkeys(found))
 
 
 def _scenario_id(index: int, when_text: str) -> str:
@@ -176,9 +227,18 @@ def run_test_case_gen(
     parser = _ScenarioParser()
     scenarios = parser.parse(spec_text)
 
+    headings = _requirement_headings(spec_text)
+    declared = list(dict.fromkeys(req_id for _, req_id in headings))
+
     test_cases = []
     for i, scenario in enumerate(scenarios):
-        req_ids = _extract_req_ids(scenario.get("raw_block", ""))
+        req_ids = _extract_req_ids(scenario.get("raw_block", ""), declared)
+        if not req_ids:
+            # 场景块（"### Scenario: ..."）本身不带需求 ID → 回溯到它前面
+            # 最近的需求标题，用例才可追溯到需求。
+            nearest = _nearest_requirement_id(headings, scenario.get("offset", 0))
+            if nearest:
+                req_ids = [nearest]
         if not req_ids:
             # Fall back to scanning the surrounding spec text for IDs near this block
             req_ids = _extract_req_ids(spec_text)[:3]

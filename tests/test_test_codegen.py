@@ -141,6 +141,38 @@ class TestSkip:
         assert "requirement" in report["reason"]
 
 
+class TestRequirementFallback:
+    """域前缀需求 ID（SCM-PLAT-001）必须能进入 SWE.4 证据链。"""
+
+    SPEC = (
+        "# Spec\n\n"
+        "### SCM-PLAT-001: 平台模式状态机\n\n"
+        "- The system SHALL enter ACC within 100ms.\n\n"
+        "### SCM-SAF-002: 防夹保护\n\n"
+        "- The system SHALL stop motion when current slope exceeds 3A/ms.\n"
+    )
+
+    def test_domain_prefixed_ids_are_extracted(self):
+        from yuleosh.pipeline.step_handlers.test_codegen import (
+            _requirements_from_headings,
+        )
+
+        reqs = _requirements_from_headings(self.SPEC)
+        assert [rid for rid, _ in reqs] == ["SCM-PLAT-001", "SCM-SAF-002"]
+        assert reqs[0][1].startswith("- The system SHALL")
+        # 陈述不得串到下一节
+        assert "防夹" not in reqs[0][1]
+
+    def test_requirements_prefers_ssot_then_falls_back(self, tmp_path):
+        from yuleosh.pipeline.step_handlers.test_codegen import _requirements
+
+        spec = tmp_path / "spec.md"
+        spec.write_text(self.SPEC, encoding="utf-8")
+        session = SimpleNamespace(spec_path=str(spec), project_dir=str(tmp_path))
+        assert [rid for rid, _ in _requirements(session)] == [
+            "SCM-PLAT-001", "SCM-SAF-002"]
+
+
 class TestGeneration:
     def test_generates_builds_and_passes(self, tmp_path):
         project = _project(tmp_path)
@@ -190,3 +222,35 @@ class TestGeneration:
         with pytest.raises(PipelineStepError):
             step_test_codegen(session)
         assert calls["n"] == 3  # 1 次生成 + 2 次修复
+
+    def test_bootstraps_build_system_when_missing(self, tmp_path):
+        """有源码但工程没有构建系统（spec-first / 切片回灌）→ 自动补骨架。"""
+        project = _project(tmp_path)
+        (project / "CMakeLists.txt").unlink()
+        llm, _ = _llm_returning(_wrap_c("tests/test_demo.c", GOOD_TEST))
+        session = _session(project, llm)
+
+        report = json.loads(Path(step_test_codegen(session)).read_text())
+
+        assert report["status"] == "passed"
+        root = (project / "CMakeLists.txt").read_text()
+        assert "cmake_minimum_required" in root
+        assert "enable_testing()" in root and "ENABLE_COVERAGE" in root
+
+    def test_headers_outside_src_include_are_visible(self, tmp_path):
+        """头文件不在 ``src/include``（切片产物布局）时也要进 include 路径。"""
+        project = _project(tmp_path)
+        module = project / "src" / "demo_mod"
+        module.mkdir()
+        (module / "demo.h").write_text(HEADER, encoding="utf-8")
+        (module / "demo.c").write_text(SOURCE, encoding="utf-8")
+        (project / "src" / "demo.c").unlink()
+        (project / "src" / "include" / "demo.h").unlink()
+        llm, _ = _llm_returning(_wrap_c("tests/test_demo.c", GOOD_TEST))
+        session = _session(project, llm)
+
+        report = json.loads(Path(step_test_codegen(session)).read_text())
+
+        assert report["status"] == "passed"
+        wiring = (project / "tests" / "CMakeLists.txt").read_text()
+        assert "src/demo_mod" in wiring

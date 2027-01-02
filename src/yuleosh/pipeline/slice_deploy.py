@@ -102,8 +102,14 @@ def deploy_slice_code(project_dir: Path, session) -> dict | None:
             "total": total,
             "details": tests,
             "fault_injection": summary.get("fault_injection") or [],
+            # 实现自述缺失的接口：契约冻结不完整的证据，下游用例失败时可直接对上根因
+            "contract_gaps": summary.get("contract_gaps") or [],
         },
     }
+    gaps = report["slices"]["contract_gaps"]
+    if gaps:
+        print(f"  ⚠️  [小明] 切片实现自述缺失接口 {len(gaps)} 个: "
+              f"{', '.join(gaps)} — 契约可能不完整")
     print(f"  ✅ [小明] codegen-deploy: 切片产物已部署 "
           f"（{len(deployed)} 文件 / {verified}/{total} 切片 verified）")
     return report

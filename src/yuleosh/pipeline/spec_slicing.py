@@ -51,6 +51,22 @@ _SCENARIO_HEADING_RE = re.compile(r"^#{2,4}\s+Scenario\s*[:：]\s*(?P<title>.+)$
                                   re.IGNORECASE)
 
 
+def requirement_headings(text: str) -> list[tuple[int, str]]:
+    """``[(原文偏移, 需求 ID)]``，按出现顺序。
+
+    只认 ``##/###/#### <ID>: <title>`` 形式的需求标题（``SCM-PLAT-001`` 这类
+    域前缀 ID 也算）；``### Scenario: ...`` 之类标题不产生条目。
+    """
+    headings: list[tuple[int, str]] = []
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        match = _REQ_HEADING_RE.match(line.strip())
+        if match:
+            headings.append((offset, match.group("id").upper()))
+        offset += len(line)
+    return headings
+
+
 @dataclass
 class SubSpec:
     """One independently deliverable slice of the parent spec."""
