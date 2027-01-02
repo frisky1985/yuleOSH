@@ -52,6 +52,10 @@ PROMPT_VERSIONS: dict[str, str] = {
 # for real specs; if a spec exceeds it, prefer raising the limit over silent loss.
 SPEC_INJECT_LIMIT = 30000
 
+#: code-review 单次注入的源文件数上限（2027-01-02：原 12 个把 22 文件工程
+#: 截成一半，CAN/HEAT/DIAG 三个模块审查时根本看不到）
+_MAX_REVIEW_SOURCES = 24
+
 
 def _inject_spec(spec_content: str) -> str:
     """Inject spec content with an explicit truncation warning (方案 B, 2026-08-17).
@@ -787,9 +791,16 @@ def build_code_review_prompt(
             f"### {sf['path']} ({sf['lines']} lines)\n```c\n{snippet}\n```"
         )
 
-    if len(source_sections) > 12:
-        source_sections = source_sections[:12]
-        source_sections.append("*(additional source files truncated)*")
+    if len(source_sections) > _MAX_REVIEW_SOURCES:
+        # 2027-01-02 真跑：22 个源文件被硬截到 12 个，`ScmPosition.h` 之后的
+        # ScmCan/ScmHeating/ScmDiag 完全不可见，审查只能写"无法验证"
+        # —— 覆盖面丢失且提示不指名。这里提高上限，并把**未注入的文件名**
+        # 明确列出，让模型知道哪些模块不允许下结论。
+        omitted = [sf["path"] for sf in source_files[_MAX_REVIEW_SOURCES:]]
+        source_sections = source_sections[:_MAX_REVIEW_SOURCES]
+        source_sections.append(
+            "*(以下文件未注入本次审查，禁止对其下结论: "
+            + ", ".join(omitted) + ")*")
 
     user_prompt = (
         f"# Specification: {spec_name}\n"
